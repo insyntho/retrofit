@@ -112,7 +112,17 @@ def expected_window(
     n = int(x.size)
     sigma2 = max(noise * noise, 1e-10)
     k_t = _min_params(target)
-    aicc_t = _expected_aicc(max(n - k_t, 1), n, k_t)
+    # The target family may not contain the truth exactly (e.g. a Lotka-Volterra wave vs the
+    # damped-cosine form), so the target pays its own misfit D_T like any rival does.
+    d_t = 0.0
+    if n - (k_t + 1) - 1 > 0:
+        t_fit = fit_type(
+            target, x, y, var_floor=1e-14, warm=None if warm is None else warm.get(target)
+        )
+        if warm is not None:
+            warm.setdefault(target, {})[t_fit.form] = t_fit.params
+        d_t = float(t_fit.rss / sigma2)
+    aicc_t = _expected_aicc(max(n - k_t, 1) + d_t, n, k_t)
     margins: dict[ShapeType, float] = {}
     for rival in rivals:
         k_r = _min_params(rival)

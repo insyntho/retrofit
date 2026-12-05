@@ -1,6 +1,6 @@
 """Generate evidence worksheets for every Type, save JSONL, print kind x label tables.
 
-Usage: uv run python scripts/make_evidence_worksheets.py [n_curves_per_type] [seed] [out]
+Usage: uv run python scripts/make_evidence_worksheets.py [n_curves] [seed] [out] [type ...]
 """
 
 import collections
@@ -18,12 +18,13 @@ out = Path(sys.argv[3] if len(sys.argv) > 3 else "out/evidence_worksheets.jsonl"
 out.parent.mkdir(parents=True, exist_ok=True)
 
 kinds = list(WorksheetKind)
+only = sys.argv[4:]
 totals: collections.Counter[tuple[str, str]] = collections.Counter()
 print(f"{n_curves} curves per Type, seed {seed}, delta 4 (expected AICc margin)")
 print("cells: type/underdetermined/invalid counts per worksheet kind")
 print(f"{'target':17s} {'sec':>5s} " + " ".join(f"{k.value:>13s}" for k in kinds))
 with out.open("w", encoding="utf-8") as fh:
-    for t in VALID_SHAPE_TYPES:
+    for t in [x for x in VALID_SHAPE_TYPES if not only or x.value in only]:
         t0 = time.time()
         sheets = generate_evidence_worksheets(t, n_curves, seed=seed)
         cnt: collections.Counter[tuple[str, str]] = collections.Counter()
