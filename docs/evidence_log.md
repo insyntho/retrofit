@@ -200,3 +200,70 @@ Box bounds come from per-Type rules in `generator/recipes.py`: `_window_05_95`, 
 | C7 structure/parameter split | Established |
 | C8 one mechanism → many features; Composer rule | Established fact; Open design |
 | C9 code contains both designs | Measured |
+
+---
+
+## E-003: How to train the Experts now, and how much to frame without hand-written rules (2026-12-05)
+
+**Questions.**
+1. Does OvR stop working at 200+ Types? (Deferred, noted for later.)
+2. How do we train the Experts now, and check that a sigmoid gets identified as a sigmoid?
+3. How large a box does an Expert need, without per-Type rules like "up, bend, down, slow"?
+
+### C1: The answer key for a box can be *computed* instead of hand-written (Proposal, built on E-001 C2)
+
+- Replace the per-Type window rules in `generator/recipes.py` (`_window_05_95`, $3/k$, fixed $[0,1]$) with one Type-agnostic labeler.
+- **Labeling procedure**, for any candidate window on a generated sample:
+  1. Fit the true Type and each member of `CONFUSABLE_NEIGHBORS[T]` to the **raw observations inside the window**.
+  2. Compute AICc for each fit.
+  3. Label `TYPE` if the true Type wins by $\Delta \ge \delta$ (E-001 C3), `UNDERDETERMINED` if it is within $\delta$, `INVALID` otherwise.
+- The rule is the same for all Types. What separates a Bateman pulse from a Logistic comes from the fits, not from code describing either shape.
+- **Ideal box** = the smallest window labeled `TYPE`. The Finder learns to propose such windows; the Expert learns the labels.
+- **Cost:**
+  - One label needs (1 + number of neighbors) fits per window.
+  - Fast path: the generator recipes already contain closed forms for most Types (Exponential, BiExponential, Michaelis–Menten via Wright ω, Logistic, Gompertz, Sqrt, Log, Pulse via Bateman, harmonic DampedWave). Least squares on closed forms is far cheaper than Radau.
+  - Hill and Lotka–Volterra DampedWave have no closed form and need ODE integration.
+- *Open:* whether to label windows with closed-form fits only, or confirm with Radau.
+
+### C2: This makes the Expert an amortized approximation of the verifier (Established framework; applying it here is a Proposal)
+
+- Amortized, simulation-based model comparison trains a network on simulated data, so that one forward pass approximates what an expensive model comparison would conclude. Radev et al. (2021), *IEEE TNNLS*, already indexed in `curve_geometry_reference.md`.
+- **Consequence 1: correctness becomes measurable.** On held-out generated data, compare the Expert's label against the labeler's label (C1).
+- **Consequence 2:** the Expert's value is speed (many windows × many Types), not new information beyond the fit. The verifier keeps the final say (E-002 C7).
+
+### C3: How to check that "a sigmoid is identified as a sigmoid" (Proposal; evaluation protocol)
+
+1. **Held-out seeds.** Generate test worksheets with seeds never used in training.
+2. **Shifted conditions.** Also test on noise levels, sampling styles and point counts outside the training ranges, so we measure robustness and not memorization.
+3. **Full cross-matrix.** Run *every* Expert on *every* Type's worksheets, giving an 11×11 yes-rate matrix:
+   - The diagonal is each Expert's hit rate on its own Type.
+   - Off-diagonal cells are false claims.
+   - The "only one says yes" ideal (E-002 C5) is measured here, not assumed.
+4. **Neighbor-focused reporting.** Break out false-claim rates on `CONFUSABLE_NEIGHBORS` separately; that is where errors concentrate.
+5. **Baseline.** Compare against the labeler/verifier itself (C2). Agreement with it is the accuracy number.
+
+### C4: Give the Expert the box as a mask on a wider view, not as a crop (Proposal)
+
+- **Input:** the Tracer channels over the box **plus a margin of context on each side**, resampled in arc length; a binary channel marking the box; a channel marking where raw dots fall.
+- With context present, a slightly-off Finder box costs less, because the Expert can see past the box edges.
+- Composes with E-001 C4: train on jittered boxes.
+- *No source yet* for context margins in 1D curve classification. Related, but not checked: object-detection work that pools features from regions around a proposal. **Open.**
+
+### C5: OvR at 200+ Types (Deferred; notes only, citations from memory, not re-verified)
+
+- **Not an if/else chain.** All Experts can run on the same input at once. With a shared feature trunk (multi-task learning; Caruana 1997, *Machine Learning* 28:41–75), the trunk runs once and each Type adds only a small head.
+- **The scaling problem is confusability, not compute.** More Types means more near-duplicates and more legitimate multi-yes windows (E-002 C5).
+- **Known remedies:**
+  - hierarchical classification, family first and then subtype (Silla & Freitas 2011, *Data Min. Knowl. Discov.* 22:31–72);
+  - error-correcting output codes (Dietterich & Bakiri 1995, *JAIR* 2:263–286).
+- The old `RegimeRouter` (flat_ramp / monotonic_bend / composite_pulse / multi_wave) is a hand-written version of a family level.
+
+### Status summary
+
+| Claim | Status |
+|---|---|
+| C1 computed answer keys replace per-Type rules | Proposal |
+| C2 Expert = amortized verifier | Established framework; Proposal |
+| C3 evaluation protocol | Proposal |
+| C4 box-as-mask with context | Proposal; Open |
+| C5 scaling past 200 Types | Deferred |
