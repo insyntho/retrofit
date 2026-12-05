@@ -97,3 +97,31 @@ def test_candidate_windows_respect_min_dots() -> None:
     assert len(wins) == 6
     assert wins[0][0] == 0.0
     assert max(b for _, b in wins) == 1.0
+
+
+def test_evidence_box_reaches_into_where_rival_deviates() -> None:
+    from retrofit.labeler.evidence import evidence_box, expected_window
+
+    tau_dense = np.linspace(0.0, 1.0, 200)
+    u_true = 0.05 + 0.9 / (1.0 + np.exp(-14.0 * (tau_dense - 0.6)))
+    dots = np.linspace(0.0, 1.0, 21)
+    best, _ = evidence_box(
+        tau_dense, u_true, dots, ShapeType.LOGISTIC, noise=0.01, neighbors=(ShapeType.LINEAR,)
+    )
+    assert best is not None
+    # a straight line can only be told apart by the bend, so the box must cover the bend
+    assert best.tau_start < 0.6 < best.tau_end
+
+    # a rival that cannot be evaluated on these dots is never "beaten"
+    few = expected_window(
+        tau_dense,
+        u_true,
+        dots,
+        ShapeType.LOGISTIC,
+        0.4,
+        0.62,
+        noise=0.01,
+        neighbors=(ShapeType.DAMPED_WAVE,),
+    )
+    assert few.n_obs == 5
+    assert few.margin == float("-inf")

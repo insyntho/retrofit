@@ -437,3 +437,58 @@ From `curve/geometry.py`, all channels derive from the pen path $u(\tau)$ resamp
 | C1 optimizer quality | Measured; LV wave form Open |
 | C2 ideal boxes often not supported by their own data | Measured |
 | C3 labeling cost | Measured (rough); Open |
+
+---
+
+## E-006: Where the evidence for a Type lives, and how to teach looking for it (2026-12-05)
+
+**Question.** How do we frame "where the evidence for this Type lives", and teach a model to look there, without per-Type shape rules?
+
+### C1: Where the evidence lives is defined by the deviation from the best-fitting rival (Established theory; implemented as a Proposal)
+
+**Established basis.** Atkinson & Fedorov (1975), *Biometrika* 62:57–70 (E-001 C2). Their T-criterion scores a design by the squared deviation between the true model and the rival's best fit to it. The ability to discriminate grows where that deviation is large.
+
+**Implemented** in `src/retrofit/labeler/evidence.py`:
+- **Deviation curve:** $d_R(x) = f_{\text{true}}(x) - f_R^*(x)$, with rival $R$ fitted to the *noise-free* true curve.
+- **Expected discrimination of a window $W$:** $D_R(W) = \sum_{x_i \in W} d_R(x_i)^2/\sigma^2$, summed over the sample's own dots.
+- **Expected AICc margin:** plug in $RSS_T \approx (n-k_T)\sigma^2$ and $RSS_R \approx (n-k_R)\sigma^2 + D_R\sigma^2$. The result does not depend on one noise draw.
+- **Evidence box** = the smallest window whose expected margin is $\ge \delta$ against every rival. A rival that cannot be evaluated on the window's dots counts as *not ruled out*, the same strict rule as `label_window`.
+
+### C2: Evidence boxes vs generator boxes on the seed-7 samples (Measured)
+
+- **Reproduce:** `uv run python scripts/plot_evidence_boxes.py out/evidence_boxes.png 7`.
+- **Plot caveat:** the bottom panels show deviation with rivals fit on the full graph $[0,1]$, while the boxes refit rivals inside each window.
+
+| Type (variant) | Generator box | Evidence box | Expected margins |
+|---|---|---|---|
+| pulse (sharp-pk) | $[0, 0.26]$, 7 dots | $[0, 0.32]$, 8 dots, one dot past the turn | damped-wave +54, biexp +43, logistic +11 |
+| biexponential (sharp-elbow) | $[0, 0.57]$ | $[0.02, 0.67]$, 14 dots, reaches further into the slow phase | exponential +6, MM +29, pulse +34 |
+| michaelis-menten (uptake) | $[0, 0.86]$ | **none**: no window reaches $\delta$ | — |
+| exponential (pure-decay) | $[0,1]$ | **none** | — |
+
+- **Why "none" for the last two:** against Exponential (for MM), and against BiExponential and MM (for Exponential), $|d_R|/\sigma$ stays below about 1 everywhere. On these dots the families are not separable, consistent with the nesting in E-002 C5.
+
+**Correction note.** E-005 / plot commentary described the Pulse box as missing "the long decay". The evidence box for this sample needs only one more dot past the turn, not the decay tail. The tail is where the deviation from *biexponential* is large, but the rise and turn already separate it at $\delta = 4$.
+
+### C3: How to teach "where to look" (Proposal, with Established supporting results)
+
+1. **Answer keys from evidence, not shape rules.** Positive boxes come from C1 (or from noisy `label_window` verdicts), so every TYPE label is backed by the dots.
+2. **Minimal pairs.** From the same curve, emit windows that include vs exclude the evidence region, with different labels (TYPE vs UNDERDETERMINED). The only difference between the two inputs is the evidence region.
+   - Supporting result: Kaushik, Hovy & Lipton (2020), "Learning the Difference that Makes a Difference with Counterfactually-Augmented Data", *ICLR* ([arXiv:1909.12434](https://arxiv.org/abs/1909.12434)). Models trained on original plus minimally-revised counterfactual examples were less sensitive to spurious features. That study is in NLP; transfer to curves is an assumption to test.
+3. **Dense target for the Finder.** Train the Finder to predict, per point along the path, the evidence weight $\min_R d_R(x)^2/\sigma^2$ (or per-rival weights). Boxes are then drawn around high-evidence mass, so the Finder learns *where to look*, not a fixed box shape.
+4. **Non-separable pairs get an honest label.** Where no window reaches $\delta$ (MM vs Exponential here), the key says `UNDERDETERMINED`, or the pair is merged into a family label. Forcing a Type there would teach the generator's priors (E-005 C2).
+5. **Link to active sampling.** The same deviation curve marks where a *new* measurement would discriminate most. This is the original purpose of T-optimal design, and could drive `next_sample_t`.
+
+### C4: Cost (Measured, rough)
+
+- The seed-7 plot (4 samples, every candidate window, dense rival refits) took about 3 min. No Hill rivals were involved.
+- *Open:* speed up (fewer starts, reuse fits across nested windows, parallelism) before dataset-scale use.
+
+### Status summary
+
+| Claim | Status |
+|---|---|
+| C1 evidence = deviation from best rival (T-optimality) | Established basis; implemented |
+| C2 evidence boxes vs generator boxes | Measured (one seed, 4 Types) |
+| C3 teaching recipe | Proposal (C3.2 has NLP precedent) |
+| C4 cost | Measured (rough); Open |
