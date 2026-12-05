@@ -65,6 +65,23 @@ Sources for the Part A facts:
 
 ## Part B: Measured evidence on generated curves (Measured)
 
-See evidence log **E-007**, produced by:
-- `scripts/make_evidence_worksheets.py`
-- `scripts/summarize_evidence_definitions.py`
+Source: evidence log **E-007**. Produced by `scripts/make_evidence_worksheets.py 8 0` and `scripts/summarize_evidence_definitions.py`. 8 curves per Type, $\delta = 4$.
+
+| Type | Evidence lives… (Part A) | separable | median box width | who copies it best |
+|---|---|---|---|---|
+| Exponential | constant log-slope over a modest span | 7/8 | 0.20 | MM |
+| Linear | any long straight stretch (parsimony) | 8/8 | 0.28 | exponential, sqrt |
+| Log | wide height range, late slope decay | 7/8 | 0.50 | exponential, sqrt |
+| Pulse | rise from zero + peak + some decline | 8/8 | 0.59 | logistic |
+| Sqrt | wide height range | 4/8 | 0.66 | log |
+| DampedWave | at least one turn-back | 8/8 | 0.69 | logistic |
+| Hill | creep, onset, approach to top | 6/8 | 0.78 | logistic |
+| Logistic | max slope + both plateaus | 3/8 | 0.82 | gompertz |
+| Gompertz | max slope + both plateaus | 1/8 | 0.85 | logistic |
+| BiExponential | both sides of the log-space elbow | 2/8 | 0.91 | exponential |
+| Michaelis–Menten | above and below $K$ | 6/8 | 0.98 | exponential |
+
+Reading the table:
+- Types whose evidence is a *local* signature (constant log-slope, a turn-back) get small boxes. Types whose evidence is a *relation between distant parts* of the curve (where the inflection sits between the two plateaus, the slope at high vs low concentration) need nearly the whole curve.
+- When "separable" is low, the generator draws many curves on which the look-alike truly copies the Type at this noise and density. Those curves are emitted as `non-separable` worksheets, so the Expert learns "cannot tell" instead of a false TYPE.
+- Literature checks of these rates, per family, are in `docs/research/`.

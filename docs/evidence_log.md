@@ -495,6 +495,74 @@ From `curve/geometry.py`, all channels derive from the pen path $u(\tau)$ resamp
 
 ---
 
+## E-007: Evidence worksheets per Type, measured (2026-12-05)
+
+**Question.** Can the generator emit, for every Type, worksheets whose box is (1) exactly the evidence, (2) slightly wider, (3) slightly narrower, (4) unrelated (featureless stretch or another Type's curve), with labels that follow from the math and not from how the box was drawn?
+
+**Method (Proposal, implemented).** `labeler/worksheets.py`, `scripts/make_evidence_worksheets.py 8 0`, `scripts/summarize_evidence_definitions.py`.
+- The label of every sheet is computed by the expected-margin rule of E-006: rivals fitted to the noise-free truth at the sampled dots (T-criterion, Atkinson & Fedorov 1975), $D_R=\sum (f-f_R^*)^2/\sigma^2$.
+- The *kind* records how the box was sampled. The *label* records what the dots support. A mismatch between the two is information, not an error.
+
+### C1: Changes needed before the numbers meant anything (Derived)
+
+1. **Linear limits.** Exponential, Log and Sqrt are written as $a + s\,g_b(x)$ with $g_b(x)\to x$ as $b\to0$ (`families.py`). With the earlier bounds, these families could not approach a line, which made Linear look falsely separable.
+2. **Nested parsimony.** With the limit included, Linear is nested in all three. For nested models the AIC preference for the smaller one is capped near 2 when the extra parameter is uninformative (Arnold 2010, *J. Wildl. Manage.* 74:1175–1178), so a nested rival can never be beaten by $\delta=4$. `required_margin` uses 0 against nesting rivals (`NESTED_IN`).
+3. **Unevaluable rivals.** A rival with $n\le k+1$ has undefined AICc. It is now counted as *not ruled out* ($-\infty$ margin), not as beaten.
+4. **Target misfit.** The target is no longer assumed to contain the truth: $D_T$ (target fitted to the truth at the dots) is added to its expected RSS. This matters for variants outside the fitted form (delayed ramp, LV-type waves).
+
+### C2: Kind × label table (Measured)
+
+8 curves per Type, seed 0, $\delta=4$; `out/ew_final.jsonl` (regenerable; `out/` is gitignored). Cells are TYPE / UNDERDETERMINED / INVALID.
+
+| kind | TYPE | UNDET. | INVALID |
+|---|---|---|---|
+| exact | 60 | 0 | 0 |
+| wider | 42 | 1 | 0 |
+| narrower | 0 | 54 | 5 |
+| featureless | 0 | 30 | 19 |
+| other-type | 18 | 16 | 54 |
+| non-separable | 0 | 26 | 2 |
+
+- *exact* is TYPE by construction. *narrower* never reaches TYPE, which confirms minimality on these curves.
+- **wider is not guaranteed TYPE.** One pulse sheet (`pulse-3639398305-wider`) dropped to a damped-wave margin of 3.97: the added dots were copied better by the rival than they helped the target. The expected margin is not monotone in the window. The exact box is minimal, not a nested core of every larger TYPE window.
+- **featureless** never reaches TYPE. 19 of 49 are INVALID: on those stretches a rival is *better* than the target by $\delta$, so a featureless stretch is not always neutral.
+- **other-type TYPE (18 cases)** are local look-alikes: a box on a different Type's curve where the target fits as well as the truth. Pairs: exponential on biexponential ×4, linear on exponential ×3, linear on sqrt ×3, logistic on hill ×2, damped-wave on hill ×2, and one each of MM/gompertz, gompertz/hill, sqrt/gompertz, pulse/damped-wave. These are not label noise: by the T-criterion they carry no evidence against the target. They are the reason a box verdict needs context from the Composer.
+
+### C3: Per-Type separability and evidence size (Measured)
+
+| Type | separable | median dots | median width | binding rival at the exact box | blocks separation |
+|---|---|---|---|---|---|
+| linear | 8/8 | 6 | 0.28 | exponential ×5, sqrt ×3 | – |
+| exponential | 7/8 | 7 | 0.20 | MM ×7 | MM ×1 |
+| log | 7/8 | 8 | 0.50 | exponential ×5, sqrt ×2 | exponential ×1 |
+| sqrt | 4/8 | 11 | 0.66 | log ×4 | log ×4 |
+| michaelis-menten | 6/8 | 13 | 0.98 | exponential ×6 | exponential ×2 |
+| biexponential | 2/8 | 8 | 0.91 | exponential ×2 | exponential ×6 |
+| logistic | 3/8 | 9 | 0.82 | gompertz ×3 | gompertz ×4, hill ×1 |
+| gompertz | 1/8 | 12 | 0.85 | logistic ×1 | logistic ×6, hill ×1 |
+| hill | 6/8 | 15 | 0.78 | logistic ×6 | logistic ×2 |
+| pulse | 8/8 | 8 | 0.59 | logistic ×8 | – |
+| damped-wave | 8/8 | 9 | 0.69 | logistic ×8 | – |
+
+- Width is a fraction of the curve's time span. "Dots" counts distinct sample times.
+- The target-misfit fix (C1.4) left damped-wave at 8/8.
+- Look-alike pairs that block separation: logistic↔gompertz, biexp→exponential, sqrt↔log, MM↔exponential. Each has a known nesting or limit relation (type_evidence_definitions.md Part A). Whether the measured rates match the literature's identifiability conditions is the subject of `docs/research/` (in progress).
+
+### C4: Cost (Measured)
+
+- Seconds per 8 curves on 4 cores: linear 1, sqrt 9, biexp 9, MM 11, exponential 20, pulse 62, damped-wave 80, hill 69, log 79, gompertz ~270, logistic ~300.
+- The sigmoid families dominate. This sets the budget for scaling the worksheet set; heavy runs can move to a Colab instance.
+
+### Status summary
+
+| Claim | Status |
+|---|---|
+| C1 parameterization, parsimony, unevaluable rivals, target misfit | Derived; parsimony cap is Established (Arnold 2010) |
+| C2 kind×label behaviour | Measured |
+| C2 non-monotone margin under widening | Measured (1 case) |
+| C3 separability per Type | Measured, n=8 per Type; small sample |
+| C4 cost | Measured |
+
 ## E-008: Real biomedical test sets, used for testing only (2026-12-05)
 
 **Question.** Which real biomed, pharma or synbio systems should be held out strictly for testing?
