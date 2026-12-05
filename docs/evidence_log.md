@@ -492,3 +492,58 @@ From `curve/geometry.py`, all channels derive from the pen path $u(\tau)$ resamp
 | C2 evidence boxes vs generator boxes | Measured (one seed, 4 Types) |
 | C3 teaching recipe | Proposal (C3.2 has NLP precedent) |
 | C4 cost | Measured (rough); Open |
+
+---
+
+## E-008: Real biomedical test sets, used for testing only (2026-12-05)
+
+**Question.** Which real biomed, pharma or synbio systems should be held out strictly for testing?
+
+### C1: Real measured sparse PK data with accepted structures (Established datasets)
+
+- **Theophylline (`Theoph`, R `datasets`).**
+  - 12 subjects given oral doses; serum concentration at 11 time points over 25 h.
+  - Source: Boeckmann, Sheiner & Beal (1994), *NONMEM Users Guide*. Analysed with a first-order absorption/elimination open model (`SSfol`; Pinheiro & Bates 2000).
+  - Expected structure: **Pulse (Bateman)**.
+  - [R doc](https://search.r-project.org/R/refmans/datasets/html/Theoph.html).
+- **Indomethacin (`Indometh`, R `datasets`).**
+  - 6 subjects given an IV injection; 66 rows in total.
+  - Source: Kwan et al. (1976), *J. Pharmacokinet. Biopharm.* 4:255–280.
+  - Expected structure: **BiExponential** (two-compartment IV). *That this is the accepted model is from memory, not re-verified.*
+  - [R doc](https://search.r-project.org/R/refmans/datasets/html/Indometh.html).
+- **Caveat:** "accepted structure" means the model the literature fits. It is not ground truth. Report *agreement with literature*, not accuracy in the strict sense.
+
+### C2: Real growth and oscillation data (Established sources; data availability not checked)
+
+- **Bacterial growth.** Zwietering et al. (1990), *Appl. Environ. Microbiol.* 56:1875–1881, compared logistic, Gompertz, Richards, Schnute and Stannard on *Lactobacillus plantarum*; the modified Gompertz was adequate. Expected: **Gompertz** (Logistic as a close rival).
+- **p53 single-cell oscillations.** Geva-Zatorsky et al. (2006), *Mol. Syst. Biol.* 2:2006.0033.
+  - Some cells oscillated *undamped* for at least 3 days.
+  - Amplitude varied far more than period.
+  - **Use:** a damped-wave and out-of-distribution test. Sustained oscillation is not in the current catalogue, so `none_found` or `UNDERDETERMINED` is a correct outcome.
+
+### C3: Curated mechanistic models with known structure (Established resource)
+
+- BioModels (Malik-Sheriff et al. 2020, *Nucleic Acids Res.* 48:D407–D415): about 2000 models, about 800 manually curated so that they reproduce their publications' figures.
+- **Protocol:**
+  1. Simulate a curated model (PK/PD, glucose–insulin, synthetic gene circuits such as repressilator or toggle-switch designs).
+  2. Sample 10–30 points with noise.
+  3. Score against the model's own structure.
+- These are realistic and *not* produced by our generator, so they test for overfitting to generator priors (E-005 C2).
+- Specific BioModels IDs are not recorded yet. *Open.*
+
+### C4: Holdout discipline (Established)
+
+- Reusing a holdout during adaptive analysis inflates the risk of spurious results. Dwork et al. (2015), "The reusable holdout", *Science*; companion paper [arXiv:1506.02629](https://arxiv.org/abs/1506.02629).
+- **Rules:**
+  - Freeze the test sets.
+  - Do not tune $\delta$, misfit thresholds, generator ranges or channel choices on them. Tune on a separate dev set: generated data, or BioModels entries not in the test list.
+  - Before running, write down the expected structure for each test case, from its source paper.
+
+### Status summary
+
+| Claim | Status |
+|---|---|
+| C1 Theoph and Indometh as PK tests | Established datasets; expected structures from literature |
+| C2 growth / p53 as tests | Established sources; data access Open |
+| C3 BioModels simulate-and-sample | Established resource; Proposal |
+| C4 frozen holdout | Established |
