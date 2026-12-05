@@ -116,3 +116,87 @@ Box bounds come from per-Type rules in `generator/recipes.py`: `_window_05_95`, 
 | C7 ~1.5 cycles for DampedWave | Conjecture |
 | C8 composite worksheets | Proposal |
 | C9 box statistics | Measured |
+
+---
+
+## E-002: Per-Type Experts vs one multiclass model (2026-12-05)
+
+**Question.** Should each curve Type get its own Expert that answers `TYPE` or `INVALID`, or should one model look at all curves and pick the Type? A design goal: adding or removing Types later should be easy.
+
+**Design under evaluation.** Stage 1, the *Finder*, boxes the features. Stage 2: each per-Type *Expert* says `TYPE` or `INVALID` for each box. Stage 3, the *Composer*, assembles a model **structure** (equation shape) from the boxes and the full path. ML outputs structure only. Numbers come from a separate fitter, which also verifies the structure.
+
+### C1: The per-Type design is a known technique: one-vs-rest (OvR) classification (Established)
+
+- Name in the literature: one-vs-rest, also called one-vs-all or one-against-all. Each class gets one binary classifier, trained with its own examples as positives and all other examples as negatives. Zadrozny (2001, NeurIPS) and Zadrozny & Elkan (2002, KDD) describe this decomposition.
+- Mixture of Experts is older than LLMs: Jacobs, Jordan, Nowlan & Hinton (1991), *Neural Computation* 3(1):79–87. LLM use is a later application (Shazeer et al. 2017, ICLR).
+- A MoE uses a learned gate that mixes expert outputs. The design here has no gate: independent binary judges plus a decision rule. So OvR is the precise name.
+- *Citations from memory, not re-verified this session:* Jacobs 1991, Shazeer 2017.
+
+### C2: OvR is about as accurate as single multiclass models (Established)
+
+- Rifkin & Klautau (2004), "In Defense of One-Vs-All Classification", *JMLR* 5:101–141 ([link](https://www.jmlr.org/papers/v5/rifkin04a.html)). OvR performs about as well as other multiclass methods, provided the binary classifiers are well-tuned and regularized.
+- Their experiments use SVMs on standard benchmarks, not neural nets on sparse curves. Our transfer of the result is an assumption to test (Measured, later).
+
+### C3: Independent "no" votes allow "none of the known Types"; a softmax over known classes does not (Established)
+
+- A softmax output distributes probability mass 1 across the known classes. It has no "none" outcome unless you add one.
+- Scheirer et al. (2013), "Toward Open Set Recognition", *IEEE TPAMI* 35(7):1757–1772. Closed-set recognizers misclassify inputs far from the training data with high confidence; they call this *open space risk*.
+- OvR with per-expert rejection allows "every expert says INVALID". That maps to Retrofit's `none_found` status.
+
+### C4: Scores from independently trained experts are not directly comparable (Established)
+
+- Each expert's raw score lives on its own scale. To combine them, each must be calibrated into a probability, e.g. by Platt scaling or isotonic regression. Zadrozny & Elkan (2002) calibrate each one-against-all problem separately, then normalize.
+- *Consequence:* a decision rule like "the most confident expert wins" needs calibration first.
+
+### C5: "Exactly one expert says TYPE" cannot hold for every window, because Types nest (Established, by algebra)
+
+| Limit | Algebra | Result |
+|---|---|---|
+| Michaelis–Menten, $u \ll K$ | $\frac{Vu}{K+u} \approx \frac{V}{K}u$ | first-order, i.e. Exponential |
+| Logistic, $u \ll K$ | $ru(1-u/K) \approx ru$ | exponential growth |
+| Hill, $n = 1$ | $\frac{u^n}{K^n+u^n} = \frac{u}{K+u}$ | Michaelis–Menten saturating form |
+
+- A window that only covers the limiting regime is legitimately claimable by more than one expert.
+- *Consequence:* two experts saying TYPE on such a window is the correct output, and it means `UNDERDETERMINED`. Ties E-001 C5 (reject option, practical non-identifiability).
+
+### C6: Adding a Type means retraining the affected experts, not only the new one (Proposal; the risk follows from C3)
+
+- Existing experts never saw the new Type as a negative. Under open space risk they may accept it.
+- **Procedure:**
+  1. Write a recipe for the new Type.
+  2. Train its expert.
+  3. Run every existing expert on the new Type's worksheets.
+  4. Retrain the experts that accept it, with the new Type added to their negatives and to their `CONFUSABLE_NEIGHBORS`.
+- This is still cheaper and more local than retraining one monolithic model. It is automatable through the generator.
+
+### C7: Separating "structure" from "parameters" is a standard split (Established)
+
+- System identification separates model-structure selection from parameter estimation. Ljung, *System Identification: Theory for the User*, 2nd ed. (1999). *Citation from memory, not re-verified.*
+- **Caveat:** comparing structures by AICc needs each structure's maximized likelihood, so the fitter is part of structure *confirmation*. The ML stage proposes; Radau and AICc on raw data decide. This matches the existing `retrofit.verify` guardrail.
+
+### C8: One mechanism can produce several features (Established, by example)
+
+- A Bateman pulse: one 2-state linear ODE produces a rise, an apex, and a decay.
+- A damped oscillation: one second-order linear ODE produces many extrema.
+- So the Composer must decide whether several boxes are **one mechanism** or **several mechanisms in sequence**. **Open:** no source yet for this decision.
+- Related prior art: compositional kernel search (Duvenaud et al. 2013); sparse identification of nonlinear dynamics (SINDy: Brunton, Proctor & Kutz 2016, *PNAS* 113(15):3932–3937), which selects active terms from a library. SINDy relies on derivative estimates from data; whether that works with 10–30 points is untested. *Citations from memory, not re-verified.*
+
+### C9: State of the codebase (Measured, by reading the code)
+
+- `ml/moe.py` `ObjectMoE`: a shared encoder with 11 heads and a **softmax across all heads**. That is a single multiclass model, not OvR.
+- `generator/` `TypeGenerator`: emits binary `TYPE` vs `INVALID` worksheets per Type, which is OvR-ready.
+- So the code currently contains both designs.
+
+### Status summary
+
+| Claim | Status |
+|---|---|
+| C1 per-Type design = OvR, not a gated MoE | Established |
+| C2 OvR accuracy ≈ multiclass | Established (transfer to our setting untested) |
+| C3 OvR allows "none of the known Types" | Established |
+| C4 expert scores need calibration | Established |
+| C5 nested Types → multiple TYPE votes can be correct | Established |
+| C6 adding a Type retrains affected experts | Proposal |
+| C7 structure/parameter split | Established |
+| C8 one mechanism → many features; Composer rule | Established fact; Open design |
+| C9 code contains both designs | Measured |
