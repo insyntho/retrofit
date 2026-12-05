@@ -8,3 +8,4 @@ dist/
 build/
 *.pt
 *.png
+out/
