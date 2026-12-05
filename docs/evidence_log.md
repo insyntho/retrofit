@@ -267,3 +267,103 @@ Box bounds come from per-Type rules in `generator/recipes.py`: `_window_05_95`, 
 | C3 evaluation protocol | Proposal |
 | C4 box-as-mask with context | Proposal; Open |
 | C5 scaling past 200 Types | Deferred |
+
+---
+
+## E-004: Can the generator produce varied worksheets, and what are the curve "variables" worth? (2026-12-05)
+
+**Questions.**
+1. Can the generator produce many different curves that contain a Type *among other features*, plus derived variants of each Type?
+2. How informative are the per-point channels that describe the curve: height, slope, heading, bend, bend-rate, speed, braking, side-force, side-jerk, log-curve, log-rate, log-bend?
+
+### C1: The current generator draws one mechanism per graph, with 2–3 variants per Type (Measured, by reading `generator/recipes.py`)
+
+- Each recipe draws one Type over the whole frame, with fixed parameter ranges and named variants (e.g. Logistic: classic, steep, inverted, with an optional baseline).
+- Only BiExponential and Pulse can emit a second box (an Exponential tail), and `sample_positive` uses only `ideal_boxes[0]`.
+- No recipe places a Type among unrelated features (e.g. baseline → sigmoid → decay, or two pulses).
+
+### C2: Generalized families contain several Types as special cases (Established)
+
+- Richards / generalized logistic: the Logistic is one member, and the Gompertz is the limit case. See the unified-Richards family in Tjørve & Tjørve (2017), [PMC5459448](https://pmc.ncbi.nlm.nih.gov/articles/PMC5459448).
+- Hill with $n=1$ gives the Michaelis–Menten form (E-002 C5).
+- BiExponential and Bateman Pulse are both $A e^{-k_1 t} + B e^{-k_2 t} + C$, the solution of a linear 2-compartment system. They differ only in the signs of $A$ and $B$, i.e. in the initial condition. *Established by algebra.*
+- *Consequence:* "derived variants" of a Type naturally overlap neighboring Types. The labeler (E-003 C1) handles this by returning `UNDERDETERMINED` instead of forcing one answer.
+
+### C3: Recorded difference: how a slope kink ($C^0$) is treated in the docs vs the generator (Measured)
+
+| Where | How a $C^0$ slope kink is treated |
+|---|---|
+| `curve_geometry_reference.md` §1 | Physical: an instant step or cutoff in a zero- or first-order input flux |
+| `sample_slope_kink_recipe` | `INVALID` (tent kink) |
+| Linear `delayed-ramp` recipe | Valid `LINEAR`, although $y_0 + k\max(t-\tau_{on},0)$ is itself a $C^0$ kink |
+
+**Open:** decide whether input-driven kinks are a Type, a composition event, or invalid. The decision affects composite recipes.
+
+### C4: Every per-point channel is a deterministic function of one interpolated path (Established)
+
+From `curve/geometry.py`, all channels derive from the pen path $u(\tau)$ resampled in arc length:
+
+| Channel | Derived from | Derivative order |
+|---|---|---|
+| slope, heading, tangent, normal | $u'$ | 1 |
+| bend $\kappa = d\theta/ds$ | $u''$ | 2 |
+| bend-rate | $d\kappa/ds$ | 3 |
+| log-curve | $\ln u$ | 0 |
+| log-rate | $u'/u$ | 1 |
+| log-bend | $\kappa$ of the log curve | 2 |
+| speed | non-local functional of $\kappa$ (forward/backward passes) | 2 |
+| braking $v\,dv/ds$ | speed | 3 |
+| side-force $v^2\kappa$ | speed, $\kappa$ | 2 |
+| side-jerk | $d(v^2\kappa)/ds$ | 3 |
+
+- Fundamental theorem of plane curves: $\kappa(s)$ determines the curve up to rigid motion (EoM, *Natural equation*; already indexed in `curve_geometry_reference.md` Lens 1).
+- Deterministic transforms cannot add information about the data (data-processing inequality; Cover & Thomas, *Elements of Information Theory*, §2.8. *Citation from memory, not re-verified.*).
+- *What this implies:* the channels are different *views* of the same few quantities. They can still help a learner, because precomputed nonlinear transforms spare a small model from learning them. Whether they do is an ablation question (C6).
+- A third derivative of a cubic spline is piecewise constant and jumps at the knots. So third-order channels from the cubic B-spline pen mostly encode knot (= sample) placement. *Established by algebra.*
+
+### C5: Measured stability of each channel under noise (Measured)
+
+- **Setup:** the same clean curve and the same timestamps, two independent noise draws at 2% of amplitude, uniform-jitter sampling, 11 Types × 12 curves, no ghosts. Per-channel Pearson $r$ between the two draws, on a common time grid.
+- **Reproduce:** `uv run python scripts/measure_channel_stability.py`.
+
+| channel | median r | share of curves with r < 0.5 |
+|---|---|---|
+| height | 1.00 | 0% |
+| log-curve | 1.00 | 0% |
+| log-rate | 0.86 | 22% |
+| slope | 0.85 | 17% |
+| heading | 0.76 | 26% |
+| speed | 0.48 | 54% |
+| braking | 0.42 | 69% |
+| bend | 0.25 | 74% |
+| bend-rate | 0.20 | 73% |
+| side-force | 0.17 | 78% |
+| log-bend | 0.17 | 76% |
+| side-jerk | 0.15 | 81% |
+
+- **Reading:** at this low noise level, the 0th- and 1st-order channels describe the curve, while second- and higher-order channels mostly describe the particular noise draw. Differentiation amplifies noise; numerical differentiation is ill-posed in Hadamard's sense (EoM, *Ill-posed problems*; *citation from memory, not re-verified*).
+- **Not yet measured:** the ghost-gated versions (`StabilityReport.bend_gated`, `side_jerk_gated`, `log_bend_gated`), which exist to suppress exactly this. Next measurement.
+
+### C6: Proposals for the curve variables (Proposal)
+
+1. **Keep as primary inputs** the stable channels: height, slope or heading, log-curve, log-rate. Feed higher-order channels (bend, speed, side-force, …) **only in their ghost-gated form**, plus the gate value itself, so the model knows how much to trust them.
+2. **Add a phase-plane view:** slope against height, $(u, u')$. For a 1-state autonomous ODE $u' = f(u)$, this plot *is* the right-hand side $f$, i.e. the equation's shape (`curve_geometry_reference.md` Lens 2 table). It uses only 0th and 1st derivatives, the stable orders in C5.
+3. **Always include the observation mask** (where real dots lie, gap widths), so the model can tell measured parts of the path from pen-invented parts.
+4. **Decide by ablation:** train the Expert with and without each channel group and keep what improves held-out accuracy (E-003 C3).
+
+### C7: Variety requires computed labels (Proposal, depends on E-003 C1)
+
+- Composite worksheets (C1) cannot be labeled by per-Type rules, because the rules assume one mechanism filling the frame.
+- With the computed labeler, any window of any generated curve can be labeled. Composite recipes become possible: sequences joined through inputs, superposed linear mechanisms (superposition principle holds for linear systems only), distractor segments, and random small reaction networks (cf. Burés & Larrosa 2023, indexed in `curve_geometry_reference.md`).
+
+### Status summary
+
+| Claim | Status |
+|---|---|
+| C1 generator = one mechanism per graph | Measured |
+| C2 generalized families nest Types | Established |
+| C3 C0 kink: docs vs generator | Measured; Open decision |
+| C4 channels = views of one path | Established |
+| C5 2nd/3rd-order channels unstable under noise | Measured |
+| C6 channel recommendations | Proposal |
+| C7 variety needs computed labels | Proposal |
