@@ -1,4 +1,5 @@
 """Same clean curve + same timestamps, two independent noise draws -> per-channel agreement."""
+
 import numpy as np
 
 from retrofit.curve import CurveConfig, build_curve
@@ -11,8 +12,20 @@ from retrofit.generator import (
 from retrofit.generator.types import SamplingStyle
 from retrofit.io.contract import build_trace
 
-CH = ["height", "slope", "heading", "bend", "bend_rate", "speed", "braking",
-      "side_force", "side_jerk", "log_curve", "log_rate", "log_bend"]
+CH = [
+    "height",
+    "slope",
+    "heading",
+    "bend",
+    "bend_rate",
+    "speed",
+    "braking",
+    "side_force",
+    "side_jerk",
+    "log_curve",
+    "log_rate",
+    "log_bend",
+]
 cfg = CurveConfig(include_ghosts=False)
 rng = np.random.default_rng(1)
 grid = np.linspace(0.02, 0.98, 200)
@@ -39,4 +52,4 @@ print("noise 2% of amplitude, uniform-jitter sampling, 11 types x 12 curves")
 print(f"{'channel':12s} {'median r':>9s} {'r<0.5 %':>8s}  (r = agreement between two noise draws)")
 for c in CH:
     r = np.array(res[c])
-    print(f"{c:12s} {np.median(r):9.2f} {100*np.mean(r<0.5):8.0f}")
+    print(f"{c:12s} {np.median(r):9.2f} {100 * np.mean(r < 0.5):8.0f}")

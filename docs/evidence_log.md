@@ -367,3 +367,73 @@ From `curve/geometry.py`, all channels derive from the pen path $u(\tau)$ resamp
 | C5 2nd/3rd-order channels unstable under noise | Measured |
 | C6 channel recommendations | Proposal |
 | C7 variety needs computed labels | Proposal |
+
+---
+
+## E-005: First results from the computed labeler (2026-12-05)
+
+**What was built.** `src/retrofit/labeler/` is a new module; it does not modify `generator/`. It implements E-003 C1:
+- Fits on raw observations, never on the smoothed path.
+- Forms are written so that time-shifted crops stay in-family (E-001 C1).
+- Michaelis–Menten uses Wright ω; Hill is fit as an ODE (LSODA).
+- Small-sample AICc. A model is "not evaluable" when $n \le k+1$.
+- Verdicts: `type`, `underdetermined`, `invalid`, with a reason.
+
+**Settings used:**
+- $\delta = 4$ AICc (a Convention; E-001 C3). The sensitivity to $\delta$ is **not yet measured**.
+- Misfit if reduced $\chi^2 > 3$ against the generator's known noise.
+- Strict rule: a window is `underdetermined` if any rival cannot be evaluated.
+
+### C1: The labeler's optimizer reaches the true curve's fit quality (Measured)
+
+- **Test:** for each Type, is the fitted RSS above 1.1× the RSS of the true curve on the same dots?
+- **Reproduce:** `uv run python scripts/measure_labeler_fit_quality.py [type ...]`.
+
+| Type | Failures | Why |
+|---|---|---|
+| Hill | 0/12 | After the fix below. Before it: 3/12 |
+| Linear `delayed-ramp` | some | Not in the Linear family: it has a $C^0$ onset (E-004 C3) |
+| DampedWave `lotka-feedback-wave` | 4/12 | Not in the damped-cosine family. *Open:* add a Lotka–Volterra ODE form |
+| All other Types | 0/12 | — |
+
+**Bug found and fixed.** With replicate sampling, timestamps repeat, and `solve_ivp` requires strictly increasing `t_eval`. The resulting `ValueError` was being swallowed, so Hill wrongly appeared "not evaluable". The labeler no longer catches `ValueError`, and there is a regression test (`tests/test_labeler.py`).
+
+### C2: The generator's own ideal boxes, labeled by the data (Measured)
+
+- **Setup:** 12 positives per Type, seed 5. Neighbors = `CONFUSABLE_NEIGHBORS`.
+- **Reproduce:** `uv run python scripts/measure_ideal_box_labels.py`.
+- **Columns:** counts of type / underdetermined / invalid.
+
+| type | ideal box T/U/I | full graph T/U/I | main non-TYPE reasons on the box |
+|---|---|---|---|
+| linear | 7/5/0 | 5/4/3 | too close to log |
+| exponential | 3/9/0 | 4/8/0 | too close to MM; biexp not evaluable |
+| biexponential | 2/5/5 | 7/3/2 | exponential wins inside the box |
+| michaelis-menten | 3/7/2 | 9/2/1 | too close to exponential; linear wins |
+| logistic | 0/11/1 | 4/8/0 | too close to Gompertz; Gompertz not evaluable |
+| gompertz | 0/12/0 | 1/10/1 | too close to logistic |
+| hill | 2/6/4 | 7/2/3 | logistic not evaluable; Gompertz wins |
+| sqrt | 8/4/0 | 8/4/0 | too close to log |
+| log | 11/1/0 | 11/1/0 | — |
+| pulse | 4/8/0 | 10/2/0 | too close to logistic / damped-wave |
+| damped-wave | 11/0/1 | 11/0/1 | — |
+
+**Reading** (tied to established claims):
+- Exponential vs Michaelis–Menten and Logistic vs Gompertz are often `underdetermined`, even on the full graph. This matches the nesting in E-002 C5 and the inflection-position argument in E-004 C2: with 10–30 noisy points, the data often cannot separate them.
+- The Logistic, Gompertz and Hill ideal boxes (5–95% transition rule) hold too few dots for 4–6-parameter fits, so they are rarely `type`. The full graph does better for all three.
+- In 5 of 12 BiExponential ideal boxes, a single Exponential fits the data better. Inside that box, the slow phase looks like a plateau.
+
+**Implication (Proposal):** a per-Type Expert trained on the current boxes is told "this is a Logistic" on windows where the data alone cannot rule out a Gompertz. It can only learn such a call from the generator's parameter ranges and sampling habits, not from the curve. Training the Experts on labeler verdicts, with `underdetermined` as its own target (E-001 C5), avoids that.
+
+### C3: Cost (Measured, rough)
+
+- Single-window labeling time is dominated by Hill ODE fits, whenever Hill is the target or a rival: about 1–2 s per window, against about 0.05–0.25 s for closed-form-only comparisons.
+- Labeling every candidate window of a 20-dot sample costs tens of windows times that. Dataset-scale labeling needs parallelism (`n_jobs`), fewer starts, or a faster Hill path. *Open.*
+
+### Status summary
+
+| Claim | Status |
+|---|---|
+| C1 optimizer quality | Measured; LV wave form Open |
+| C2 ideal boxes often not supported by their own data | Measured |
+| C3 labeling cost | Measured (rough); Open |

@@ -1,4 +1,5 @@
 """Measure ideal-box widths and observed dots inside them, per Type (E-001 C9)."""
+
 import numpy as np
 
 from retrofit.curve import CurveConfig
@@ -17,9 +18,9 @@ for t in VALID_SHAPE_TYPES:
         n = int(np.sum((tau >= b.time_start - 1e-9) & (tau <= b.time_end + 1e-9)))
         w.append(b.time_end - b.time_start)
         d.append(n)
-        full += (b.time_start <= 0.001 and b.time_end >= 0.999)
+        full += b.time_start <= 0.001 and b.time_end >= 0.999
     d = np.array(d)
     print(
         f"{t.value:18s} {np.median(w):6.2f} {np.median(d):8.0f} "
-        f"{100*np.mean(d<=3):8.0f} {100*full/40:10.0f}"
+        f"{100 * np.mean(d <= 3):8.0f} {100 * full / 40:10.0f}"
     )
