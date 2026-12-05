@@ -125,3 +125,27 @@ def test_evidence_box_reaches_into_where_rival_deviates() -> None:
     )
     assert few.n_obs == 5
     assert few.margin == float("-inf")
+
+
+def test_worksheets_kinds_and_minimality() -> None:
+    from retrofit.labeler.worksheets import WorksheetKind, worksheets_for_curve
+
+    sheets = worksheets_for_curve(ShapeType.LOG, seed=3)
+    kinds = {w.kind for w in sheets}
+    assert WorksheetKind.OTHER_TYPE in kinds
+    by_kind = {w.kind: w for w in sheets}
+    if WorksheetKind.EXACT in by_kind:
+        exact = by_kind[WorksheetKind.EXACT]
+        assert exact.label is WindowLabel.TYPE
+        # the exact box is the narrowest TYPE window, so a strictly narrower crop is not TYPE
+        if WorksheetKind.NARROWER in by_kind:
+            narrow = by_kind[WorksheetKind.NARROWER]
+            assert narrow.tau_end - narrow.tau_start < exact.tau_end - exact.tau_start
+            assert narrow.label is not WindowLabel.TYPE
+    else:
+        assert WorksheetKind.NON_SEPARABLE in kinds
+    for w in sheets:
+        if w.kind is WorksheetKind.FEATURELESS:
+            assert w.label is not WindowLabel.TYPE
+        d = w.to_dict()
+        assert d["kind"] == w.kind.value and d["label"] == w.label.value

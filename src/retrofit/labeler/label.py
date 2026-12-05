@@ -24,7 +24,7 @@ from scipy.optimize import least_squares
 
 from retrofit.generator.recipes import CONFUSABLE_NEIGHBORS
 from retrofit.generator.types import ShapeType
-from retrofit.labeler.families import FAMILIES, Form
+from retrofit.labeler.families import FAMILIES, NESTED_IN, Form
 from retrofit.types import FloatArray, TraceData
 
 
@@ -84,10 +84,25 @@ def aicc(rss: float, n_obs: int, n_params: int, var_floor: float) -> float:
     return float(n_obs * np.log(mse) + 2.0 * k + (2.0 * k * (k + 1.0)) / (n_obs - k - 1))
 
 
-def _fit_form(form: Form, x: FloatArray, u: FloatArray) -> tuple[float, FloatArray]:
+def _fit_form(
+    form: Form,
+    x: FloatArray,
+    u: FloatArray,
+    warm: FloatArray | None = None,
+) -> tuple[float, FloatArray]:
+    """Multi-start bounded least squares; ``warm`` (if given) is tried first.
+
+    ODE forms are expensive, so with a warm start their default starts get a small budget.
+    """
+    starts: list[tuple[FloatArray, int]] = []
+    if warm is not None:
+        starts.append((warm, 400))
+    default_budget = 60 if (warm is not None and form.expensive) else 400
+    starts.extend((p0, default_budget) for p0 in form.starts(x, u))
+
     best_rss = float("inf")
     best_p = form.lower.copy()
-    for p0 in form.starts(x, u):
+    for p0, budget in starts:
         p0 = np.clip(p0, form.lower + 1e-9, form.upper - 1e-9)
 
         def resid(p: FloatArray, form: Form = form) -> FloatArray:
@@ -96,7 +111,7 @@ def _fit_form(form: Form, x: FloatArray, u: FloatArray) -> tuple[float, FloatArr
 
         try:
             sol = least_squares(
-                resid, p0, bounds=(form.lower, form.upper), method="trf", max_nfev=400
+                resid, p0, bounds=(form.lower, form.upper), method="trf", max_nfev=budget
             )
         except FloatingPointError:
             continue
@@ -106,11 +121,21 @@ def _fit_form(form: Form, x: FloatArray, u: FloatArray) -> tuple[float, FloatArr
     return best_rss, best_p
 
 
-def fit_type(shape_type: ShapeType, x: FloatArray, u: FloatArray, var_floor: float) -> TypeFit:
-    """Fit every form of a Type on window-local time x and keep the lowest-AICc form."""
+def fit_type(
+    shape_type: ShapeType,
+    x: FloatArray,
+    u: FloatArray,
+    var_floor: float,
+    *,
+    warm: dict[str, FloatArray] | None = None,
+) -> TypeFit:
+    """Fit every form of a Type on time x and keep the lowest-AICc form.
+
+    ``warm`` maps form name -> parameters from a previous fit in the same coordinates.
+    """
     best: TypeFit | None = None
     for form in FAMILIES[shape_type]:
-        rss, p = _fit_form(form, x, u)
+        rss, p = _fit_form(form, x, u, None if warm is None else warm.get(form.name))
         score = aicc(rss, x.size, form.n_params, var_floor)
         cand = TypeFit(shape_type, form.name, int(x.size), form.n_params, rss, score, p)
         if best is None or (cand.aicc, cand.rss) < (best.aicc, best.rss):
@@ -165,12 +190,37 @@ def label_window(
     if any(not np.isfinite(f.aicc) for f in rival_fits):
         return verdict(WindowLabel.UNDERDETERMINED, "rival-not-evaluable", float("nan"), fits)
 
-    margin = float(min(f.aicc for f in rival_fits) - t_fit.aicc) if rival_fits else float("inf")
-    if margin >= delta:
-        return verdict(WindowLabel.TYPE, "target-wins", margin, fits)
-    if margin <= -delta:
-        return verdict(WindowLabel.INVALID, "rival-wins", margin, fits)
-    return verdict(WindowLabel.UNDERDETERMINED, "too-close", margin, fits)
+    margins = {f.shape_type: float(f.aicc - t_fit.aicc) for f in rival_fits}
+    margin = min(margins.values()) if margins else float("inf")
+    label = verdict_from_margins(target, margins, delta)
+    reason = {
+        WindowLabel.TYPE: "target-wins",
+        WindowLabel.INVALID: "rival-wins",
+        WindowLabel.UNDERDETERMINED: "too-close",
+    }[label]
+    return verdict(label, reason, margin, fits)
+
+
+def required_margin(target: ShapeType, rival: ShapeType, delta: float) -> float:
+    """AICc margin the target must reach against this rival to count as TYPE.
+
+    ``delta`` for non-nested rivals; 0 (parsimony) when the rival contains the target as a
+    special or limiting case, because then the margin is capped near 2 (Arnold 2010).
+    """
+    return 0.0 if rival in NESTED_IN.get(target, frozenset()) else delta
+
+
+def verdict_from_margins(
+    target: ShapeType, margins: dict[ShapeType, float], delta: float
+) -> WindowLabel:
+    """Three-way verdict from per-rival margins (rival AICc minus target AICc)."""
+    if any(not np.isfinite(m) for m in margins.values()):
+        return WindowLabel.UNDERDETERMINED
+    if any(m <= -delta for m in margins.values()):
+        return WindowLabel.INVALID
+    if all(m >= required_margin(target, r, delta) for r, m in margins.items()):
+        return WindowLabel.TYPE
+    return WindowLabel.UNDERDETERMINED
 
 
 def candidate_windows(tau_obs: FloatArray, *, min_dots: int = 5) -> list[tuple[float, float]]:

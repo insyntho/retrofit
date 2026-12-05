@@ -29,6 +29,7 @@ class Form:
     lower: FloatArray
     upper: FloatArray
     starts: StartFn
+    expensive: bool = False
 
     @property
     def n_params(self) -> int:
@@ -60,16 +61,51 @@ def _linear_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
     return [_arr(first, last - first)]
 
 
-# --- Exponential: c + A exp(-k x) ------------------------------------------------------
+# --- Linear-limit parameterizations ------------------------------------------------------
+# Exponential, Log and Sqrt are written as  u = a + s * g_b(x)  with g_b(x) -> x as b -> 0,
+# so each family contains the straight line as its limit (a real nesting; E-007 C2). With
+# b fixed the model is linear in (a, s), so starts come from least squares on a grid of b.
 
 
-def _exponential(x: FloatArray, p: FloatArray) -> FloatArray:
-    return p[0] + p[1] * np.exp(-p[2] * x)
+def _g_exp(x: FloatArray, k: float) -> FloatArray:
+    return -np.expm1(-k * x) / k
 
 
-def _exponential_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
-    first, last, _, _ = _ends(x, u)
-    return [_arr(last, first - last, k) for k in (1.0, 4.0, 15.0)]
+def _g_log(x: FloatArray, b: float) -> FloatArray:
+    return np.log1p(b * x) / b
+
+
+def _g_sqrt(x: FloatArray, b: float) -> FloatArray:
+    return 2.0 * (np.sqrt(np.maximum(1.0 + b * x, 0.0)) - 1.0) / b
+
+
+def _curved(g: Callable[[FloatArray, float], FloatArray]) -> EvalFn:
+    def evaluate(x: FloatArray, p: FloatArray) -> FloatArray:
+        return p[0] + p[1] * g(x, max(float(p[2]), 1e-9))
+
+    return evaluate
+
+
+def _curved_starts(
+    g: Callable[[FloatArray, float], FloatArray], grid: tuple[float, ...]
+) -> StartFn:
+    def starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
+        out = []
+        for b in grid:
+            basis = np.column_stack([np.ones_like(x), g(x, b)])
+            coef, *_ = np.linalg.lstsq(basis, u, rcond=None)
+            out.append(_arr(float(coef[0]), float(coef[1]), b))
+        return out
+
+    return starts
+
+
+_exponential = _curved(_g_exp)
+_exponential_starts = _curved_starts(_g_exp, (1e-3, 1.0, 4.0, 15.0))
+_log = _curved(_g_log)
+_log_starts = _curved_starts(_g_log, (1e-3, 3.0, 30.0, 300.0))
+_sqrt = _curved(_g_sqrt)
+_sqrt_starts = _curved_starts(_g_sqrt, (1e-3, 3.0, 50.0, 1e3, 3e4))
 
 
 # --- Two-exponential linear compartment family -----------------------------------------
@@ -190,29 +226,6 @@ def _hill_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
     ]
 
 
-# --- Sqrt and Log (Elovich) ---------------------------------------------------------------
-
-
-def _sqrt(x: FloatArray, p: FloatArray) -> FloatArray:
-    return p[0] + np.sqrt(np.maximum(p[1] + p[2] * x, 0.0))
-
-
-def _sqrt_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
-    first, last, _, _ = _ends(x, u)
-    rise = max(last - first, 1e-2)
-    return [_arr(first - np.sqrt(a), a, (rise + np.sqrt(a)) ** 2 - a) for a in (1e-3, 0.05, 0.5)]
-
-
-def _log(x: FloatArray, p: FloatArray) -> FloatArray:
-    return p[0] + p[1] * np.log1p(p[2] * x)
-
-
-def _log_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
-    first, last, _, _ = _ends(x, u)
-    rise = max(last - first, 1e-2)
-    return [_arr(first, rise / np.log1p(b), b) for b in (3.0, 30.0, 300.0)]
-
-
 # --- Damped wave: c + A exp(-z x) cos(w x + phi) ------------------------------------------
 
 
@@ -232,6 +245,15 @@ def _wave_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
 
 _INF = 1e3
 
+# Rivals that contain the target as a special or limiting case. For these pairs the AICc
+# margin of the simpler target is capped near 2 when the extra parameter is uninformative
+# (Arnold 2010), so the labeler uses parsimony: the target passes against a nesting rival
+# when its margin is >= 0 rather than >= delta (evidence log E-007 C2).
+NESTED_IN: dict[ShapeType, frozenset[ShapeType]] = {
+    ShapeType.LINEAR: frozenset({ShapeType.EXPONENTIAL, ShapeType.LOG, ShapeType.SQRT}),
+    ShapeType.EXPONENTIAL: frozenset({ShapeType.MICHAELIS_MENTEN, ShapeType.BIEXPONENTIAL}),
+}
+
 FAMILIES: dict[ShapeType, tuple[Form, ...]] = {
     ShapeType.LINEAR: (
         Form("line", _linear, _arr(-_INF, -_INF), _arr(_INF, _INF), _linear_starts),
@@ -240,8 +262,8 @@ FAMILIES: dict[ShapeType, tuple[Form, ...]] = {
         Form(
             "exp",
             _exponential,
-            _arr(-5.0, -10.0, 0.05),
-            _arr(5.0, 10.0, 120.0),
+            _arr(-5.0, -1e3, 1e-6),
+            _arr(5.0, 1e3, 150.0),
             _exponential_starts,
         ),
     ),
@@ -304,14 +326,15 @@ FAMILIES: dict[ShapeType, tuple[Form, ...]] = {
             _arr(0.0, 0.0, 0.0, 1e-3, 1.0, 0.05),
             _arr(5.0, 200.0, 500.0, 5.0, 10.0, 200.0),
             _hill_starts,
+            expensive=True,
         ),
     ),
     ShapeType.SQRT: (
         Form(
             "sqrt",
             _sqrt,
-            _arr(-10.0, 0.0, 0.0),
-            _arr(10.0, 50.0, 500.0),
+            _arr(-5.0, 0.0, 1e-6),
+            _arr(5.0, 1e4, 1e6),
             _sqrt_starts,
         ),
     ),
@@ -319,8 +342,8 @@ FAMILIES: dict[ShapeType, tuple[Form, ...]] = {
         Form(
             "elovich",
             _log,
-            _arr(-5.0, 0.0, 1e-3),
-            _arr(5.0, 20.0, 5000.0),
+            _arr(-5.0, 0.0, 1e-6),
+            _arr(5.0, 1e4, 1e4),
             _log_starts,
         ),
     ),

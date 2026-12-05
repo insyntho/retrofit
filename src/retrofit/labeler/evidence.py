@@ -25,7 +25,12 @@ import numpy as np
 from retrofit.generator.recipes import CONFUSABLE_NEIGHBORS
 from retrofit.generator.types import ShapeType
 from retrofit.labeler.families import FAMILIES
-from retrofit.labeler.label import candidate_windows, fit_type
+from retrofit.labeler.label import (
+    WindowLabel,
+    candidate_windows,
+    fit_type,
+    verdict_from_margins,
+)
 from retrofit.types import FloatArray
 
 
@@ -36,7 +41,11 @@ class ExpectedWindow:
     tau_start: float
     tau_end: float
     n_obs: int
+    target: ShapeType
     margins: dict[ShapeType, float]
+
+    def label(self, delta: float = 4.0) -> WindowLabel:
+        return verdict_from_margins(self.target, self.margins, delta)
 
     @property
     def width(self) -> float:
@@ -87,26 +96,38 @@ def expected_window(
     *,
     noise: float,
     neighbors: Sequence[ShapeType] | None = None,
+    warm: dict[ShapeType, dict[str, FloatArray]] | None = None,
 ) -> ExpectedWindow:
-    """Expected AICc margin of target over each rival on this window's dots (noise-free)."""
+    """Expected AICc margin of target over each rival on this window's dots (noise-free).
+
+    As in the T-criterion, each rival is fit to the noise-free true values *at the design
+    points* (the dots inside the window) and D_R is its residual sum of squares / sigma^2.
+    Fits use global tau, valid for crops of autonomous solutions (E-001 C1), so parameters
+    from a neighboring window are a good warm start. ``warm`` is updated in place.
+    """
     rivals = tuple(neighbors) if neighbors is not None else CONFUSABLE_NEIGHBORS[target]
     in_win = (tau_dots >= tau_start - 1e-12) & (tau_dots <= tau_end + 1e-12)
-    n = int(np.sum(in_win))
+    x = tau_dots[in_win]
+    y = np.interp(x, tau_dense, u_true)
+    n = int(x.size)
     sigma2 = max(noise * noise, 1e-10)
     k_t = _min_params(target)
     aicc_t = _expected_aicc(max(n - k_t, 1), n, k_t)
     margins: dict[ShapeType, float] = {}
     for rival in rivals:
-        dev = rival_deviation(tau_dense, u_true, rival, tau_start, tau_end)
-        d_at_dots = np.interp(tau_dots[in_win], tau_dense, np.nan_to_num(dev))
-        d_sum = float(np.sum(d_at_dots * d_at_dots) / sigma2)
         k_r = _min_params(rival)
+        if n - (k_r + 1) - 1 <= 0 or not np.isfinite(aicc_t):
+            # A model that cannot be evaluated on these dots cannot be ruled out either
+            # (same strict rule as label_window: rival-not-evaluable -> not a TYPE box).
+            margins[rival] = float("-inf")
+            continue
+        fit = fit_type(rival, x, y, var_floor=1e-14, warm=None if warm is None else warm.get(rival))
+        if warm is not None:
+            warm.setdefault(rival, {})[fit.form] = fit.params
+        d_sum = float(fit.rss / sigma2)
         aicc_r = _expected_aicc(max(n - k_r, 1) + d_sum, n, k_r)
-        # A model that cannot be evaluated on these dots cannot be ruled out either
-        # (same strict rule as label_window: rival-not-evaluable -> not a TYPE box).
-        ok = np.isfinite(aicc_r) and np.isfinite(aicc_t)
-        margins[rival] = aicc_r - aicc_t if ok else float("-inf")
-    return ExpectedWindow(tau_start, tau_end, n, margins)
+        margins[rival] = aicc_r - aicc_t
+    return ExpectedWindow(tau_start, tau_end, n, target, margins)
 
 
 def evidence_box(
@@ -125,6 +146,55 @@ def evidence_box(
         expected_window(tau_dense, u_true, tau_dots, target, a, b, noise=noise, neighbors=neighbors)
         for a, b in candidate_windows(tau_dots, min_dots=min_dots)
     ]
-    hits = [w for w in wins if np.isfinite(w.margin) and w.margin >= delta]
+    hits = [w for w in wins if w.label(delta) is WindowLabel.TYPE]
     best = min(hits, key=lambda w: (w.width, -w.margin)) if hits else None
     return best, wins
+
+
+def window_edges(dots: FloatArray, i: int, j: int) -> tuple[float, float]:
+    """Window [start, end] covering unique dots i..j, with edges midway to the neighbors."""
+    lo = float(dots[0]) if i == 0 else 0.5 * float(dots[i - 1] + dots[i])
+    hi = float(dots[-1]) if j == dots.size - 1 else 0.5 * float(dots[j] + dots[j + 1])
+    return lo, hi
+
+
+def minimal_evidence_window(
+    tau_dense: FloatArray,
+    u_true: FloatArray,
+    dots: FloatArray,
+    target: ShapeType,
+    *,
+    noise: float,
+    delta: float = 4.0,
+    min_dots: int = 5,
+    neighbors: Sequence[ShapeType] | None = None,
+) -> tuple[ExpectedWindow | None, tuple[int, int] | None]:
+    """Pruned search for the narrowest window with expected margin >= delta.
+
+    Same answer as ``evidence_box`` up to ties, but for each start it stops at the first end
+    that succeeds and skips ends that cannot beat the narrowest window found so far.
+    """
+    best: ExpectedWindow | None = None
+    best_ij: tuple[int, int] | None = None
+    warm: dict[ShapeType, dict[str, FloatArray]] = {}
+    for i in range(dots.size - min_dots + 1):
+        for j in range(i + min_dots - 1, dots.size):
+            lo, hi = window_edges(dots, i, j)
+            if best is not None and hi - lo >= best.width:
+                break
+            w = expected_window(
+                tau_dense,
+                u_true,
+                dots,
+                target,
+                lo,
+                hi,
+                noise=noise,
+                neighbors=neighbors,
+                warm=warm,
+            )
+            if w.label(delta) is WindowLabel.TYPE:
+                if best is None or (w.width, -w.margin) < (best.width, -best.margin):
+                    best, best_ij = w, (i, j)
+                break
+    return best, best_ij
