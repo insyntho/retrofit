@@ -147,3 +147,37 @@ All loads are in units of g and capped below g.
 **Honest cost: two constants.**
 - $L$ sets the time scale the wobble resonates with: one scale, not all scales.
 - Damping sets how long the wobble rings after a bend. The "wobble died down → straight stretch" reading needs damping.
+
+## 6. Scale: where the Tracer's numbers come from (2026-12-06)
+
+### 6.1 Normalization (colleague's note, saved verbatim in substance)
+
+- **Zero-preserving normalization.** $\tau = (t - t_0)/\Delta t \in [0,1]$ and $u = y / y_{\max}$.
+  - This gives every curve one canonical geometric arena.
+  - It keeps $u = 0$ as true biological zero, so ratios and $\ln u$ stay valid.
+- **Never min–max on height.** $(y - \min)/(\max - \min)$ destroys true zero. A 5 % drift (10 → 9.5) gets stretched to 1 → 0, faking 100 % depletion.
+- **Lower-left $(0,0)$ origin.** Positive slope means rising concentration, $\kappa < 0$ means a concave-down peak, and phase-loop orientation stays consistent.
+- **Buckingham Π.** Scaling out $T$ and $Y_{\max}$ collapses 3-parameter kinetic laws onto points (Logistic, Gompertz) or 1-D families (Michaelis–Menten indexed by $\beta = y_0/K$).
+- **Status in code:** `build_trace` (`src/retrofit/io/contract.py`) already does exactly this (`y_scale = y_max`, `tau` by span). The normalization is correct.
+
+### 6.2 Why the first physical Tracer was wrong (2026-12-06)
+
+- It set $g = 1$ and a speed of 1 in arena units, with no corner limit. That is a made-up scale.
+- It produced side loads of tens of g at sharp peaks, and the cable car looped. Both are physically impossible, because real vehicles brake for curves.
+- The follow-up "cap every load at 0.1 g" was a second made-up number. **Rejected.**
+
+### 6.3 Rigorous replacement (Proposal)
+
+- **Ratios only.** By Buckingham Π ([Wikipedia](https://en.wikipedia.org/wiki/Buckingham_pi_theorem)), the speed profile depends only on ratios of lengths. The relevant ratio is bend radius vs. the tightest radius the vehicle takes at full speed.
+- **One grip budget (friction circle).**
+  - Braking and cornering share a single limit: total acceleration $\le \mu g$ ([Kamm circle](https://kfz-tech.de/Engl/Biblio/Fahrwerk/KammscherKreis.htm)).
+  - So there is no separate braking constant. The Tracer sees the whole road and brakes as late as the budget allows.
+- **The length scale comes from the data (sagitta).**
+  - A bend of radius $R$ over a dot gap $c$ bulges $c^2/(8R)$ ([Sagitta](https://en.wikipedia.org/wiki/Sagitta_(geometry))).
+  - If that bulge is below the noise $\sigma$, the data cannot tell the bend from noise.
+  - So the tightest bend the data supports is $R_{\text{data}} \approx c^2/(8\sigma)$, in arena units. It is different for every dataset, and nothing is typed in.
+  - The Tracer takes $R_{\text{data}}$ at full speed and brakes for anything sharper.
+
+**Open questions:**
+- $\mu$ (grip vs gravity) is the one number the data does not fix.
+- The cable car's string length and damping also set a time scale.
