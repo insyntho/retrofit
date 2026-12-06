@@ -1,4 +1,4 @@
-"""Accuracy of the Tracer's heat segments against ground truth (training-design stages 1-3).
+"""Accuracy of the Tracer's hot strip against ground truth (training-design stages 1-3).
 
 For each case: draw a true curve from the generator's recipes, then ride
 
@@ -7,8 +7,11 @@ For each case: draw a true curve from the generator's recipes, then ride
 * ``noise-<f>``: the same dots with observation noise f of the amplitude (stage 3),
 
 and compare each ride with the truth ride (hot strip, readings, banking) and with the
-recipe's true feature boxes (coverage, landmark hits, precision). Everything is in normalized
-time tau, so the comparisons don't depend on units.
+recipe's true feature boxes (coverage, landmark hits, precision). The hot strip is the corners
+(|bend| > 1). Each version's corners are also run through the noise test
+(``retrofit.curve.significance``, global ERL envelope against a straight-line null) at several
+levels alpha, and the surviving strip is compared with the truth's corners the same way.
+Everything is in normalized time tau, so the comparisons don't depend on units.
 
 Heavy: meant to run on Colab via ``notebooks/ride_accuracy_colab.ipynb``.
 """
@@ -53,6 +56,14 @@ _STYLES = (
 )
 
 
+def _mask(windows: Any) -> np.ndarray:
+    """The comparison grid's points that lie inside any of the time windows."""
+    hot = np.zeros(_GRID.size, dtype=bool)
+    for a, b in windows:
+        hot |= (_GRID >= a) & (_GRID <= b)
+    return hot
+
+
 def _ride_of(t: np.ndarray, y: np.ndarray, config: CurveConfig) -> dict[str, Any]:
     """Build and ride one curve; return its strip and readings on the comparison grid."""
     t0 = time.perf_counter()
@@ -66,7 +77,15 @@ def _ride_of(t: np.ndarray, y: np.ndarray, config: CurveConfig) -> dict[str, Any
         "crumbs": int(ride.param.size),
         "rejected": int(ride.rejected_steps),
         "windows": [list(w) for w in ride.hot_windows()],
-        "hot": np.interp(_GRID, ride.time, ride.heat) > 1.0,
+        "hot": _mask(ride.hot_windows()),
+        # Inputs of the noise test, run later in the main process (on the GPU).
+        "test": {
+            "trace": curve.trace,
+            "ride": ride,
+            "sigma": curve.noise,
+            "degree": config.bspline_degree,
+            "refine": config.bspline_refine,
+        },
     }
     for name in READINGS:
         vals = getattr(ride, name)
@@ -203,7 +222,10 @@ def run_case(seed: int, shape_type: str) -> list[dict[str, Any]]:
             truth_ride = ride
         row.update(
             {
+                "_test": ride["test"],
+                "_truth_hot": (truth_ride if truth_ride is not None else ride)["hot"],
                 "ok": True,
+                "sigma_hat": ride["test"]["sigma"],
                 "error": None,
                 "seconds": ride["seconds"],
                 "banking": ride["banking"],
@@ -217,6 +239,64 @@ def run_case(seed: int, shape_type: str) -> list[dict[str, Any]]:
         if truth_ride is not None and name != "truth":
             row.update(_vs_truth(ride, truth_ride))
         rows.append(row)
+    return rows
+
+
+def _alpha_key(alpha: float) -> str:
+    return f"a{alpha:g}"
+
+
+def add_corner_tests(
+    rows: list[dict[str, Any]],
+    *,
+    alphas: tuple[float, ...],
+    n_sim: int,
+    device: Any = None,
+) -> list[dict[str, Any]]:
+    """Run the noise test on every ridden row and score the surviving strip vs the truth's
+    corners. Drops the rows' private test inputs; returns the rows."""
+    from retrofit.curve.significance import corner_test
+
+    for row in rows:
+        inp = row.pop("_test", None)
+        truth_hot = row.pop("_truth_hot", None)
+        if inp is None or truth_hot is None:
+            continue
+        t0 = time.perf_counter()
+        test = corner_test(
+            inp["trace"],
+            inp["ride"],
+            inp["sigma"],
+            degree=inp["degree"],
+            refine=inp["refine"],
+            alphas=alphas,
+            n_sim=n_sim,
+            seed=int(row["seed"]),
+            device=device,
+        )
+        row["test_seconds"] = time.perf_counter() - t0
+        row["p_value"] = test.p_value
+        for alpha in alphas:
+            key = _alpha_key(alpha)
+            hot = _mask(test.windows[alpha])
+            union = int(np.sum(hot | truth_hot))
+            row[f"{key}_strip_disagree"] = float(np.mean(hot != truth_hot))
+            row[f"{key}_hot_iou"] = float(np.sum(hot & truth_hot)) / union if union else 1.0
+            row[f"{key}_hot_fraction"] = float(np.mean(hot))
+            row[f"{key}_segments"] = len(test.windows[alpha])
+            row[f"{key}_any"] = bool(test.windows[alpha])
+            row[f"{key}_reject"] = bool(test.p_value <= alpha)
+            row[f"{key}_windows"] = json.dumps(
+                [[round(a, 5), round(b, 5)] for a, b in test.windows[alpha]]
+            )
+    return rows
+
+
+def strip_private(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop the noise-test inputs (when the test is not run)."""
+    for row in rows:
+        row.pop("_test", None)
+        row.pop("_truth_hot", None)
     return rows
 
 
@@ -240,7 +320,20 @@ _SUMMARY_KEYS = (
     *(f"{r}_corr" for r in READINGS),
     *(f"{r}_maxdiff" for r in READINGS),
     "seconds",
+    "test_seconds",
+    "p_value",
+    "sigma_hat",
 )
+
+
+def _alpha_keys(rows: list[dict[str, Any]]) -> list[str]:
+    keys = sorted({k for r in rows for k in r if k.startswith("a") and k.endswith("_any")})
+    return [k[: -len("_any")] for k in keys]
+
+
+def _share(flags: list[Any]) -> float | None:
+    v = [bool(f) for f in flags if f is not None]
+    return sum(v) / len(v) if v else None
 
 
 def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -266,18 +359,38 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "by_type": {},
             "by_dots": {},
         }
+        akeys = _alpha_keys(ok)
+        block["alpha"] = {
+            a: {
+                "strip_disagree": _q([r.get(f"{a}_strip_disagree") for r in ok]),
+                "hot_iou": _q([r.get(f"{a}_hot_iou") for r in ok]),
+                "hot_fraction": _q([r.get(f"{a}_hot_fraction") for r in ok]),
+                "segments": _q([r.get(f"{a}_segments") for r in ok]),
+                "any_share": _share([r.get(f"{a}_any") for r in ok]),
+                "reject_share": _share([r.get(f"{a}_reject") for r in ok]),
+            }
+            for a in akeys
+        }
         for typ in sorted({r["type"] for r in ok}):
             sub = [r for r in ok if r["type"] == typ]
             block["by_type"][typ] = {
                 k: _q([r.get(k) for r in sub])
-                for k in ("strip_disagree", "hot_iou", "box_coverage", "landmark_hit")
+                for k in ("strip_disagree", "hot_iou", "hot_fraction", "box_coverage")
             }
+            for a in akeys:
+                block["by_type"][typ][a] = {
+                    "strip_disagree": _q([r.get(f"{a}_strip_disagree") for r in sub]),
+                    "any_share": _share([r.get(f"{a}_any") for r in sub]),
+                    "reject_share": _share([r.get(f"{a}_reject") for r in sub]),
+                }
         for lo, hi in ((5, 9), (10, 14), (15, 19), (20, 25)):
             sub = [r for r in ok if lo <= r.get("dots", 0) <= hi]
             block["by_dots"][f"{lo}-{hi}"] = {
                 k: _q([r.get(k) for r in sub])
                 for k in ("strip_disagree", "hot_iou", "box_coverage")
             }
+            for a in akeys:
+                block["by_dots"][f"{lo}-{hi}"][a] = _q([r.get(f"{a}_strip_disagree") for r in sub])
         out["versions"][ver] = block
     return out
 

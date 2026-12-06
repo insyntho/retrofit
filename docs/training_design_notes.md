@@ -323,3 +323,37 @@ The stress test on R's Theoph and Indometh (section 6.5) showed the grid Tracer'
 - **End bits.** Truth strips often have short hot bits at both ends.
 
 **Compute (owner, standing rule, 2026-12-06): always optimise for a Colab L4 GPU runtime.** Notebooks ask for L4. Work that can run on the GPU (training, batched tensor maths) goes there. The ride evaluation is step-by-step adaptive integration with events, so it cannot use the GPU. It uses all of the runtime's CPU cores instead: one process per core, forked so the package isn't re-imported, and one BLAS/OpenMP thread per process to avoid oversubscription.
+
+## 10. First Colab results, corners, and the noise test (Decision, owner, 2026-12-06)
+
+**First Colab run (1100 cases, 5500 rides, no failures).**
+
+- **The relative heat cut can't find features.** Clean dots disagreed with the truth strip on 0.34 of the length, and heat correlated with truth at r = 0.20.
+- **A straight line still lit up.** Rebuilt from 10 exact dots, a line with a largest bend of 1e-13 had heat from 0.1 to 3.2 and 4 hot segments covering 38% of it. Heat scaled to a mean of 1 ranks rounding noise.
+- **More dots made it worse.** 25 dots disagreed 0.38, against 0.35 for 6 dots.
+- **Midpoint refinement is not the main cause.** On 21 cases, turning it off halved the segment count but left the disagreement at 0.37–0.38.
+- **Speed and swing do track.** Swing correlated at r = 0.99 clean and 0.93 at 4.5% noise; speed at 0.82 clean.
+
+**Decisions (owner):**
+
+- **Hot strip = corners: |bend| > 1.** Grip caps the speed below cruise there (a radius smaller than the arena unit). Picked over "speed < cruise", which smears the braking run-up over most of a logistic or hill curve.
+  - On 21 cases the clean strip's disagreement with truth fell from 0.37 to 0.20, and straight lines have no corners.
+  - Edges are exact: the real roots of N² = |r'|⁶ per spline piece, where N = x'y'' − y'x''. They are added to the ride's breaks, so a breadcrumb sits on every edge. Heat stays as a reading.
+- **Noise test: global ERL envelope, with α swept on Colab** for the owner to pick.
+  - **Null:** the least-squares straight line through the dots, plus the app's own σ̂, at the same timestamps and replicate pattern.
+  - **Source:** Myllymäki & Mrkvička, *GET*, [arXiv:1911.06583](https://arxiv.org/abs/1911.06583), app. A.1–A.2, eqs. 7–10, checked against the PDF.
+  - **Which corners survive:** at level α, a corner survives where its bend beats the one-sided upper envelope. Definition 2.1 (IGI): the data leaves the envelope iff the test rejects.
+
+**Built.**
+
+- **`retrofit.curve.significance`.** It reproduces the app's whole path pipeline batched in torch float64: Talbot banking, refinement, Greville knots, de Boor, and a safeguarded Newton solve for each breadcrumb's parameter. It matches `build_curve` + `ExactPath` to 1e-12.
+  - **Workload:** every null simulation of a curve is evaluated at once, on the L4 in the notebook.
+  - **Speed:** about 0.1–0.5 s per curve on CPU with 999 simulations.
+- **Measured in the data's frame.** The simulations use the data's height scale and banking. Re-normalizing and re-banking each simulation zoomed the frame onto the noise: on a pulse case the nulls' sharpest bend was ~4200 against the real peak's 59, and an obvious peak got p = 1.
+- **The notebook** runs rides on every CPU core and the tests on the GPU in the main process, at α ∈ {0.01, 0.025, 0.05, 0.1, 0.2} with 1999 simulations. Straight lines (`linear`) give the false-alarm rate.
+
+**Seen before the run (5 cases, to be measured):**
+
+- **Pointwise bend at stage-3 noise has little power.** At 2.5% noise not even a clear pulse peak passes (p = 0.89). Bend is a second derivative: noise at dot spacing h gives bends of order σ/h², comparable to real corners.
+  - If Colab confirms this, the next question is a statistic that integrates over the corner, such as the heading change across it, instead of pointwise bend.
+- **σ̂ quality matters.** On some 4.5%-noise cases σ̂ came out around 0.02, which caused false corners. `estimate_noise` also floors σ̂ at 0.002, so the dense truth never passes the test. Truth isn't meant to be tested: its raw corners are the reference.

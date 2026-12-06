@@ -118,10 +118,14 @@ def test_tracer_readings_do_not_depend_on_tolerance() -> None:
         ca = np.interp(grid, coarse.distance, getattr(coarse, name))
         fa = np.interp(grid, fine.distance, getattr(fine, name))
         assert float(np.max(np.abs(ca - fa))) < 1e-2
-    # The hot / cold strip along the straightened string is the same.
-    hot_c = np.interp(grid, coarse.distance, coarse.heat) > 1.0
-    hot_f = np.interp(grid, fine.distance, fine.heat) > 1.0
-    assert float(np.mean(hot_c != hot_f)) < 0.05
+    # The hot strip's edges are exact |bend| crossings, so only the distance integral moves
+    # them: they agree to the coarse ride's tolerance on the length.
+    segs_c, segs_f = coarse.hot_segments(), fine.hot_segments()
+    assert segs_c and len(segs_c) == len(segs_f)
+    length = float(fine.distance[-1])
+    for (a_c, b_c), (a_f, b_f) in zip(segs_c, segs_f, strict=True):
+        assert abs(a_c - a_f) < 10.0 * coarse.rtol * length
+        assert abs(b_c - b_f) < 10.0 * coarse.rtol * length
 
 
 def test_parameter_glossary_naming_rule() -> None:
@@ -182,13 +186,28 @@ def test_talbot_banking_matches_paper_cases() -> None:
     assert abs(float(a.time[0])) < 1e-12 and abs(float(a.time[-1]) - 1.0) < 1e-9
 
 
-def test_hot_segments_follow_heat_above_mean() -> None:
+def test_hot_segments_are_corners() -> None:
+    """Hot = |bend| above 1 (grip caps the speed below cruise), with edges on the crossings."""
     ride = _ride(_T_OBS, _C_OBS)
     segs = ride.hot_segments()
     assert segs
     for a, b in segs:
         assert 0.0 <= a < b <= float(ride.distance[-1])
         inside = (ride.distance > a) & (ride.distance < b)
-        assert np.all(ride.heat[inside] > 1.0)
+        assert np.all(np.abs(ride.bend[inside]) > 1.0)
+        # An edge inside the ride is a breadcrumb sitting on |bend| = 1.
+        for edge in (a, b):
+            if 0.0 < edge < float(ride.distance[-1]):
+                i = int(np.argmin(np.abs(ride.distance - edge)))
+                assert ride.distance[i] == edge
+                assert abs(abs(float(ride.bend[i])) - 1.0) < 1e-9
     for (_, b0), (a1, _) in zip(segs[:-1], segs[1:], strict=True):
-        assert b0 <= a1
+        assert b0 < a1
+    cold = np.ones(ride.distance.size, dtype=bool)
+    for a, b in segs:
+        cold &= ~((ride.distance > a) & (ride.distance < b))
+    assert np.all(np.abs(ride.bend[cold]) <= 1.0 + 1e-9)
+
+    # A straight line has no corners, whatever its tilt.
+    t = np.linspace(0.0, 10.0, 15)
+    assert _ride(t, 0.3 + 0.2 * t).hot_segments() == ()

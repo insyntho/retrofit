@@ -4,7 +4,9 @@ The path is the builder's exact B-spline (tau(q), u(q)) in the normalized arena,
 heading, bend and the bend's rate are evaluated exactly at any parameter value. Nothing is
 sampled on a fixed grid. The Tracer rides it with an embedded Runge-Kutta pair and the
 explicit Gustafsson step-size controller; the steps it accepts are the breadcrumbs, and their
-density is the heat map (short steps where the ride changes fast, long steps on calm road).
+density is the heat (short steps where the ride changes fast, long steps on calm road). The hot
+strip is the corners: where |bend| > 1, grip caps the speed below cruise. Its edges are the
+exact |bend| = 1 crossings (polynomial roots), which the ride lands on like knots.
 
 Physics (docs/training_design_notes.md sections 5-6):
 
@@ -52,6 +54,9 @@ _CRUISE = 1.0
 # Cabin: maximally flat (Butterworth) damping; natural frequency of a one-unit bend at cruise.
 _CABIN_DAMPING = 1.0 / math.sqrt(2.0)
 _CABIN_OMEGA = 1.0
+# A bend is a corner (the hot strip) where grip caps the speed below cruise: v^2 <= grip/|bend|
+# drops under cruise^2 once |bend| > grip / cruise^2, a radius smaller than the arena unit.
+_CORNER_BEND = _GRIP / (_CRUISE * _CRUISE)
 
 # Bogacki-Shampine 3(2), as in scipy.integrate.RK23.
 _BS_C = (0.0, 0.5, 0.75)
@@ -137,6 +142,28 @@ class ExactPath:
                 y1, y2, y3 = (np.poly1d(c) for c in cy[1:4])
                 num = x1 * y2 - y1 * x2
                 poly = (x1 * y3 - y1 * x3) * (x1 * x1 + y1 * y1) - 3 * num * (x1 * x2 + y1 * y2)
+                width = float(self._hi[i] - self._lo[i])
+                for r in np.roots(poly.coeffs) if poly.order > 0 else []:
+                    if abs(r.imag) <= 1e-12 * width and 0.0 < r.real < width:
+                        out.append(float(self._lo[i] + r.real))
+        return np.unique(np.asarray(out, dtype=np.float64))
+
+    def bend_crossings(self, level: float) -> FloatArray:
+        """Every q inside (0, 1) where |bend| = level, sorted.
+
+        Inside a span |bend| = level is N^2 = level^2 |r'|^6 with N = x'y'' - y'x'', a
+        polynomial of degree 6k - 6 built exactly from the piece's coefficients; its real
+        roots inside the span are the crossings. Knots are left to ``breakpoints``.
+        """
+        out: list[float] = []
+        if self._deg >= 2:
+            for i in range(self._lo.size):
+                cx, cy = self._cx[i], self._cy[i]
+                x1, x2 = (np.poly1d(c) for c in cx[1:3])
+                y1, y2 = (np.poly1d(c) for c in cy[1:3])
+                num = x1 * y2 - y1 * x2
+                speed2 = x1 * x1 + y1 * y1
+                poly = num * num - (level * level) * speed2 * speed2 * speed2
                 width = float(self._hi[i] - self._lo[i])
                 for r in np.roots(poly.coeffs) if poly.order > 0 else []:
                     if abs(r.imag) <= 1e-12 * width and 0.0 < r.real < width:
@@ -410,35 +437,16 @@ class Ride:
     swing: FloatArray
     ride_time: FloatArray
     heat: FloatArray
+    hot: tuple[tuple[float, float], ...]
     rejected_steps: int
     rtol: float
     atol: float
 
     def hot_segments(self) -> tuple[tuple[float, float], ...]:
-        """Stretches of the straightened string where heat is above its mean (1), as
-        (distance start, distance end). Edges sit where heat crosses 1 between breadcrumbs."""
-        hot = self.heat > 1.0
-        if not np.any(hot):
-            return ()
-        s, h = self.distance, self.heat
-
-        def edge(i: int) -> float:
-            # Crossing of heat = 1 between crumb i and i + 1 (linear in distance).
-            dh = float(h[i + 1] - h[i])
-            frac = (1.0 - float(h[i])) / dh if dh != 0.0 else 0.5
-            return float(s[i] + frac * (s[i + 1] - s[i]))
-
-        out: list[tuple[float, float]] = []
-        start = float(s[0]) if hot[0] else None
-        for i in range(hot.size - 1):
-            if not hot[i] and hot[i + 1]:
-                start = edge(i)
-            elif hot[i] and not hot[i + 1] and start is not None:
-                out.append((start, edge(i)))
-                start = None
-        if start is not None:
-            out.append((start, float(s[-1])))
-        return tuple((a, b) for a, b in out if b > a)
+        """Stretches of the straightened string that are corners (|bend| above the corner
+        bend, where grip caps the speed below cruise), as (distance start, distance end).
+        Breadcrumbs land on every |bend| crossing, so the edges are exact."""
+        return self.hot
 
     def hot_windows(self) -> tuple[tuple[float, float], ...]:
         """The hot segments as normalized time windows (time start, time end)."""
@@ -458,7 +466,7 @@ def ride_path(
     atol: float = DEFAULT_ATOL,
 ) -> Ride:
     """Ride the exact path: backward braking sweep, then the forward ride with the cabin."""
-    breaks = path.breakpoints()
+    breaks = np.union1d(path.breakpoints(), path.bend_crossings(_CORNER_BEND))
 
     def geo(q: float, span: int | None = None) -> tuple[float, float, float, float, float, float]:
         """(m, heading, bend, cap, d cap/dq, d bend/dq) at q on piece ``span``."""
@@ -635,6 +643,22 @@ def ride_path(
     else:
         heat = np.ones(n)
 
+    # Hot strip: steps whose |bend| is above the corner bend. Every crossing is a breadcrumb,
+    # so |bend| - corner keeps one sign on each step and its midpoint decides the step.
+    hot_step = [
+        abs(path.local(0.5 * float(fwd.x[i] + fwd.x[i + 1]))[2]) > _CORNER_BEND
+        for i in range(n - 1)
+    ]
+    hot: list[tuple[float, float]] = []
+    for i, is_hot in enumerate(hot_step):
+        if not is_hot:
+            continue
+        a, b = float(distance[i]), float(distance[i + 1])
+        if hot and hot[-1][1] == a:
+            hot[-1] = (hot[-1][0], b)
+        else:
+            hot.append((a, b))
+
     return Ride(
         param=fwd.x,
         distance=distance,
@@ -648,6 +672,7 @@ def ride_path(
         swing=fwd.y[:, 3],
         ride_time=fwd.y[:, 2],
         heat=heat,
+        hot=tuple((a, b) for a, b in hot if b > a),
         rejected_steps=back.rejected + fwd.rejected,
         rtol=rtol,
         atol=atol,

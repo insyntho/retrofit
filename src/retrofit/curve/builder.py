@@ -58,7 +58,8 @@ PARAMETER_GLOSSARY: dict[str, str] = {
     "side-force": "Front view (train): lateral load speed^2 * bend, fraction of grip (sway ~ it).",
     "swing": "Bottom view (cable car): hanging cabin angle, grip units (lean plus wobble).",
     "heat": "Breadcrumb density the step controller asks for; mean 1 over the ride. Segments: "
-    "stretches of the straightened string where heat is above 1.",
+    "corners, stretches of the straightened string where |bend| > 1 (grip caps the speed "
+    "below cruise), edges exact.",
     "phase": "Phase portrait trajectory (height, slope) eliminating explicit time.",
     "phase-area": "Signed loop area enclosed in phase space (zero for 1-state autonomous ODEs).",
     "log-curve": "Log-space trajectory (time, ln(height)) straightening exponentials.",
