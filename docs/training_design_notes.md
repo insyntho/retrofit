@@ -398,4 +398,6 @@ Each fixes one failure mode and breaks another: the max scan gives 0% pure-line 
 - **Persistence-based strength** (stability: Cohen-Steiner, Edelsbrunner & Harer, DCG 2007; confidence sets: Fasy et al., Ann. Stat. 2014). The superlevel persistence of the ruler profile is dominated by one global arch, for data and null rows alike: after BH calibration, 0 bars per curve survive. Not a usable strength measure.
 - **SMUCE scale calibration** (Frick, Munk & Sieling, JRSS-B 2014): giving the multiscale TLS scan its per-scale penalty (the empirical analogue of √(2 log(e n / |I|))) recovers the ERL's wide-feature behaviour (Gompertz at 4.5%: 0.23 vs 0.80 unpenalized) but still drops short hinges (0% delayed-ramp power at 0.5%) and does not beat the ERL overall.
 
+- **Hinge-only ruler strip** (local ruler of width L/6 only, instead of max(end rulers, hinge)): tighter (hot fraction 0.52 vs 0.77) but worse on every agreement metric (precision 0.89 vs 0.98, recall 0.83 vs 0.94, truth-box coverage 0.56 vs 0.80). The monotone end rulers carry real signal; the strip is wide because these features are wide.
+
 **Conclusion:** the remaining error is the information budget (6-25 dots at up to 4.5% noise), not the test. The per-point null rank (the smallest α at which a segment survives the envelope) is available as a continuous strength without new theory.
