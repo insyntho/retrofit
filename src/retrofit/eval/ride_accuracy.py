@@ -35,7 +35,7 @@ from retrofit.io.contract import _MIN_POINTS
 N_DOTS = (max(5, _MIN_POINTS), 25)
 # Stage 3 noise: the generator's own noise range (GeneratorConfig.noise_range) ends and middle.
 _NR = GeneratorConfig().noise_range
-NOISE_LEVELS = (_NR[0], 0.5 * (_NR[0] + _NR[1]), _NR[1])
+NOISE_LEVELS = tuple(round(v, 12) for v in (_NR[0], 0.5 * (_NR[0] + _NR[1]), _NR[1]))
 # Dense truth samples fed to the builder to stand in for the exact true curve (the
 # generator's own truth resolution). The truth is built without midpoint refinement: on dense
 # samples refinement only adds a curvature ripple at the sample spacing (a midpoint between

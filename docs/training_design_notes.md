@@ -321,3 +321,5 @@ The stress test on R's Theoph and Indometh (section 6.5) showed the grid Tracer'
 - **Midpoint refinement makes a curvature ripple.** Refinement puts a midpoint between every pair of samples. On dense samples that made 84 hot segments on a pulse, against 3 without refinement. On sparse dots it concentrates bend at the dots. That is likely the source of the invented corners (Break 2).
 - **The "heat above mean" cut is relative.** A calm, straight curve still gets "hot" stretches, because rounding decides which crumbs sit above 1.
 - **End bits.** Truth strips often have short hot bits at both ends.
+
+**Compute (owner, standing rule, 2026-12-06): always optimise for a Colab L4 GPU runtime.** Notebooks ask for L4. Work that can run on the GPU (training, batched tensor maths) goes there. The ride evaluation is step-by-step adaptive integration with events, so it cannot use the GPU. It uses all of the runtime's CPU cores instead: one process per core, forked so the package isn't re-imported, and one BLAS/OpenMP thread per process to avoid oversubscription.
