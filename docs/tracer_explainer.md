@@ -29,8 +29,8 @@ The model never sees an image. It sees the geometry measured inside each marked 
 - **At least 6 time points** (`_MIN_POINTS = 6`).
 - **Noise estimate σ̂** (`estimate_noise`):
   - **with replicates:** the replicate SD;
-  - **without:** a robust local-residual estimator (Gasser–Sroka–Jennen-Steinmetz style).
-  - It's clipped to [0.002, 0.20], or [1e-4, 0.25] with replicates. **These clips are hardcoded** (see §9).
+  - **without:** a robust local-residual estimator (Gasser–Sroka–Jennen-Steinmetz style), with 3-point quadratic vs 2-point linear chosen from timestamp leverage only.
+  - It's clipped to [0, 0.25]. The clip is hardcoded (see §9).
 
 ## 2. The arena: Talbot arc-length banking
 
@@ -48,9 +48,12 @@ Before any geometry, the plot gets an aspect ratio. The source is Talbot, Gerth 
 
 **What it is:** a parametric cubic B-spline (x(q), y(q)), q ∈ [0, 1], in the banked frame. It is built by `schoenberg_bspline_path` (`src/retrofit/curve/pen.py`).
 
+**We never work on the dots themselves.** Everything downstream - banking, the ride, the readings, the ruler strip, the noise test - is computed on this string, i.e. on the path the builder constructs from the dots. The dots enter only as the string's control data and through the noise estimate σ̂. Even the `truth` version of the accuracy eval is a string: the same builder run on 128 dense samples of the true curve, not the analytic curve.
+
 **Construction, exactly:**
 
-1. **Midpoint refinement**, once by default (`bspline_refine = 1`): insert the midpoint between every pair of neighbouring dots. 10 dots become 19 control points.
+0. **Denoising** (`denoise = True` by default): the dot heights pass through the noise-aware Whittaker smoother (§7.3) before the string is built, and the banking is computed from the denoised dots too. The raw dots are kept in the trace for the noise estimate and for the reported residuals.
+1. **No midpoint refinement by default** (`bspline_refine = 0`; the option inserts the midpoint between every pair of neighbouring dots). Refinement put a small curvature ripple at every dot, which the Tracer read as spurious features.
 2. **Control points = those points.** The spline does **not** pass through the dots. It follows their polygon, like a Bézier curve follows its handles.
 3. **Parameter q** = chord length along the control polygon, normalized to [0, 1].
 4. **Knots:** clamped, with the interior knots at the Greville points (each knot is the average of k consecutive chord parameters).
@@ -69,7 +72,7 @@ This is the Schoenberg **variation-diminishing** spline construction (each coeff
 
 **The "straightened string":** pull the string from the right end until it's straight. Position along it is **arc length** s (distance travelled). Every strip in this document lives on that axis.
 
-**Known weakness:** midpoint refinement puts a small curvature ripple at every dot. That's suspected of inventing small corners. Turning it off halved the number of segments, but didn't change the agreement with the truth. See §8.
+**Known weakness:** with refinement on, the spline puts a small curvature ripple at every dot, which was suspected of inventing small corners. It is off by default now; turning it off halved the number of segments. The remaining weakness is the one shared by every stage below: the string is a fair summary of 6-25 dots, and nothing downstream can recover information the dots never carried.
 
 ## 4. The trajectory (the ride)
 
