@@ -94,61 +94,84 @@ def run_tracer(
     bend: FloatArray,
     *,
     gravity: float = 1.0,
-    crest_speed: float = 1.0,
+    cruise_speed: float = 1.0,
+    max_side_force: float = 0.1,
+    max_accel: float = 0.1,
+    max_brake: float = 0.1,
     swing_length: float = 0.05,
     swing_damping: float = 0.3,
 ) -> dict[str, FloatArray]:
-    """Ride the same point Tracer along the path in three orientations (XYZ).
+    """Ride one point Tracer along the path at one speed, read from three orientations (XYZ).
 
-    The drawn curve lies in the X-Y plane (x = time, y = height). Each vehicle obeys the same
-    rule (frictionless track, energy conserved); only the direction of gravity differs, because
-    each view is the curve rotated 90 degrees in space (docs/training_design_notes.md section 5):
+    Speed (one profile, shared by all three vehicles): the ideal train of
+    docs/curve_geometry_reference.md Lens 1. It cruises on straights, slows for bends so the
+    side load v^2 |kappa| never exceeds ``max_side_force``, brakes *before* bends (backward
+    pass, ``max_brake``) and accelerates out of them (forward pass, ``max_accel``). All loads
+    are in units of ``gravity`` and must stay below it, so no reading can exceed about 1 g.
 
-    * Front / train: the train runs *on* the line and gravity points along Z, perpendicular to
-      the drawing. Height cannot change its speed, so it rides at constant ``crest_speed``.
-      Readings: lateral force ``side_force`` = v^2 kappa, its rate ``side_jerk``, and the
-      idealized no-wobble ``sway`` angle atan(v^2 kappa / g) (centre-of-mass height cancels).
-    * Top / roller coaster: the car runs on *top* of the line and gravity points along -Y.
-      Speed from energy: v^2 = crest_speed^2 + 2 g (u_max - u), slowest at the highest point.
-      Readings: ``speed``, ``braking`` = v dv/ds, ``brake_jerk``, and ``felt_weight``
-      = v^2 kappa + g cos(theta), the specific force normal to the track.
-    * Bottom / cable car: hangs *below* the line, same -Y gravity and same speed as the coaster.
-      Reading: ``swing``, a damped pendulum of length ``swing_length`` on the moving pivot,
-      measured as its angle away from its rest direction (the wobble).
+    The drawn curve lies in the X-Y plane (x = time, y = height). Each view is that curve
+    rotated 90 degrees in space, so only the direction of gravity differs:
 
-    Free constants: ``gravity`` and ``crest_speed``, ``swing_length`` (time scale the wobble
-    resonates with) and ``swing_damping`` (damping ratio: how long the wobble rings).
+    * Front / train: runs *on* the line, gravity along Z (perpendicular to the drawing).
+      Readings: ``braking`` = v dv/ds, ``brake_jerk``, ``side_force`` = v^2 kappa,
+      ``side_jerk``, and the idealized no-wobble ``sway`` = atan(side_force / g).
+    * Top / roller coaster: runs on *top* of the line, gravity along -Y.
+      Reading: ``felt_weight`` = v^2 kappa + g cos(theta), the specific force normal to the track.
+    * Bottom / cable car: hangs *below* the line, gravity along -Y. Reading: ``swing``, a damped
+      pendulum of length ``swing_length`` on the moving pivot, as its angle away from rest.
+      Because every load stays below g, the felt force stays within arcsin(a_max / g) of
+      straight down, so the pendulum cannot go over the top.
     """
-    if gravity <= 0.0 or crest_speed <= 0.0 or swing_length <= 0.0 or swing_damping < 0.0:
-        raise ValueError("gravity, crest_speed, swing_length must be > 0; swing_damping >= 0")
+    a_max = math.hypot(max_side_force, max(max_accel, max_brake))
+    if min(gravity, cruise_speed, max_side_force, max_accel, max_brake, swing_length) <= 0.0:
+        raise ValueError("tracer constants must be > 0")
+    if a_max >= gravity:
+        raise ValueError("combined side and brake/accel load must stay below gravity")
+    if swing_damping < 0.0:
+        raise ValueError("swing_damping must be >= 0")
+    n = distance.size
     ds = float(distance[1] - distance[0])
     g = float(gravity)
 
-    # Front / train: gravity along Z, so constant speed along the drawn line.
-    side_force = (crest_speed * crest_speed) * bend
+    # One speed: corner ceiling (v^2 |kappa| < max_side_force), then the inertia envelope.
+    v_max = cruise_speed / np.power(
+        1.0 + np.power((cruise_speed * cruise_speed * np.abs(bend)) / max_side_force, 2.0),
+        0.25,
+    )
+    v_fwd = np.empty(n, dtype=np.float64)
+    v_fwd[0] = v_max[0]
+    for i in range(1, n):
+        v_fwd[i] = min(float(v_max[i]), math.sqrt(v_fwd[i - 1] ** 2 + 2.0 * max_accel * ds))
+    v_bwd = np.empty(n, dtype=np.float64)
+    v_bwd[-1] = v_max[-1]
+    for i in range(n - 2, -1, -1):
+        v_bwd[i] = min(float(v_max[i]), math.sqrt(v_bwd[i + 1] ** 2 + 2.0 * max_brake * ds))
+    speed = np.minimum(v_fwd, v_bwd)
+    ride_time = np.concatenate([[0.0], np.cumsum(ds * 0.5 * (1.0 / speed[1:] + 1.0 / speed[:-1]))])
+
+    # Front / train (gravity along Z).
+    braking = speed * np.gradient(speed, ds, edge_order=2)
+    brake_jerk = np.gradient(braking, ds, edge_order=2)
+    side_force = (speed * speed) * bend
     side_jerk = np.gradient(side_force, ds, edge_order=2)
     sway = np.arctan2(side_force, g)
 
-    # Top / roller coaster: gravity along -Y, energy-conserving speed.
-    speed = np.sqrt(crest_speed * crest_speed + 2.0 * g * (float(np.max(height)) - height))
-    ride_time = np.concatenate([[0.0], np.cumsum(ds * 0.5 * (1.0 / speed[1:] + 1.0 / speed[:-1]))])
-    braking = speed * np.gradient(speed, ds, edge_order=2)
-    brake_jerk = np.gradient(braking, ds, edge_order=2)
-    centripetal = (speed * speed) * bend
-    felt_weight = centripetal + g * np.cos(heading)
+    # Top / roller coaster (gravity along -Y): specific force along the track's left normal.
+    felt_weight = side_force + g * np.cos(heading)
     felt_weight_rate = np.gradient(felt_weight, ds, edge_order=2)
 
-    # Bottom / cable car: pendulum hanging from the moving pivot, same -Y gravity and speed.
+    # Bottom / cable car (gravity along -Y): pendulum on the moving pivot.
     # Specific force f = a - g_vec with g_vec = (0, -g); the bob rests along -f.
     tx, ty = np.cos(heading), np.sin(heading)
     nx, ny = -ty, tx
-    fx = braking * tx + centripetal * nx
-    fy = braking * ty + centripetal * ny + g
+    fx = braking * tx + side_force * nx
+    fy = braking * ty + side_force * ny + g
     rest = np.arctan2(-fx, fy)
     swing = _ride_pendulum(ride_time, fx, fy, rest, swing_length, swing_damping, g)
 
     return {
         "speed": speed,
+        "speed_limit": v_max,
         "ride_time": ride_time,
         "braking": braking,
         "brake_jerk": brake_jerk,

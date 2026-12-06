@@ -81,13 +81,26 @@ Idealized sway only: no wobble after a bend.
 
 **Orientation in space (Decision, 2026-12-06).** The drawn curve lies in the X–Y plane (x = time, y = height). Each view is that curve rotated 90° in space, so gravity points a different way:
 
-| View | Vehicle | Where it rides | Gravity | Speed |
-|---|---|---|---|---|
-| Front | Train | *on* the line | along Z, perpendicular to the drawing | constant: height cannot change it |
-| Top | Roller coaster | on *top* of the line | along −Y | energy-conserving |
-| Bottom | Cable car | *below* the line, hanging | along −Y | same as the coaster |
+| View | Vehicle | Where it rides | Gravity |
+|---|---|---|---|
+| Front | Train | *on* the line | along Z, perpendicular to the drawing |
+| Top | Roller coaster | on *top* of the line | along −Y |
+| Bottom | Cable car | *below* the line, hanging | along −Y |
 
-The front view's gravity is perpendicular to the top view's gravity. All three vehicles follow the same rule (frictionless, energy conserved); only the gravity direction differs.
+The front view's gravity is perpendicular to the top view's gravity.
+
+**One speed for all three (Decision, 2026-12-06).** The speed is the ideal-train profile from `curve_geometry_reference.md` Lens 1:
+- cruise on straights;
+- slow for bends so the side load $v^2|\kappa|$ stays under a cap;
+- brake before bends and accelerate out of them.
+
+All loads are in units of g and capped below g.
+
+- **Default caps: 0.1 g.** This is the steady lateral comfort level cited for passenger rail ([FRA cant-deficiency tests](https://railroads.dot.gov/sites/fra.dot.gov/files/fra_net/14677/Northeast%20Corridor%20Cant%20Deficiency%20Tests%20for%20the%20Evaluation%20of%20Passenger%20Comfort%20in%20Curves.pdf), [tilt-train patent](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/6397129)).
+- **The cable car cannot loop.**
+  - *Derived:* with total vehicle acceleration $|a| < g$, the felt force $a - g$ stays within $\arcsin(|a|/g)$ of straight down, so the hanging car cannot loop.
+  - `run_tracer` refuses caps that break this.
+- **Superseded:** the energy-conserving coaster speed below (first draft of this section). With $g = 1$ in normalized units it had no corner limit and produced side loads of tens of g at sharp bends, which is not physical.
 
 **What the orientations add is gravity.**
 - Without gravity, rotating the curve changes nothing. Signed curvature as a function of arc length determines a plane curve up to rigid motion ([fundamental theorem of curves](https://en.wikipedia.org/wiki/Fundamental_theorem_of_curves)).

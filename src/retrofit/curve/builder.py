@@ -41,11 +41,11 @@ PARAMETER_GLOSSARY: dict[str, str] = {
     "inflection": "Normalized time where bend crosses zero cleanly between sustained lobes.",
     "bend-rate": "Spatial derivative d(bend)/ds measuring how abruptly corners tighten.",
     "smoothness": "Empirical continuity class: C-1 (jump), C0 (kink), C1 (elbow), or C-inf.",
-    "speed": "Top/bottom view speed v(s): energy conserved with gravity along -Y.",
-    "ride-time": "Top/bottom view clock: elapsed time integral of ds / speed.",
-    "braking": "Top view (coaster): tangential acceleration a_T(s) = speed * d(speed)/ds.",
-    "brake-jerk": "Top view (coaster): rate of change d(braking)/ds.",
-    "side-force": "Front view (train, gravity along Z, constant speed): v^2 * bend(s).",
+    "speed": "One Tracer speed v(s) for all views: cruise, slow for bends, brake before them.",
+    "ride-time": "Tracer clock: elapsed time integral of ds / speed.",
+    "braking": "Tangential acceleration a_T(s) = speed * d(speed)/ds, in units of g.",
+    "brake-jerk": "Rate of change d(braking)/ds of the tangential load.",
+    "side-force": "Front view (train, gravity along Z): side load v^2 * bend(s), in units of g.",
     "side-jerk": "Front view (train): rate of change d(side-force)/ds.",
     "sway": "Front view (train): idealized no-wobble lean angle atan(side-force / gravity).",
     "felt-weight": "Top view (coaster): specific force normal to track, v^2*bend + g*cos(heading).",
@@ -81,7 +81,10 @@ class CurveConfig:
     n_arc: int = 128
     # Physical Tracer constants (docs/training_design_notes.md section 5).
     gravity: float = 1.0
-    crest_speed: float = 1.0
+    cruise_speed: float = 1.0
+    max_side_force: float = 0.1
+    max_accel: float = 0.1
+    max_brake: float = 0.1
     swing_length: float = 0.05
     swing_damping: float = 0.3
 
@@ -117,6 +120,7 @@ class Curve:
 
     # Tracer physics
     speed: FloatArray
+    speed_limit: FloatArray
     ride_time: FloatArray
     braking: FloatArray
     brake_jerk: FloatArray
@@ -211,7 +215,10 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
         fren["heading"],
         fren["bend"],
         gravity=cfg.gravity,
-        crest_speed=cfg.crest_speed,
+        cruise_speed=cfg.cruise_speed,
+        max_side_force=cfg.max_side_force,
+        max_accel=cfg.max_accel,
+        max_brake=cfg.max_brake,
         swing_length=cfg.swing_length,
         swing_damping=cfg.swing_damping,
     )
@@ -252,6 +259,7 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
         inflections=fren["inflections"],
         smoothness=smoothness,
         speed=tr["speed"],
+        speed_limit=tr["speed_limit"],
         ride_time=tr["ride_time"],
         braking=tr["braking"],
         brake_jerk=tr["brake_jerk"],

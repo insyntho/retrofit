@@ -48,28 +48,28 @@ def test_theoph_subject1_path_builders_and_serialization() -> None:
 
 
 def test_tracer_physics_invariants() -> None:
-    """Energy speed, felt force normal to the track, sway and wobble on a straight line."""
-    t = np.linspace(0.0, 10.0, 15)
-    trace = build_trace(t, 1.0 / (1.0 + np.exp(-(t - 5.0))), output_name="sigmoid")
+    """Loads stay below g, sway is atan(v^2 k / g), the cable car never loops, flat is quiet."""
+    t_obs = np.array([0.00, 0.25, 0.57, 1.12, 2.02, 3.82, 5.10, 7.03, 9.05, 12.12, 24.37])
+    c_obs = np.array([0.74, 2.84, 6.57, 10.50, 9.66, 8.58, 8.36, 7.47, 6.89, 5.94, 3.28])
     cfg = CurveConfig()
-    curve = build_curve(trace, config=cfg)
     g = cfg.gravity
+    for trace in (
+        build_trace(t_obs, c_obs, output_name="theophylline"),
+        build_trace(t_obs, 1.0 / (1.0 + np.exp(-(t_obs - 5.0))), output_name="sigmoid"),
+    ):
+        curve = build_curve(trace, config=cfg)
+        # Speed never exceeds cruise and the corner ceiling holds the side load.
+        assert float(np.max(curve.speed)) <= cfg.cruise_speed + 1e-9
+        assert float(np.max(np.abs(curve.side_force))) <= cfg.max_side_force + 1e-9
+        # Front view: idealized lean.
+        assert np.allclose(curve.sway, np.arctan2(curve.side_force, g))
+        # Top view: the track keeps pushing on a coaster that only meets gentle loads.
+        assert float(np.min(curve.felt_weight)) > -cfg.max_side_force - 1e-9
+        # Bottom view: the hanging car never goes over the top.
+        assert float(np.max(np.abs(curve.swing))) < math.pi / 2.0
 
-    # One ride: v^2 = crest^2 + 2 g (u_max - u), slowest at the highest point.
-    expected = cfg.crest_speed**2 + 2.0 * g * (np.max(curve.height) - curve.height)
-    assert np.allclose(curve.speed**2, expected)
-    assert math.isclose(float(np.min(curve.speed)), cfg.crest_speed, rel_tol=1e-9)
-
-    # Frictionless energy ride: tangential specific force a_T + g sin(theta) vanishes.
-    inner = slice(3, -3)
-    tangential = curve.braking + g * np.sin(curve.heading)
-    assert float(np.max(np.abs(tangential[inner]))) < 0.05 * g
-
-    # Front view: gravity along Z, so the train rides at constant speed; sway = atan(v^2 k / g).
-    assert np.allclose(curve.side_force, cfg.crest_speed**2 * curve.bend)
-    assert np.allclose(curve.sway, np.arctan2(curve.side_force, g))
-
-    # A straight flat line: no lateral force, no sway, felt weight = g, no wobble.
+    # A straight flat line: no side load, no sway, felt weight = g, no wobble.
+    t = np.linspace(0.0, 10.0, 15)
     flat = build_curve(build_trace(t, np.full_like(t, 2.0), output_name="flat"), config=cfg)
     assert float(np.max(np.abs(flat.side_force))) < 1e-6
     assert float(np.max(np.abs(flat.sway))) < 1e-6
