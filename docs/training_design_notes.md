@@ -104,3 +104,23 @@ Idealized sway only: no wobble after a bend.
   - Flipping the curve does change the coaster's data: energy then slows the car at former troughs instead of peaks.
 
 **Scope note:** these readings re-express the same curve so that features become easy to read, the same role as the lenses in `curve_geometry_reference.md`. They do not add measurement information.
+
+### 5.1 Where the wobble goes (2026-12-06)
+
+**Recommendation:** give height (a hanging pendulum) to the **cable car**, not to a car standing on top of the train or coaster.
+
+- **Standing on top is unstable.** A car standing on top with height is an inverted pendulum, which is unstable without control ([Inverted pendulum](https://en.wikipedia.org/wiki/Inverted_pendulum)). Making it wobble instead of fall over needs an invented suspension spring.
+- **Hanging is stable.** A hanging pendulum is stable, and gravity alone is the restoring force.
+
+**What the cable-car pendulum feels:**
+- It hangs along the felt force, $\mathbf{g}_{\text{eff}} = \mathbf{g} - \mathbf{a}$, and swings around it with $\omega_0 = \sqrt{g_{\text{eff}}/L}$ ([USP solution sheet](https://www.ifsc.usp.br/~strontium/Publication/Scripts/Exercises/ClassicalMechanics/Sol_CM_Vibrations_AcceleratedPendulum01.pdf), [Physics Forums](https://physicsforums.com/threads/simple-pendulum-does-the-period-change-in-a-horizontally-accelerating-frame.208741)).
+- Specific force is the non-gravitational force per unit mass ([Specific force](https://en.wikipedia.org/wiki/Specific_force)).
+- **Derived, not sourced:** on a frictionless energy-driven track, the only non-gravitational force is the track's normal force. So the felt force is always perpendicular to the track, and the pendulum's rest position is perpendicular to the track. It is pushed whenever the track's direction turns, i.e. at rate $\kappa v$. Its rest-frequency follows the felt weight ($g\cos\theta + v^2\kappa$ form).
+
+**Why the cable car rather than the train:**
+- **Train:** gravity is perpendicular to the curve's plane. A pendulum hung in the train swings sideways around $\tan\varphi = v^2\kappa/g$ (the ideal sway). It is driven by curvature only, and the train's speed does not depend on height.
+- **Cable car:** gravity is in the plane. The pendulum rides the energy-driven speed, so its wobble carries height, slope and curvature together.
+
+**Honest cost: two constants.**
+- $L$ sets the time scale the wobble resonates with: one scale, not all scales.
+- Damping sets how long the wobble rings after a bend. The "wobble died down → straight stretch" reading needs damping.
