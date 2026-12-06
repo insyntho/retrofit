@@ -391,3 +391,11 @@ The stress test on R's Theoph and Indometh (section 6.5) showed the grid Tracer'
 - multiscale TLS with per-scale null median/MAD standardization and a joint position × scale scan.
 
 Each fixes one failure mode and breaks another: the max scan gives 0% pure-line false alarms at every noise level but drops wide features (0.33 vs 0.28 strip disagreement at 4.5%); the TLS segment keeps Gompertz (0.20 vs 0.80) but has 0% delayed-ramp power at 0.5% noise. The reason is structural: for a segment spanning most of the curve, the null maximum over the same window length is close to the global null maximum, so the multiplicity is inherent and not fixable by the statistic; short windows pay it as well. Keep the global ERL; the raw strip (precision 0.95, recall 0.91) is the workhorse.
+
+**Tried and rejected, literature-backed (2026-12-07).**
+
+- **More efficient scale estimators for σ̂** (Rousseeuw & Croux, JASA 1993: Qn is 82% Gaussian-efficient, Sn 58%, MAD 37%) and **GCV smoothing-spline variance** (Craven & Wahba 1979; Wahba, Ann. Stat. 1985). Over 264 noisy rides, σ̂/σ stays wildly dispersed: MAD IQR 0.79-1.97 (p5-p95 0.44-7.57), Qn wider, Sn slightly tighter, GCV median 0.62. Pure-line ERL false alarms at α = 0.05: MAD 22%, Qn 17%, Sn 33%, GCV 44%, true σ 0%. This is identifiability of curvature vs noise at 6-25 dots, not estimator efficiency; no σ̂ estimator fixes it.
+- **Persistence-based strength** (stability: Cohen-Steiner, Edelsbrunner & Harer, DCG 2007; confidence sets: Fasy et al., Ann. Stat. 2014). The superlevel persistence of the ruler profile is dominated by one global arch, for data and null rows alike: after BH calibration, 0 bars per curve survive. Not a usable strength measure.
+- **SMUCE scale calibration** (Frick, Munk & Sieling, JRSS-B 2014): giving the multiscale TLS scan its per-scale penalty (the empirical analogue of √(2 log(e n / |I|))) recovers the ERL's wide-feature behaviour (Gompertz at 4.5%: 0.23 vs 0.80 unpenalized) but still drops short hinges (0% delayed-ramp power at 0.5%) and does not beat the ERL overall.
+
+**Conclusion:** the remaining error is the information budget (6-25 dots at up to 4.5% noise), not the test. The per-point null rank (the smallest α at which a segment survives the envelope) is available as a continuous strength without new theory.
