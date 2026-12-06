@@ -1,0 +1,291 @@
+"""Accuracy of the Tracer's heat segments against ground truth (training-design stages 1-3).
+
+For each case: draw a true curve from the generator's recipes, then ride
+
+* ``truth``: the true curve itself (dense truth samples through the builder),
+* ``clean``: 5-25 dots sampled from it, rebuilt with the app's builder, no noise (stage 2),
+* ``noise-<f>``: the same dots with observation noise f of the amplitude (stage 3),
+
+and compare each ride with the truth ride (hot strip, readings, banking) and with the
+recipe's true feature boxes (coverage, landmark hits, precision). Everything is in normalized
+time tau, so the comparisons don't depend on units.
+
+Heavy: meant to run on Colab via ``notebooks/ride_accuracy_colab.ipynb``.
+"""
+
+import json
+import math
+import statistics
+import time
+from collections import defaultdict
+from typing import Any
+
+import numpy as np
+
+from retrofit.curve import CurveConfig, build_curve
+from retrofit.generator.engine import GeneratorConfig
+from retrofit.generator.recipes import sample_truth_recipe
+from retrofit.generator.sampling import add_observation_noise, sample_timestamps
+from retrofit.generator.types import VALID_SHAPE_TYPES, SamplingStyle, ShapeType
+from retrofit.io import build_trace
+from retrofit.io.contract import _MIN_POINTS
+
+# Stage 2 sparsity: 5-25 dots per curve (docs/training_design_notes.md section 1), but the
+# app's trace contract refuses fewer than its own minimum, so the range starts there.
+N_DOTS = (max(5, _MIN_POINTS), 25)
+# Stage 3 noise: the generator's own noise range (GeneratorConfig.noise_range) ends and middle.
+_NR = GeneratorConfig().noise_range
+NOISE_LEVELS = (_NR[0], 0.5 * (_NR[0] + _NR[1]), _NR[1])
+# Dense truth samples fed to the builder to stand in for the exact true curve (the
+# generator's own truth resolution). The truth is built without midpoint refinement: on dense
+# samples refinement only adds a curvature ripple at the sample spacing (a midpoint between
+# every pair), which the Tracer then reads as dozens of spurious hot segments.
+N_TRUTH = GeneratorConfig().n_truth
+TRUTH_CONFIG = CurveConfig(bspline_refine=0)
+# Comparison grid on normalized time.
+_GRID = np.linspace(0.0, 1.0, 1001)
+READINGS = ("speed", "braking", "side_force", "swing", "heat")
+_STYLES = (
+    SamplingStyle.UNIFORM_JITTER,
+    SamplingStyle.FRONT_LOADED,
+    SamplingStyle.CLUSTERED_GAP,
+    SamplingStyle.REPLICATES,
+)
+
+
+def _ride_of(t: np.ndarray, y: np.ndarray, config: CurveConfig) -> dict[str, Any]:
+    """Build and ride one curve; return its strip and readings on the comparison grid."""
+    t0 = time.perf_counter()
+    curve = build_curve(build_trace(t, y, output_name="Y"), config=config)
+    ride = curve.ride
+    if ride is None:
+        raise RuntimeError("no ride on the default B-spline path")
+    out: dict[str, Any] = {
+        "seconds": time.perf_counter() - t0,
+        "banking": curve.banking,
+        "crumbs": int(ride.param.size),
+        "rejected": int(ride.rejected_steps),
+        "windows": [list(w) for w in ride.hot_windows()],
+        "hot": np.interp(_GRID, ride.time, ride.heat) > 1.0,
+    }
+    for name in READINGS:
+        vals = getattr(ride, name)
+        if name == "heat":
+            vals = np.log(vals)
+        out[name] = np.interp(_GRID, ride.time, vals)
+    return out
+
+
+def _box_scores(hot: np.ndarray, boxes: list[tuple[str, float, float, float | None]]) -> dict:
+    """Coverage of each true box by the hot strip, landmark hits, and hot-strip precision."""
+    inside_any = np.zeros_like(hot)
+    cover, hits = [], []
+    for _, b0, b1, land in boxes:
+        m = (_GRID >= b0) & (_GRID <= b1)
+        inside_any |= m
+        if np.any(m):
+            cover.append(float(np.mean(hot[m])))
+        if land is not None and 0.0 <= land <= 1.0:
+            j = int(np.argmin(np.abs(_GRID - land)))
+            hits.append(bool(hot[j]))
+    n_hot = int(np.sum(hot))
+    # When the true boxes cover the whole curve every hot point is "inside a box", so
+    # precision says nothing there and is left out.
+    gaps = not bool(np.all(inside_any))
+    return {
+        "box_coverage": float(np.mean(cover)) if cover else None,
+        "landmark_hit": float(np.mean(hits)) if hits else None,
+        "hot_precision": float(np.sum(hot & inside_any)) / n_hot if n_hot and gaps else None,
+        "hot_fraction": float(np.mean(hot)),
+        "boxes_cover_all": bool(np.all(inside_any)),
+    }
+
+
+def _vs_truth(ride: dict[str, Any], truth: dict[str, Any]) -> dict[str, Any]:
+    hot, hot_t = ride["hot"], truth["hot"]
+    union = int(np.sum(hot | hot_t))
+    out: dict[str, Any] = {
+        "strip_disagree": float(np.mean(hot != hot_t)),
+        "hot_iou": float(np.sum(hot & hot_t)) / union if union else 1.0,
+        "log_banking_ratio": math.log(ride["banking"] / truth["banking"]),
+    }
+    for name in READINGS:
+        a, b = ride[name], truth[name]
+        out[f"{name}_maxdiff"] = float(np.max(np.abs(a - b)))
+        out[f"{name}_corr"] = (
+            float(np.corrcoef(a, b)[0, 1]) if np.std(a) > 1e-12 and np.std(b) > 1e-12 else None
+        )
+    return out
+
+
+def draw_case(seed: int, shape_type: str) -> dict[str, Any] | None:
+    """The true curve, its sparse dots, the noisy versions, and the true boxes of one case."""
+    rng = np.random.default_rng(seed)
+    stype = ShapeType(shape_type)
+    weights = np.asarray(GeneratorConfig().sampling_weights, dtype=np.float64)
+    rec = None
+    for _ in range(25):
+        style = _STYLES[int(rng.choice(len(_STYLES), p=weights / weights.sum()))]
+        t_obs, n_rep = sample_timestamps(rng, style)
+        t_dense = np.linspace(float(t_obs[0]), float(t_obs[-1]), N_TRUTH)
+        try:
+            rec = sample_truth_recipe(stype, rng, t_obs, t_dense)
+        except (RuntimeError, ValueError):
+            continue
+        y_obs = np.asarray(rec["y_obs"], dtype=np.float64)
+        y_den = np.asarray(rec["y_dense"], dtype=np.float64)
+        if np.all(np.isfinite(y_obs)) and np.all(np.isfinite(y_den)) and y_obs.max() > 1e-6:
+            break
+        rec = None
+    if rec is None:
+        return None
+
+    # Stage 2 sparsity: keep the first and last dots (same time span) and a random subset.
+    n_dots = int(rng.integers(N_DOTS[0], N_DOTS[1] + 1))
+    if t_obs.size > n_dots:
+        mid = np.sort(rng.choice(np.arange(1, t_obs.size - 1), size=n_dots - 2, replace=False))
+        keep = np.concatenate([[0], mid, [t_obs.size - 1]])
+    else:
+        keep = np.arange(t_obs.size)
+    t_sub, y_sub = t_obs[keep], y_obs[keep]
+    boxes = [
+        (str(b[0]), float(b[1]), float(b[2]), None if b[3] is None else float(b[3]))
+        for b in rec["raw_boxes"]
+        if str(b[0]) != str(ShapeType.INVALID)
+    ]
+    versions: list[tuple[str, float | None, np.ndarray, np.ndarray]] = [
+        ("truth", None, t_dense, y_den),
+        ("clean", 0.0, t_sub, y_sub),
+    ]
+    for f in NOISE_LEVELS:
+        y_n = add_observation_noise(rng, y_sub, noise_frac=f, n_replicates=n_rep)
+        versions.append((f"noise-{f:g}", f, t_sub, y_n))
+    return {
+        "variant": rec["variant"],
+        "style": str(style),
+        "dots": int(t_sub.size),
+        "replicates": int(n_rep),
+        "boxes": boxes,
+        "versions": versions,
+    }
+
+
+def run_case(seed: int, shape_type: str) -> list[dict[str, Any]]:
+    """One true curve, ridden as truth, clean dots, and noisy dots. One row per version."""
+    base: dict[str, Any] = {"seed": seed, "type": shape_type}
+    case = draw_case(seed, shape_type)
+    if case is None:
+        return [{**base, "version": "truth", "ok": False, "error": "no valid recipe"}]
+    boxes = case["boxes"]
+    base.update(
+        {
+            "variant": case["variant"],
+            "style": case["style"],
+            "dots": case["dots"],
+            "replicates": case["replicates"],
+            "boxes": json.dumps(boxes),
+        }
+    )
+    versions = case["versions"]
+
+    rows: list[dict[str, Any]] = []
+    truth_ride: dict[str, Any] | None = None
+    for name, noise, t, y in versions:
+        row = {**base, "version": name, "noise": noise}
+        try:
+            ride = _ride_of(t, y, TRUTH_CONFIG if name == "truth" else CurveConfig())
+        except Exception as exc:  # noqa: BLE001 - every failure is a result to report
+            rows.append({**row, "ok": False, "error": f"{type(exc).__name__}: {exc}"})
+            if name == "truth":
+                return rows
+            continue
+        if name == "truth":
+            truth_ride = ride
+        row.update(
+            {
+                "ok": True,
+                "error": None,
+                "seconds": ride["seconds"],
+                "banking": ride["banking"],
+                "crumbs": ride["crumbs"],
+                "rejected": ride["rejected"],
+                "segments": len(ride["windows"]),
+                "windows": json.dumps([[round(a, 5), round(b, 5)] for a, b in ride["windows"]]),
+            }
+        )
+        row.update(_box_scores(ride["hot"], boxes))
+        if truth_ride is not None and name != "truth":
+            row.update(_vs_truth(ride, truth_ride))
+        rows.append(row)
+    return rows
+
+
+def _q(vals: list[float]) -> dict[str, float] | None:
+    v = sorted(x for x in vals if x is not None and math.isfinite(x))
+    if not v:
+        return None
+    qs = statistics.quantiles(v, n=10, method="inclusive") if len(v) > 1 else [v[0]] * 9
+    return {"n": len(v), "p10": qs[0], "median": statistics.median(v), "p90": qs[8]}
+
+
+_SUMMARY_KEYS = (
+    "strip_disagree",
+    "hot_iou",
+    "box_coverage",
+    "landmark_hit",
+    "hot_precision",
+    "hot_fraction",
+    "segments",
+    "log_banking_ratio",
+    *(f"{r}_corr" for r in READINGS),
+    *(f"{r}_maxdiff" for r in READINGS),
+    "seconds",
+)
+
+
+def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Quantiles of every score by version, by version x type, and by version x dot count."""
+    by_version: dict[str, list[dict]] = defaultdict(list)
+    for r in rows:
+        by_version[r["version"]].append(r)
+    out: dict[str, Any] = {"cases": len({(r["seed"], r["type"]) for r in rows}), "versions": {}}
+    for ver, rs in sorted(by_version.items()):
+        ok = [r for r in rs if r.get("ok")]
+        errors: dict[str, int] = defaultdict(int)
+        for r in rs:
+            if not r.get("ok"):
+                errors[str(r.get("error"))[:120]] += 1
+        block: dict[str, Any] = {
+            "rows": len(rs),
+            "failed": len(rs) - len(ok),
+            "boxes_cover_all_share": (
+                sum(bool(r.get("boxes_cover_all")) for r in ok) / len(ok) if ok else None
+            ),
+            "errors": dict(errors),
+            "overall": {k: _q([r.get(k) for r in ok]) for k in _SUMMARY_KEYS},
+            "by_type": {},
+            "by_dots": {},
+        }
+        for typ in sorted({r["type"] for r in ok}):
+            sub = [r for r in ok if r["type"] == typ]
+            block["by_type"][typ] = {
+                k: _q([r.get(k) for r in sub])
+                for k in ("strip_disagree", "hot_iou", "box_coverage", "landmark_hit")
+            }
+        for lo, hi in ((5, 9), (10, 14), (15, 19), (20, 25)):
+            sub = [r for r in ok if lo <= r.get("dots", 0) <= hi]
+            block["by_dots"][f"{lo}-{hi}"] = {
+                k: _q([r.get(k) for r in sub])
+                for k in ("strip_disagree", "hot_iou", "box_coverage")
+            }
+        out["versions"][ver] = block
+    return out
+
+
+def all_case_args(per_type: int, seed: int = 0) -> list[tuple[int, str]]:
+    """(seed, type) for every case: ``per_type`` curves of each valid shape type."""
+    return [
+        (seed * 1_000_003 + i * len(VALID_SHAPE_TYPES) + k, str(t))
+        for i in range(per_type)
+        for k, t in enumerate(VALID_SHAPE_TYPES)
+    ]

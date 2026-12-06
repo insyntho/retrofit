@@ -291,3 +291,33 @@ The stress test on R's Theoph and Indometh (section 6.5) showed the grid Tracer'
 **Open:** the raw cut also produces slivers. These are pieces a fraction of one controller step long, or one segment split by a single cooler crumb. The rule is applied exactly as chosen; only zero-length pieces are dropped. One option is to keep only stretches (and gaps) at least one controller step long, since the heat can't resolve anything shorter than its own step. That rule is not adopted: it's for the owner to decide.
 
 **Pre-existing heuristic, now fed banked bends.** `detect_smoothness_class` has hardcoded thresholds (0.22, 30, 500, 2500, ...) tuned for the 1×1 frame. It now receives banked bends. It predates this work and breaks the no-constants rule.
+
+## 9. Accuracy against ground truth: Colab notebook (2026-12-06)
+
+`notebooks/ride_accuracy_colab.ipynb` runs `retrofit.eval.ride_accuracy` on Colab.
+
+**Per case.** It draws a true curve from the generator's recipes and rides it as:
+
+- **truth:** 128 dense samples through the same cubic builder, without midpoint refinement;
+- **clean:** 6–25 dots, rebuilt by the app (stage 2). The app's trace contract refuses fewer than 6.
+- **noisy:** the same dots at noise 0.005, 0.025 and 0.045 of amplitude, the ends and middle of `GeneratorConfig.noise_range` (stage 3).
+
+**Scores.**
+
+- Against the truth ride: strip disagreement, hot IoU, banking ratio, and how well speed, braking, side force, swing and heat track.
+- Against the recipe's true boxes:
+  - box coverage;
+  - landmark hit;
+  - precision, counted only where the boxes leave gaps (in about half the recipes the boxes cover the whole curve).
+- The owner sends back `ride_accuracy_summary.json`.
+
+**Fixed while building it:**
+
+- **Off-by-one slope in the Hermite dense output.** Every crumb's outgoing slope was stored one crumb late. Between crumbs, the braking limit was wrong by an amount that shrinks with step size, so tolerance tests still passed. On one Gompertz curve it went negative. Covered by a regression test against y' = cos x, run forwards and backwards.
+- **Heat measure.** Heat used the controller's next step size. That step is never re-estimated when every step is cut short by a landing (dense knots), so the heat went stale and the strip flickered. Heat is now the equidistribution density err^(1/3)/ds per step. The embedded pair's local error is ~C·h³, so this is ~C^(1/3) whatever the step length. The strip is now identical from tolerance 1e-5 to 1e-8.
+
+**Seen in the dry run, to be measured on Colab:**
+
+- **Midpoint refinement makes a curvature ripple.** Refinement puts a midpoint between every pair of samples. On dense samples that made 84 hot segments on a pulse, against 3 without refinement. On sparse dots it concentrates bend at the dots. That is likely the source of the invented corners (Break 2).
+- **The "heat above mean" cut is relative.** A calm, straight curve still gets "hot" stretches, because rounding decides which crumbs sit above 1.
+- **End bits.** Truth strips often have short hot bits at both ends.

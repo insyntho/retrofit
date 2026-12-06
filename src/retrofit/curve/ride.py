@@ -203,7 +203,7 @@ class _Steps:
     y: FloatArray
     slope_in: FloatArray
     slope_out: FloatArray
-    h_opt: FloatArray
+    step_err: FloatArray
     events: FloatArray
     modes: tuple[tuple[int, ...], ...]
     rejected: int
@@ -307,7 +307,8 @@ def _ride_adaptive(
     k1 = f(x0, y, mode)
     h = _start_step(f, mode, x0, y, k1, span, rtol, atol)
 
-    xs, ys, s_in, s_out, hs, events = [x0], [y.copy()], [k1.copy()], [], [h], []
+    # s_in[k]: slope arriving at crumb k; s_out[k]: slope leaving it (one-sided at restarts).
+    xs, ys, s_in, s_out, errs, events = [x0], [y.copy()], [k1.copy()], [k1.copy()], [], []
     step_modes: list[Mode] = []
     x = x0
     rejected = 0
@@ -358,9 +359,9 @@ def _ride_adaptive(
                 xs.append(x)
                 ys.append(y.copy())
                 s_in.append(kd.copy())
-                # The controller's step at this breadcrumb; a landing step was cut on purpose.
+                # A landing step was cut on purpose: keep the controller's own step size.
                 h = h if shortened else h_next
-                hs.append(h)
+                errs.append(err)
                 just_rejected = False
                 if restart:
                     k1 = f(x, y, mode)
@@ -373,9 +374,8 @@ def _ride_adaptive(
                 rejected += 1
                 just_rejected = True
                 h = max(h_next, tiny)
-    s_out.append(k1.copy())
     x_arr, y_arr = np.asarray(xs), np.asarray(ys)
-    sin_arr, sout_arr, h_arr = np.asarray(s_in), np.asarray(s_out), np.asarray(hs)
+    sin_arr, sout_arr, h_arr = np.asarray(s_in), np.asarray(s_out), np.asarray(errs)
     modes = tuple(step_modes)
     if d < 0.0:
         # Store ascending: the slope that arrived at a crumb is the one leaving it to the right.
@@ -387,7 +387,7 @@ def _ride_adaptive(
         y=y_arr,
         slope_in=sin_arr,
         slope_out=sout_arr,
-        h_opt=h_arr,
+        step_err=h_arr,
         events=np.sort(np.asarray(events)),
         modes=modes,
         rejected=rejected,
@@ -613,12 +613,27 @@ def ride_path(
         m, theta, kappa, v, a_t, a_n = loads(float(qq), yy, modes[i])
         cols[i] = (tau, u, theta, kappa, v, a_t, a_n, m)
 
-    # Heat: breadcrumbs per unit length the controller asks for (equidistribution density),
-    # scaled so its length-weighted mean over the ride is 1.
+    # Heat: the step density the error control asks for (equidistribution monitor). A step's
+    # scaled error obeys err ~ C h^3 (third-order local error of the embedded pair), so the
+    # steps per unit length needed to hold err = 1 are err^(1/3) / h, whatever length the step
+    # actually had (landings on knots and events cut steps short, which must not count as
+    # heat). Per step in arc length: err^(1/3) / ds. At a crumb: the length-weighted mean of
+    # its two steps. Scaled so the length-weighted mean over the ride is 1.
     distance = fwd.y[:, 0]
-    density = 1.0 / (fwd.h_opt * cols[:, 7])
-    total = float(np.trapezoid(density, distance))
-    heat = density * float(distance[-1]) / total if total > 0.0 else np.ones(n)
+    ds = np.diff(distance)
+    weight = np.cbrt(fwd.step_err)
+    if n >= 2 and float(np.sum(ds)) > 0.0:
+        num = np.zeros(n)
+        den = np.zeros(n)
+        num[:-1] += weight
+        num[1:] += weight
+        den[:-1] += ds
+        den[1:] += ds
+        density = num / np.maximum(den, np.finfo(float).tiny)
+        total = float(np.trapezoid(density, distance))
+        heat = density * float(distance[-1]) / total if total > 0.0 else np.ones(n)
+    else:
+        heat = np.ones(n)
 
     return Ride(
         param=fwd.x,

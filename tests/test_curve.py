@@ -108,8 +108,10 @@ def test_tracer_readings_do_not_depend_on_tolerance() -> None:
     coarse = _ride(_T_OBS, _C_OBS, tol=1e-6)
     fine = _ride(_T_OBS, _C_OBS, tol=1e-8)
     assert fine.param.size > coarse.param.size
-    # The slowest point sits on an exact bend extremum, so it is the same crumb.
-    assert abs(float(coarse.speed.min()) - float(fine.speed.min())) < 1e-9
+    # The slowest point sits on an exact bend extremum; its v^2 agrees within what the coarse
+    # ride's error control guarantees (atol + rtol * v^2).
+    w_c, w_f = float(coarse.speed.min()) ** 2, float(fine.speed.min()) ** 2
+    assert abs(w_c - w_f) < coarse.atol + coarse.rtol * w_f
     assert abs(coarse.ride_time[-1] - fine.ride_time[-1]) < 1e-3 * fine.ride_time[-1]
     grid = np.linspace(0.0, float(fine.distance[-1]), 400)
     for name in ("speed", "swing"):
