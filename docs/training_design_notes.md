@@ -382,3 +382,12 @@ The stress test on R's Theoph and Indometh (section 6.5) showed the grid Tracer'
 - **Still weak:** speed correlation at 4.5% noise is 0.50 (was 0.33 with corners); the strip is deliberately wide (median hot fraction ~0.7 on true curves), and the test is still a global one, so α only enters through p ≤ α.
 
 **Open:** run the full 1100-case notebook; add a per-feature strength (persistence of the ruler profile is the favourite); check σ̂ at high noise.
+
+**Tried and rejected (2026-12-07): local per-segment tests as replacements for the global ERL.** Every variant uses the same exact H0 (straight line + σ noise, same timestamps, counts, S, frame) and row exchangeability, so each Monte-Carlo p-value is exact up to resolution:
+
+- position-scanned max of the multiscale F over windows of the segment's length (Kulldorff-style scan);
+- position-scanned mean of F (Cramér–von Mises analogue of the max);
+- a single straight ruler over the whole segment (the natural interval goodness-of-fit: under H0 the orthogonal RSS is exactly σ²χ²_{n−2}, since the complement of the line space has dimension n − 2);
+- multiscale TLS with per-scale null median/MAD standardization and a joint position × scale scan.
+
+Each fixes one failure mode and breaks another: the max scan gives 0% pure-line false alarms at every noise level but drops wide features (0.33 vs 0.28 strip disagreement at 4.5%); the TLS segment keeps Gompertz (0.20 vs 0.80) but has 0% delayed-ramp power at 0.5% noise. The reason is structural: for a segment spanning most of the curve, the null maximum over the same window length is close to the global null maximum, so the multiplicity is inherent and not fixable by the statistic; short windows pay it as well. Keep the global ERL; the raw strip (precision 0.95, recall 0.91) is the workhorse.
