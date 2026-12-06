@@ -40,6 +40,7 @@ Numerics:
 """
 
 import math
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -54,9 +55,18 @@ _CRUISE = 1.0
 # Cabin: maximally flat (Butterworth) damping; natural frequency of a one-unit bend at cruise.
 _CABIN_DAMPING = 1.0 / math.sqrt(2.0)
 _CABIN_OMEGA = 1.0
-# A bend is a corner (the hot strip) where grip caps the speed below cruise: v^2 <= grip/|bend|
-# drops under cruise^2 once |bend| > grip / cruise^2, a radius smaller than the arena unit.
+# Corner cap where grip forces speed below cruise: v^2 <= grip / |bend| drops under cruise^2.
 _CORNER_BEND = _GRIP / (_CRUISE * _CRUISE)
+# Ruler geometry (no free constants):
+# - A straight line has m = 2 parameters -> m + 1 = 3 Chebyshev alternation spans (L / 3),
+#   giving minimum ruler foot W_foot = L / 6 (half an alternation span).
+# - Across the 45-degree diagonal sqrt(2) of the unit-area arena, a symmetric 45-degree (pi/4)
+#   arch has curvature kappa_arch = (pi / 4) / sqrt(2); its exact orthogonal RMS line-fit
+#   residual (2nd Legendre polynomial P_2 norm) over span W is kappa_arch * W^2 / (12 * sqrt(5)).
+_CHEBYSHEV_FOOT_DIV = 6.0
+_ARCH_BEND = (math.pi / 4.0) / math.sqrt(2.0)
+_LEGENDRE_P2_DIV = 12.0 * math.sqrt(5.0)
+_RULER_BINS = 256
 
 # Bogacki-Shampine 3(2), as in scipy.integrate.RK23.
 _BS_C = (0.0, 0.5, 0.75)
@@ -76,6 +86,105 @@ DEFAULT_RTOL = 1e-6
 DEFAULT_ATOL = 1e-6
 
 
+def _horner(c: tuple[float, ...], d: float) -> float:
+    """Evaluate descending-power polynomial tuple ``c`` at ``d`` without NumPy dispatch overhead."""
+    n = len(c)
+    if n == 4:
+        return ((c[0] * d + c[1]) * d + c[2]) * d + c[3]
+    if n == 3:
+        return (c[0] * d + c[1]) * d + c[2]
+    if n == 2:
+        return c[0] * d + c[1]
+    if n == 1:
+        return c[0]
+    acc = 0.0
+    for v in c:
+        acc = acc * d + v
+    return acc
+
+
+def ruler_profile_on_grid(
+    xg: FloatArray, yg: FloatArray
+) -> tuple[FloatArray, float, float]:
+    """0th-derivative orthogonal Total-Least-Squares (Pearson 1901) ruler profile on uniform s-grid.
+
+    Given ``M + 1`` points ``(xg, yg)`` spaced uniformly by arc length along ``[0, L]``, returns
+    ``(R, cut, w_foot_len)`` at the ``M`` bin midpoints:
+    * ``e_left(s)``: monotone orthogonal RMS residual of a straight ruler pushed in from ``s = 0``;
+    * ``e_right(s)``: monotone orthogonal RMS residual of a straight ruler pushed in from ``s = L``;
+    * ``e_hinge(s)``: orthogonal RMS residual of a local ruler of length ``W_foot`` straddling ``s``
+      (catches C^0 hinges between two straight arms such as a delayed ramp);
+    * ``R(s) = max(min(e_left(s), e_right(s)), e_hinge(s))``.
+
+    Every term uses 0th-derivative positions ``(x, y)`` only: zero on any straight line, ~0 on flat
+    or linear flanks, and strictly positive across full S-curve transitions (including inflections
+    where curvature passes through zero) and wide gentle arches where |bend| < 1.
+    """
+    m = xg.size - 1
+    ds = np.hypot(np.diff(xg), np.diff(yg))
+    total_len = float(np.sum(ds))
+    if m < 4 or total_len <= 1e-12:
+        return np.zeros(max(m, 1), dtype=np.float64), 0.0, 0.0
+
+    h = total_len / m
+    xm = 0.5 * (xg[:-1] + xg[1:]) - float(xg[0])
+    ym = 0.5 * (yg[:-1] + yg[1:]) - float(yg[0])
+    eps_tol = 64.0 * float(np.finfo(np.float64).eps)
+
+    def _csum(arr: FloatArray) -> FloatArray:
+        out = np.empty(m + 1, dtype=np.float64)
+        out[0] = 0.0
+        np.cumsum(arr * h, out=out[1:])
+        return out
+
+    cx, cy = _csum(xm), _csum(ym)
+    cxx, cyy, cxy = _csum(xm * xm), _csum(ym * ym), _csum(xm * ym)
+
+    def _tls(i0: FloatArray, i1: FloatArray) -> FloatArray:
+        span = np.maximum((i1 - i0) * h, 1e-12)
+        mx = (cx[i1] - cx[i0]) / span
+        my = (cy[i1] - cy[i0]) / span
+        sxx = np.maximum(0.0, (cxx[i1] - cxx[i0]) / span - mx * mx)
+        syy = np.maximum(0.0, (cyy[i1] - cyy[i0]) / span - my * my)
+        sxy = (cxy[i1] - cxy[i0]) / span - mx * my
+        trace_cov = sxx + syy
+        lam_min = 0.5 * (trace_cov - np.hypot(sxx - syy, 2.0 * sxy))
+        lam_min = np.where(lam_min > eps_tol * (trace_cov + mx * mx + my * my), lam_min, 0.0)
+        return np.sqrt(lam_min)
+
+    w_foot = max(6, round(m / _CHEBYSHEV_FOOT_DIV))
+    w_min = max(4, round(m / 32.0))
+    w_foot_len = w_foot * h
+    idx = np.arange(m, dtype=np.int64)
+    zeros = np.zeros(m, dtype=np.int64)
+    full = np.full(m, m, dtype=np.int64)
+
+    end_l = np.maximum(idx + 1, w_min)
+    span_l = np.minimum(end_l * h, w_foot_len)
+    k_left = np.maximum.accumulate(_LEGENDRE_P2_DIV * _tls(zeros, end_l) / (span_l * span_l))
+
+    start_r = np.minimum(idx, m - w_min)
+    span_r = np.minimum((m - start_r) * h, w_foot_len)
+    k_right = np.maximum.accumulate(
+        (_LEGENDRE_P2_DIV * _tls(start_r, full) / (span_r * span_r))[::-1]
+    )[::-1]
+
+    half = max(2, w_foot // 2)
+    k_hinge = np.zeros(m, dtype=np.float64)
+    if m > 2 * half:
+        interior = np.arange(half, m - half, dtype=np.int64)
+        h_span = (2 * half) * h
+        k_hinge[interior] = (
+            _LEGENDRE_P2_DIV * _tls(interior - half, interior + half) / (h_span * h_span)
+        )
+
+    # Report prof in arena length units (scaled to W_foot) alongside exact arch cut.
+    scale_len = (w_foot_len * w_foot_len) / _LEGENDRE_P2_DIV
+    prof = np.maximum(np.minimum(k_left, k_right), k_hinge) * scale_len
+    cut = _ARCH_BEND * scale_len
+    return prof, cut, w_foot_len
+
+
 class ExactPath:
     """Exact geometry of a parametric B-spline path (tau(q), u(q)), q in [0, 1].
 
@@ -92,6 +201,8 @@ class ExactPath:
         real = np.flatnonzero(np.diff(edges) > 0.0)
         self._lo = edges[real]
         self._hi = edges[real + 1]
+        self._lo_list = [float(v) for v in self._lo]
+        self._n_spans = len(self._lo_list)
         self.knots = np.concatenate([self._lo, self._hi[-1:]])
         self._deg = int(spl_tau.k)
         self._cx = [[np.asarray(pp_x.c[:, i])] for i in real]
@@ -100,30 +211,38 @@ class ExactPath:
             for _ in range(3):
                 cx.append(np.polyder(cx[-1]) if cx[-1].size > 1 else np.zeros(1))
                 cy.append(np.polyder(cy[-1]) if cy[-1].size > 1 else np.zeros(1))
+        self._tx = [tuple(tuple(float(v) for v in c) for c in cx) for cx in self._cx]
+        self._ty = [tuple(tuple(float(v) for v in c) for c in cy) for cy in self._cy]
 
     def span(self, q: float, *, forward: bool = True) -> int:
         """Index of the piece a ride at q is on: the one ahead in the riding direction."""
-        side = "right" if forward else "left"
-        i = int(np.searchsorted(self._lo, q, side=side)) - 1
-        return int(np.clip(i, 0, self._lo.size - 1))
+        i = (bisect_right(self._lo_list, q) if forward else bisect_left(self._lo_list, q)) - 1
+        if i < 0:
+            return 0
+        if i >= self._n_spans:
+            return self._n_spans - 1
+        return i
 
     def point(self, q: float) -> tuple[float, float]:
-        return float(self._x(q)), float(self._y(q))
+        i = self.span(q)
+        d = q - self._lo_list[i]
+        return _horner(self._tx[i][0], d), _horner(self._ty[i][0], d)
 
     def local(self, q: float, span: int | None = None) -> tuple[float, float, float, float]:
         """Return (m = ds/dq, heading, bend, d(bend)/dq) at q on piece ``span``."""
         i = self.span(q) if span is None else span
-        d = q - float(self._lo[i])
-        cx, cy = self._cx[i], self._cy[i]
-        x1, y1 = float(np.polyval(cx[1], d)), float(np.polyval(cy[1], d))
-        x2, y2 = float(np.polyval(cx[2], d)), float(np.polyval(cy[2], d))
-        x3, y3 = float(np.polyval(cx[3], d)), float(np.polyval(cy[3], d))
+        d = q - self._lo_list[i]
+        tx, ty = self._tx[i], self._ty[i]
+        x1, y1 = _horner(tx[1], d), _horner(ty[1], d)
+        x2, y2 = _horner(tx[2], d), _horner(ty[2], d)
+        x3, y3 = _horner(tx[3], d), _horner(ty[3], d)
         m = math.hypot(x1, y1)
         num = x1 * y2 - y1 * x2
-        kappa = num / (m * m * m)
+        m2 = m * m
+        kappa = num / (m2 * m)
         dnum = x1 * y3 - y1 * x3
         dm = (x1 * x2 + y1 * y2) / m
-        dkappa = (dnum * m - 3.0 * num * dm) / (m**4)
+        dkappa = (dnum * m - 3.0 * num * dm) / (m2 * m2)
         return m, math.atan2(y1, x1), kappa, dkappa
 
     def breakpoints(self) -> FloatArray:
@@ -169,6 +288,56 @@ class ExactPath:
                     if abs(r.imag) <= 1e-12 * width and 0.0 < r.real < width:
                         out.append(float(self._lo[i] + r.real))
         return np.unique(np.asarray(out, dtype=np.float64))
+
+    def ruler_analysis(
+        self, n_bins: int = _RULER_BINS
+    ) -> tuple[FloatArray, FloatArray, float, tuple[tuple[float, float], ...]]:
+        """Evaluate the 0th-derivative orthogonal TLS ruler on ``ExactPath``.
+
+        Returns ``(q_mid, prof, cut, q_intervals)``, independent of ODE stepper tolerances so
+        both coarse and fine rides land breadcrumbs on identical feature edges in ``q``.
+        """
+        q_fine = np.linspace(0.0, 1.0, 4 * n_bins + 1, dtype=np.float64)
+        xf = np.asarray(self._x(q_fine), dtype=np.float64)
+        yf = np.asarray(self._y(q_fine), dtype=np.float64)
+        sf = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(xf), np.diff(yf)))])
+        total_len = float(sf[-1])
+        if total_len <= 1e-12:
+            return np.zeros(1, dtype=np.float64), np.zeros(1, dtype=np.float64), 0.0, ()
+
+        sg = np.linspace(0.0, total_len, n_bins + 1, dtype=np.float64)
+        xg = np.interp(sg, sf, xf)
+        yg = np.interp(sg, sf, yf)
+        prof, cut, _ = ruler_profile_on_grid(xg, yg)
+        s_mid = 0.5 * (sg[:-1] + sg[1:])
+        q_mid = np.interp(s_mid, sf, q_fine)
+
+        v = prof - cut
+        if not np.any(v > 0.0):
+            return q_mid, prof, cut, ()
+
+        # Extract contiguous positive runs in s, extending to 0 or L when end bins are active.
+        s_runs: list[tuple[float, float]] = []
+        start: float | None = 0.0 if v[0] > 0.0 else None
+        for i in range(v.size - 1):
+            a, b = float(v[i]), float(v[i + 1])
+            if (a > 0.0) != (b > 0.0):
+                s_cross = float(s_mid[i] + (a / (a - b)) * (s_mid[i + 1] - s_mid[i]))
+                if b > 0.0:
+                    start = s_cross
+                elif start is not None:
+                    s_runs.append((start, s_cross))
+                    start = None
+        if start is not None:
+            s_runs.append((start, total_len))
+
+        q_intervals: list[tuple[float, float]] = []
+        for sa, sb in s_runs:
+            qa = 0.0 if sa <= 0.0 else float(np.clip(np.interp(sa, sf, q_fine), 0.0, 1.0))
+            qb = 1.0 if sb >= total_len else float(np.clip(np.interp(sb, sf, q_fine), 0.0, 1.0))
+            if qb > qa + 1e-12:
+                q_intervals.append((qa, qb))
+        return q_mid, prof, cut, tuple(q_intervals)
 
 
 def _cap(kappa: float, dkappa: float) -> tuple[float, float]:
@@ -234,26 +403,36 @@ class _Steps:
     events: FloatArray
     modes: tuple[tuple[int, ...], ...]
     rejected: int
+    _x_list: tuple[float, ...] = ()
 
     def interval(self, x: float) -> int:
         """Index i of the step [x_i, x_i+1] that contains x."""
-        return int(np.clip(np.searchsorted(self.x, x, side="right") - 1, 0, self.x.size - 2))
+        xl = self._x_list
+        n = len(xl)
+        i = bisect_right(xl, x) - 1
+        if i < 0:
+            return 0
+        if i >= n - 2:
+            return n - 2
+        return i
 
     def dense(self, x: float, j: int) -> float:
         """Component j at x from the cubic Hermite through each step's end values and slopes."""
         i = self.interval(x)
-        x0, x1 = float(self.x[i]), float(self.x[i + 1])
+        x0, x1 = self._x_list[i], self._x_list[i + 1]
         h = x1 - x0
         t = (x - x0) / h if h > 0.0 else 0.0
         y0, y1 = float(self.y[i, j]), float(self.y[i + 1, j])
         d0, d1 = float(self.slope_out[i, j]) * h, float(self.slope_in[i + 1, j]) * h
-        t2, t3 = t * t, t * t * t
+        t2 = t * t
+        t3 = t2 * t
         return (
-            (2 * t3 - 3 * t2 + 1) * y0
-            + (t3 - 2 * t2 + t) * d0
-            + (-2 * t3 + 3 * t2) * y1
+            (2.0 * t3 - 3.0 * t2 + 1.0) * y0
+            + (t3 - 2.0 * t2 + t) * d0
+            + (-2.0 * t3 + 3.0 * t2) * y1
             + (t3 - t2) * d1
         )
+
 
 
 Mode = tuple[int, ...]
@@ -418,6 +597,7 @@ def _ride_adaptive(
         events=np.sort(np.asarray(events)),
         modes=modes,
         rejected=rejected,
+        _x_list=tuple(float(v) for v in x_arr),
     )
 
 
@@ -437,15 +617,16 @@ class Ride:
     swing: FloatArray
     ride_time: FloatArray
     heat: FloatArray
+    ruler: FloatArray
     hot: tuple[tuple[float, float], ...]
     rejected_steps: int
     rtol: float
     atol: float
 
     def hot_segments(self) -> tuple[tuple[float, float], ...]:
-        """Stretches of the straightened string that are corners (|bend| above the corner
-        bend, where grip caps the speed below cruise), as (distance start, distance end).
-        Breadcrumbs land on every |bend| crossing, so the edges are exact."""
+        """Stretches of the straightened string where a straight ruler fails to fit (the 0th-
+        derivative orthogonal TLS ruler exceeds the unit-arena arch cut), as (distance start,
+        distance end). Breadcrumbs land on every edge, so coarse and fine rides agree."""
         return self.hot
 
     def hot_windows(self) -> tuple[tuple[float, float], ...]:
@@ -466,7 +647,14 @@ def ride_path(
     atol: float = DEFAULT_ATOL,
 ) -> Ride:
     """Ride the exact path: backward braking sweep, then the forward ride with the cabin."""
-    breaks = np.union1d(path.breakpoints(), path.bend_crossings(_CORNER_BEND))
+    q_mid_ruler, prof_ruler, _, q_ruler_intervals = path.ruler_analysis()
+    ruler_breaks = np.asarray(
+        [q for pair in q_ruler_intervals for q in pair if 0.0 < q < 1.0],
+        dtype=np.float64,
+    )
+    breaks = np.unique(
+        np.concatenate([path.breakpoints(), path.bend_crossings(_CORNER_BEND), ruler_breaks])
+    )
 
     def geo(q: float, span: int | None = None) -> tuple[float, float, float, float, float, float]:
         """(m, heading, bend, cap, d cap/dq, d bend/dq) at q on piece ``span``."""
@@ -516,8 +704,10 @@ def ride_path(
     # segment in its own mode and lands on every change.
     pass_modes = [md[1] for md in back.modes]
     changes = [i for i in range(1, len(pass_modes)) if pass_modes[i] != pass_modes[i - 1]]
-    q_events = np.asarray([float(back.x[i]) for i in changes], dtype=np.float64)
+    q_events_list = [float(back.x[i]) for i in changes]
+    q_events = np.asarray(q_events_list, dtype=np.float64)
     seg_mode = [pass_modes[0]] + [pass_modes[i] for i in changes]
+    n_seg_max = len(seg_mode) - 1
 
     def pass_value(raw: float, pass_mode: int, cap: float) -> float:
         """A pass pinned to the cap is worth the cap; a free pass never exceeds it."""
@@ -581,7 +771,9 @@ def ride_path(
 
     def pick_fwd(q: float, y: FloatArray) -> Mode:
         span = path.span(q)
-        seg = int(np.clip(np.searchsorted(q_events, q, side="right"), 0, len(seg_mode) - 1))
+        seg = bisect_right(q_events_list, q)
+        if seg > n_seg_max:
+            seg = n_seg_max
         pm = pick_pass(q, float(y[1]), 1.0, span)
         w_f = pass_value(float(y[1]), pm, geo(q, span)[3])
         fwd = use_forward(w_f, pm, w_back(q, span, seg), seg_mode[seg])
@@ -621,12 +813,6 @@ def ride_path(
         m, theta, kappa, v, a_t, a_n = loads(float(qq), yy, modes[i])
         cols[i] = (tau, u, theta, kappa, v, a_t, a_n, m)
 
-    # Heat: the step density the error control asks for (equidistribution monitor). A step's
-    # scaled error obeys err ~ C h^3 (third-order local error of the embedded pair), so the
-    # steps per unit length needed to hold err = 1 are err^(1/3) / h, whatever length the step
-    # actually had (landings on knots and events cut steps short, which must not count as
-    # heat). Per step in arc length: err^(1/3) / ds. At a crumb: the length-weighted mean of
-    # its two steps. Scaled so the length-weighted mean over the ride is 1.
     distance = fwd.y[:, 0]
     ds = np.diff(distance)
     weight = np.cbrt(fwd.step_err)
@@ -643,21 +829,23 @@ def ride_path(
     else:
         heat = np.ones(n)
 
-    # Hot strip: steps whose |bend| is above the corner bend. Every crossing is a breadcrumb,
-    # so |bend| - corner keeps one sign on each step and its midpoint decides the step.
-    hot_step = [
-        abs(path.local(0.5 * float(fwd.x[i] + fwd.x[i + 1]))[2]) > _CORNER_BEND
-        for i in range(n - 1)
-    ]
+    ruler = (
+        np.interp(fwd.x, q_mid_ruler, prof_ruler)
+        if q_mid_ruler.size > 1
+        else np.zeros(n, dtype=np.float64)
+    )
+
+    # Every interior ruler crossing was added to ``breaks``, so a breadcrumb sits right on qa/qb.
     hot: list[tuple[float, float]] = []
-    for i, is_hot in enumerate(hot_step):
-        if not is_hot:
-            continue
-        a, b = float(distance[i]), float(distance[i + 1])
-        if hot and hot[-1][1] == a:
-            hot[-1] = (hot[-1][0], b)
-        else:
-            hot.append((a, b))
+    for qa, qb in q_ruler_intervals:
+        ia = 0 if qa <= 0.0 else int(np.argmin(np.abs(fwd.x - qa)))
+        ib = (n - 1) if qb >= 1.0 else int(np.argmin(np.abs(fwd.x - qb)))
+        a, b = float(distance[ia]), float(distance[ib])
+        if b > a:
+            if hot and hot[-1][1] >= a:
+                hot[-1] = (hot[-1][0], max(hot[-1][1], b))
+            else:
+                hot.append((a, b))
 
     return Ride(
         param=fwd.x,
@@ -672,8 +860,10 @@ def ride_path(
         swing=fwd.y[:, 3],
         ride_time=fwd.y[:, 2],
         heat=heat,
-        hot=tuple((a, b) for a, b in hot if b > a),
+        ruler=ruler,
+        hot=tuple(hot),
         rejected_steps=back.rejected + fwd.rejected,
         rtol=rtol,
         atol=atol,
     )
+

@@ -44,10 +44,10 @@ NOISE_LEVELS = tuple(round(v, 12) for v in (_NR[0], 0.5 * (_NR[0] + _NR[1]), _NR
 # samples refinement only adds a curvature ripple at the sample spacing (a midpoint between
 # every pair), which the Tracer then reads as dozens of spurious hot segments.
 N_TRUTH = GeneratorConfig().n_truth
-TRUTH_CONFIG = CurveConfig(bspline_refine=0)
+TRUTH_CONFIG = CurveConfig(bspline_refine=0, denoise=False)
 # Comparison grid on normalized time.
 _GRID = np.linspace(0.0, 1.0, 1001)
-READINGS = ("speed", "braking", "side_force", "swing", "heat")
+READINGS = ("speed", "braking", "side_force", "swing", "ruler", "heat")
 _STYLES = (
     SamplingStyle.UNIFORM_JITTER,
     SamplingStyle.FRONT_LOADED,
@@ -78,13 +78,15 @@ def _ride_of(t: np.ndarray, y: np.ndarray, config: CurveConfig) -> dict[str, Any
         "rejected": int(ride.rejected_steps),
         "windows": [list(w) for w in ride.hot_windows()],
         "hot": _mask(ride.hot_windows()),
-        # Inputs of the noise test, run later in the main process (on the GPU).
+        # Inputs of the noise test, run later in batched GPU chunks in the main process.
         "test": {
             "trace": curve.trace,
             "ride": ride,
             "sigma": curve.noise,
             "degree": config.bspline_degree,
             "refine": config.bspline_refine,
+            "denoise": config.denoise,
+            "banking": curve.banking,
         },
     }
     for name in READINGS:
@@ -252,37 +254,46 @@ def add_corner_tests(
     alphas: tuple[float, ...],
     n_sim: int,
     device: Any = None,
+    batch_size: int = 32,
 ) -> list[dict[str, Any]]:
-    """Run the noise test on every ridden row and score the surviving strip vs the truth's
-    corners. Drops the rows' private test inputs; returns the rows."""
-    from retrofit.curve.significance import corner_test
+    """Run the batched GPU ruler noise test on ridden rows and score surviving strips vs truth."""
+    from retrofit.curve.significance import corner_test_many
 
+    pending: list[tuple[dict[str, Any], np.ndarray, dict[str, Any]]] = []
     for row in rows:
         inp = row.pop("_test", None)
         truth_hot = row.pop("_truth_hot", None)
         if inp is None or truth_hot is None:
             continue
-        t0 = time.perf_counter()
-        test = corner_test(
-            inp["trace"],
-            inp["ride"],
-            inp["sigma"],
-            degree=inp["degree"],
-            refine=inp["refine"],
-            alphas=alphas,
-            n_sim=n_sim,
-            seed=int(row["seed"]),
-            device=device,
-        )
-        row["test_seconds"] = time.perf_counter() - t0
+        pending.append((row, truth_hot, {**inp, "seed": int(row["seed"])}))
+
+    if not pending:
+        return rows
+
+    t0 = time.perf_counter()
+    tests = corner_test_many(
+        [p[2] for p in pending],
+        alphas=alphas,
+        n_sim=n_sim,
+        device=device,
+        batch_size=batch_size,
+    )
+    per_row_sec = (time.perf_counter() - t0) / len(pending)
+
+    for (row, truth_hot, _), test in zip(pending, tests, strict=True):
+        row["test_seconds"] = per_row_sec
         row["p_value"] = test.p_value
+        boxes = json.loads(row["boxes"]) if "boxes" in row else []
         for alpha in alphas:
             key = _alpha_key(alpha)
             hot = _mask(test.windows[alpha])
             union = int(np.sum(hot | truth_hot))
+            b_sc = _box_scores(hot, boxes) if boxes else {}
             row[f"{key}_strip_disagree"] = float(np.mean(hot != truth_hot))
             row[f"{key}_hot_iou"] = float(np.sum(hot & truth_hot)) / union if union else 1.0
             row[f"{key}_hot_fraction"] = float(np.mean(hot))
+            row[f"{key}_box_coverage"] = b_sc.get("box_coverage")
+            row[f"{key}_landmark_hit"] = b_sc.get("landmark_hit")
             row[f"{key}_segments"] = len(test.windows[alpha])
             row[f"{key}_any"] = bool(test.windows[alpha])
             row[f"{key}_reject"] = bool(test.p_value <= alpha)
@@ -305,7 +316,13 @@ def _q(vals: list[float]) -> dict[str, float] | None:
     if not v:
         return None
     qs = statistics.quantiles(v, n=10, method="inclusive") if len(v) > 1 else [v[0]] * 9
-    return {"n": len(v), "p10": qs[0], "median": statistics.median(v), "p90": qs[8]}
+    return {
+        "n": len(v),
+        "p10": qs[0],
+        "median": statistics.median(v),
+        "mean": statistics.fmean(v),
+        "p90": qs[8],
+    }
 
 
 _SUMMARY_KEYS = (
@@ -344,6 +361,13 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     out: dict[str, Any] = {"cases": len({(r["seed"], r["type"]) for r in rows}), "versions": {}}
     for ver, rs in sorted(by_version.items()):
         ok = [r for r in rs if r.get("ok")]
+        nonlin = [r for r in ok if r.get("type") != "linear"]
+        pure_lin = [
+            r for r in ok if r.get("type") == "linear" and r.get("variant") != "delayed-ramp"
+        ]
+        ramp_lin = [
+            r for r in ok if r.get("type") == "linear" and r.get("variant") == "delayed-ramp"
+        ]
         errors: dict[str, int] = defaultdict(int)
         for r in rs:
             if not r.get("ok"):
@@ -356,7 +380,19 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             ),
             "errors": dict(errors),
             "overall": {k: _q([r.get(k) for r in ok]) for k in _SUMMARY_KEYS},
+            "nonlinear": {
+                k: _q([r.get(k) for r in nonlin])
+                for k in (
+                    "strip_disagree",
+                    "hot_iou",
+                    "box_coverage",
+                    "landmark_hit",
+                    "hot_precision",
+                    "hot_fraction",
+                )
+            },
             "by_type": {},
+            "linear_variants": {},
             "by_dots": {},
         }
         akeys = _alpha_keys(ok)
@@ -365,21 +401,43 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
                 "strip_disagree": _q([r.get(f"{a}_strip_disagree") for r in ok]),
                 "hot_iou": _q([r.get(f"{a}_hot_iou") for r in ok]),
                 "hot_fraction": _q([r.get(f"{a}_hot_fraction") for r in ok]),
+                "nonlin_box_coverage": _q([r.get(f"{a}_box_coverage") for r in nonlin]),
+                "nonlin_landmark_hit": _q([r.get(f"{a}_landmark_hit") for r in nonlin]),
                 "segments": _q([r.get(f"{a}_segments") for r in ok]),
                 "any_share": _share([r.get(f"{a}_any") for r in ok]),
                 "reject_share": _share([r.get(f"{a}_reject") for r in ok]),
             }
             for a in akeys
         }
+        for label, sub_lin in (("pure_linear", pure_lin), ("delayed_ramp", ramp_lin)):
+            block["linear_variants"][label] = {
+                "n": len(sub_lin),
+                "raw_any_share": _share([bool(json.loads(r["windows"])) for r in sub_lin]),
+                **{
+                    a: {
+                        "any_share": _share([r.get(f"{a}_any") for r in sub_lin]),
+                        "reject_share": _share([r.get(f"{a}_reject") for r in sub_lin]),
+                    }
+                    for a in akeys
+                },
+            }
         for typ in sorted({r["type"] for r in ok}):
             sub = [r for r in ok if r["type"] == typ]
             block["by_type"][typ] = {
                 k: _q([r.get(k) for r in sub])
-                for k in ("strip_disagree", "hot_iou", "hot_fraction", "box_coverage")
+                for k in (
+                    "strip_disagree",
+                    "hot_iou",
+                    "hot_fraction",
+                    "box_coverage",
+                    "landmark_hit",
+                )
             }
             for a in akeys:
                 block["by_type"][typ][a] = {
                     "strip_disagree": _q([r.get(f"{a}_strip_disagree") for r in sub]),
+                    "box_coverage": _q([r.get(f"{a}_box_coverage") for r in sub]),
+                    "landmark_hit": _q([r.get(f"{a}_landmark_hit") for r in sub]),
                     "any_share": _share([r.get(f"{a}_any") for r in sub]),
                     "reject_share": _share([r.get(f"{a}_reject") for r in sub]),
                 }

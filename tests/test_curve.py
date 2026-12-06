@@ -186,28 +186,41 @@ def test_talbot_banking_matches_paper_cases() -> None:
     assert abs(float(a.time[0])) < 1e-12 and abs(float(a.time[-1]) - 1.0) < 1e-9
 
 
-def test_hot_segments_are_corners() -> None:
-    """Hot = |bend| above 1 (grip caps the speed below cruise), with edges on the crossings."""
+def test_hot_segments_are_ruler_features() -> None:
+    """Hot = 0th-derivative TLS ruler features: breadcrumb-exact edges, no sigmoid hole, gentle arches."""
     ride = _ride(_T_OBS, _C_OBS)
     segs = ride.hot_segments()
     assert segs
     for a, b in segs:
         assert 0.0 <= a < b <= float(ride.distance[-1])
-        inside = (ride.distance > a) & (ride.distance < b)
-        assert np.all(np.abs(ride.bend[inside]) > 1.0)
-        # An edge inside the ride is a breadcrumb sitting on |bend| = 1.
+        # Every interior edge sits on a landed breadcrumb.
         for edge in (a, b):
             if 0.0 < edge < float(ride.distance[-1]):
                 i = int(np.argmin(np.abs(ride.distance - edge)))
                 assert ride.distance[i] == edge
-                assert abs(abs(float(ride.bend[i])) - 1.0) < 1e-9
     for (_, b0), (a1, _) in zip(segs[:-1], segs[1:], strict=True):
         assert b0 < a1
-    cold = np.ones(ride.distance.size, dtype=bool)
-    for a, b in segs:
-        cold &= ~((ride.distance > a) & (ride.distance < b))
-    assert np.all(np.abs(ride.bend[cold]) <= 1.0 + 1e-9)
 
-    # A straight line has no corners, whatever its tilt.
+    # Straight lines of any slope produce zero ruler deviation and no hot segments.
     t = np.linspace(0.0, 10.0, 15)
-    assert _ride(t, 0.3 + 0.2 * t).hot_segments() == ()
+    line_ride = _ride(t, 0.3 + 0.2 * t)
+    assert line_ride.hot_segments() == ()
+    assert float(np.max(line_ride.ruler)) < 1e-12
+
+    # A sigmoid's flat plateaus are trimmed while its inflection point (kappa = 0) stays inside one box.
+    t_sig = np.linspace(0.0, 1.0, 64)
+    y_sig = 1.0 / (1.0 + np.exp(-16.0 * (t_sig - 0.5)))
+    sig_curve = build_curve(build_trace(t_sig, y_sig), config=CurveConfig(denoise=False))
+    assert sig_curve.ride is not None
+    wins = sig_curve.ride.hot_windows()
+    assert len(wins) == 1
+    w0, w1 = wins[0]
+    assert 0.05 < w0 < 0.40 and 0.60 < w1 < 0.95
+
+    # A gentle arch whose maximum banked |bend| is below 1 is still detected by the ruler.
+    y_gentle = 0.1 + 0.8 * t_sig + 0.10 * np.sin(math.pi * t_sig)
+    gentle_curve = build_curve(build_trace(t_sig, y_gentle), config=CurveConfig(denoise=False))
+    assert gentle_curve.ride is not None
+    assert float(np.max(np.abs(gentle_curve.ride.bend))) < 1.0
+    assert gentle_curve.ride.hot_segments()
+

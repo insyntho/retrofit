@@ -309,36 +309,44 @@ def check_flank_ceiling(
     return max_violation
 
 
+# Reciprocal of the standard normal quartile Phi^-1(3/4), so MAD of |N(0, sigma^2)| equals sigma.
+_NORM_MAD_SCALE = 1.482602218505602
+# Wahba (1978) roughness prior scale on [0, 1] x [0, 1]: a unit-amplitude arch sin(pi * tau) has
+# integral_0^1 (u'')^2 dtau = pi^4 / 2, giving unit signal-to-prior precision 2 / pi^4.
+_WAHBA_PRIOR = 2.0 / (math.pi**4)
+# Maximum squared Lagrange weight sum ||w||^2 before uneven spacing makes quadratic interpolation
+# noisier than 2-point linear interpolation (purely a function of timestamps tau, never heights u).
+_MAX_QUAD_LEVERAGE = 6.0
+
+
 def estimate_noise(
     tau_obs: FloatArray,
     u_obs: FloatArray,
     *,
     replicate_var: float | None = None,
 ) -> float:
-    """Estimate normalized observation noise sigma robustly on uneven grids.
+    """Estimate normalized observation noise sigma robustly on uneven grids without selection bias.
 
-    Uses exact replicate std when replicate measurements are present; otherwise uses uneven-grid
-    leave-one-out normalized local residuals (Gasser-Sroka-Jennen-Steinmetz style) immune to
-    50:1 PK spacing jumps that break fixed-process-noise Kalman REML.
+    Uses exact replicate std when replicate measurements are present; otherwise uses leave-one-out
+    normalized local polynomial pseudo-residuals (Gasser, Sroka & Jennen-Steinmetz, Biometrika
+    1986, 73:625-633). Choosing 3-point quadratic vs 2-point linear weights strictly from the
+    timestamp leverage ||w||^2 (never from ``u_obs``) keeps every pseudo-residual distributed as
+    |N(0, sigma^2)| on Gaussian noise while reducing smooth-curve bias to O(h^3) on noiseless data.
     """
-    if replicate_var is not None and np.isfinite(replicate_var) and replicate_var > 0.0:
-        return float(np.clip(math.sqrt(replicate_var), 1e-4, 0.25))
+    if replicate_var is not None and np.isfinite(replicate_var) and replicate_var >= 0.0:
+        if replicate_var > 0.0:
+            return float(np.clip(math.sqrt(replicate_var), 0.0, 0.25))
 
     tx = np.asarray(tau_obs, dtype=np.float64)
     uy = np.asarray(u_obs, dtype=np.float64)
     n = tx.size
-    if n < 5:
+    if n < 4:
         return 0.02
 
     res_norm: list[float] = []
     for i in range(1, n - 1):
-        span_lr = max(float(tx[i + 1] - tx[i - 1]), 1e-12)
-        a = float(tx[i] - tx[i - 1]) / span_lr
-        u_lin = (1.0 - a) * float(uy[i - 1]) + a * float(uy[i + 1])
-        denom_lin = math.sqrt(1.0 + (1.0 - a) ** 2 + a**2)
-        r_lin = abs(float(uy[i]) - u_lin) / denom_lin
-
         cand = [j for j in (i - 2, i - 1, i + 1, i + 2) if 0 <= j < n]
+        used_quad = False
         if len(cand) >= 3:
             cand.sort(key=lambda j: abs(float(tx[j] - tx[i])))
             nb = sorted(cand[:3])
@@ -355,13 +363,67 @@ def estimate_noise(
                     ],
                     dtype=np.float64,
                 )
-                u_quad = float(np.dot(w, uy[nb]))
-                denom_quad = math.sqrt(1.0 + float(np.dot(w, w)))
-                r_quad = abs(float(uy[i]) - u_quad) / denom_quad
-                res_norm.append(min(r_lin, r_quad))
-                continue
+                w2 = float(np.dot(w, w))
+                if w2 <= _MAX_QUAD_LEVERAGE:
+                    u_quad = float(np.dot(w, uy[nb]))
+                    res_norm.append(abs(float(uy[i]) - u_quad) / math.sqrt(1.0 + w2))
+                    used_quad = True
+        if not used_quad:
+            span_lr = max(float(tx[i + 1] - tx[i - 1]), 1e-12)
+            a = float(tx[i] - tx[i - 1]) / span_lr
+            u_lin = (1.0 - a) * float(uy[i - 1]) + a * float(uy[i + 1])
+            denom_lin = math.sqrt(1.0 + (1.0 - a) ** 2 + a**2)
+            res_norm.append(abs(float(uy[i]) - u_lin) / denom_lin)
 
-        res_norm.append(r_lin)
+    sigma = _NORM_MAD_SCALE * float(np.median(np.asarray(res_norm, dtype=np.float64)))
+    return float(np.clip(sigma, 0.0, 0.25))
 
-    sigma = 1.4826 * 1.15 * float(np.median(np.asarray(res_norm, dtype=np.float64)))
-    return float(np.clip(sigma, 0.002, 0.20))
+
+def whittaker_smoother(
+    tau_obs: FloatArray,
+    u_obs: FloatArray,
+    sigma: float,
+    *,
+    counts: FloatArray | None = None,
+) -> tuple[FloatArray, FloatArray]:
+    """Noise-aware cubic-roughness linear smoother (u_smooth, S_matrix) on uneven timestamps.
+
+    Minimizes sum_i ((u_hat_i - u_i) / sigma_i)^2 + (2 / pi^4) * integral (u_hat'')^2 dtau
+    (Whittaker 1923; Reinsch 1967; Wahba 1978, JRSS-B 40:364), where sigma_i = sigma / sqrt(m_i)
+    for replicate count m_i. Because the second-difference operator annihilates every affine
+    function, any straight line is reproduced identically (S @ (a + b * tau) == a + b * tau),
+    and ``S`` depends only on (tau_obs, sigma, counts) — never on ``u_obs`` — preserving exact
+    exchangeability when applied to both data and straight-line null simulations.
+    """
+    tx = np.asarray(tau_obs, dtype=np.float64)
+    uy = np.asarray(u_obs, dtype=np.float64)
+    n = tx.size
+    if n < 4 or sigma <= 1e-9:
+        return uy.copy(), np.eye(n, dtype=np.float64)
+
+    m = (
+        np.ones(n, dtype=np.float64)
+        if counts is None
+        else np.maximum(np.asarray(counts, dtype=np.float64), 1.0)
+    )
+    sigma_pt = sigma / np.sqrt(m)
+    if float(np.max(sigma_pt)) <= 1e-9:
+        return uy.copy(), np.eye(n, dtype=np.float64)
+
+    hl = tx[1:-1] - tx[:-2]
+    hr = tx[2:] - tx[1:-1]
+    span = hl + hr
+    wt = np.sqrt(0.5 * span)
+    c = 2.0 / np.maximum(span, 1e-12)
+    d_mat = np.zeros((n - 2, n), dtype=np.float64)
+    idx = np.arange(n - 2)
+    d_mat[idx, idx] = wt * c / np.maximum(hl, 1e-12)
+    d_mat[idx, idx + 1] = -wt * c * (1.0 / np.maximum(hl, 1e-12) + 1.0 / np.maximum(hr, 1e-12))
+    d_mat[idx, idx + 2] = wt * c / np.maximum(hr, 1e-12)
+
+    w2 = 1.0 / np.maximum(sigma_pt * sigma_pt, 1e-24)
+    lhs = np.diag(w2) + _WAHBA_PRIOR * (d_mat.T @ d_mat)
+    s_mat = np.linalg.solve(lhs, np.diag(w2))
+    u_smooth = np.maximum(s_mat @ uy, 0.0)
+    return u_smooth, s_mat
+

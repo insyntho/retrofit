@@ -25,6 +25,7 @@ from retrofit.curve.pen import (
     check_flank_ceiling,
     estimate_noise,
     schoenberg_bspline_path,
+    whittaker_smoother,
 )
 from retrofit.curve.ride import ExactPath, Ride, ride_path
 from retrofit.types import FloatArray, TraceData
@@ -57,9 +58,9 @@ PARAMETER_GLOSSARY: dict[str, str] = {
     "braking": "Front view (train): tangential load d(speed^2 / 2)/ds, fraction of grip.",
     "side-force": "Front view (train): lateral load speed^2 * bend, fraction of grip (sway ~ it).",
     "swing": "Bottom view (cable car): hanging cabin angle, grip units (lean plus wobble).",
+    "ruler": "0th-derivative orthogonal Total-Least-Squares straight-ruler deviation along s.",
     "heat": "Breadcrumb density the step controller asks for; mean 1 over the ride. Segments: "
-    "corners, stretches of the straightened string where |bend| > 1 (grip caps the speed "
-    "below cruise), edges exact.",
+    "features where a straight ruler fails to fit the curve (0th-derivative TLS ruler).",
     "phase": "Phase portrait trajectory (height, slope) eliminating explicit time.",
     "phase-area": "Signed loop area enclosed in phase space (zero for 1-state autonomous ODEs).",
     "log-curve": "Log-space trajectory (time, ln(height)) straightening exponentials.",
@@ -85,7 +86,8 @@ class CurveConfig:
 
     pen: PenKind = PenKind.BSPLINE
     bspline_degree: int = 3
-    bspline_refine: int = 1
+    bspline_refine: int = 0
+    denoise: bool = True
     n_fine: int = 512
     n_arc: int = 128
 
@@ -184,6 +186,7 @@ class Curve:
                     "swing": [round(float(x), 4) for x in rd.swing],
                     "ride-time": [round(float(x), 4) for x in rd.ride_time],
                     "heat": [round(float(x), 4) for x in rd.heat],
+                    "ruler": [round(float(x), 5) for x in rd.ruler],
                 }
         return out
 
@@ -193,11 +196,18 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
     cfg = config if config is not None else CurveConfig()
     noise = estimate_noise(trace.tau, trace.u_mean, replicate_var=trace.replicate_var)
 
-    # Geometry lives in the arc-length banked frame (same area, shortest data line); time and
+    if cfg.denoise:
+        y_raw_2d = np.atleast_2d(np.asarray(trace.y_raw, dtype=np.float64).T).T
+        counts = np.maximum(1, np.sum(np.isfinite(y_raw_2d), axis=1))
+        u_ctrl, _ = whittaker_smoother(trace.tau, trace.u_mean, noise, counts=counts)
+    else:
+        u_ctrl = trace.u_mean
+
+    # Geometry lives in the arc-length banked frame (same area, shortest denoised line); time and
     # height are reported back in the normalized frame so windows keep their meaning.
-    banking = talbot_aspect(trace.tau, trace.u_mean)
+    banking = talbot_aspect(trace.tau, u_ctrl)
     kx, ky = 1.0 / math.sqrt(banking), math.sqrt(banking)
-    bx, by = trace.tau * kx, trace.u_mean * ky
+    bx, by = trace.tau * kx, u_ctrl * ky
 
     x_fine, y_fine = build_pen_path(
         bx,
@@ -207,7 +217,7 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
         refine=cfg.bspline_refine,
         n_fine=cfg.n_fine,
     )
-    ceiling_viol = check_flank_ceiling(trace.tau, trace.u_mean, x_fine / kx, y_fine / ky)
+    ceiling_viol = check_flank_ceiling(trace.tau, u_ctrl, x_fine / kx, y_fine / ky)
     length, ds, distance, x_s, y_s = resample_arc_length(x_fine, y_fine, n_arc=cfg.n_arc)
     tau_s, u_s = x_s / kx, y_s / ky
     progress = distance / length
@@ -448,6 +458,7 @@ def _ride_window_blocks(ride: Ride | None, t0: float, t1: float) -> dict[str, An
     sfw = ride.side_force[idx]
     swg = ride.swing[idx]
     htw = ride.heat[idx]
+    rlw = ride.ruler[idx]
     return {
         "speed": {
             "entry": round(float(spw[0]), 4),
@@ -465,6 +476,10 @@ def _ride_window_blocks(ride: Ride | None, t0: float, t1: float) -> dict[str, An
         "swing": {
             "peak": round(float(np.max(np.abs(swg))), 4),
             "peak-time": round(float(tw[int(np.argmax(np.abs(swg)))]), 5),
+        },
+        "ruler": {
+            "peak": round(float(np.max(rlw)), 5),
+            "peak-time": round(float(tw[int(np.argmax(rlw))]), 5),
         },
         "heat": {
             "peak": round(float(np.max(htw)), 4),
