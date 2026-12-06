@@ -414,6 +414,42 @@ class Ride:
     rtol: float
     atol: float
 
+    def hot_segments(self) -> tuple[tuple[float, float], ...]:
+        """Stretches of the straightened string where heat is above its mean (1), as
+        (distance start, distance end). Edges sit where heat crosses 1 between breadcrumbs."""
+        hot = self.heat > 1.0
+        if not np.any(hot):
+            return ()
+        s, h = self.distance, self.heat
+
+        def edge(i: int) -> float:
+            # Crossing of heat = 1 between crumb i and i + 1 (linear in distance).
+            dh = float(h[i + 1] - h[i])
+            frac = (1.0 - float(h[i])) / dh if dh != 0.0 else 0.5
+            return float(s[i] + frac * (s[i + 1] - s[i]))
+
+        out: list[tuple[float, float]] = []
+        start = float(s[0]) if hot[0] else None
+        for i in range(hot.size - 1):
+            if not hot[i] and hot[i + 1]:
+                start = edge(i)
+            elif hot[i] and not hot[i + 1] and start is not None:
+                out.append((start, edge(i)))
+                start = None
+        if start is not None:
+            out.append((start, float(s[-1])))
+        return tuple((a, b) for a, b in out if b > a)
+
+    def hot_windows(self) -> tuple[tuple[float, float], ...]:
+        """The hot segments as normalized time windows (time start, time end)."""
+        return tuple(
+            (
+                float(np.interp(a, self.distance, self.time)),
+                float(np.interp(b, self.distance, self.time)),
+            )
+            for a, b in self.hot_segments()
+        )
+
 
 def ride_path(
     path: ExactPath,

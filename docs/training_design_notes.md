@@ -269,3 +269,25 @@ The stress test on R's Theoph and Indometh (section 6.5) showed the grid Tracer'
 
 - **The segment rule.** "Heat above its mean (1)" is the obvious, non-arbitrary cut, and the strips above use it. Whether a segment's edges should come from that cut, or from the evidence boxes (T-criterion), is the owner's call.
 - **Heat is not fully tolerance-invariant.** The peak heat grows as the tolerance tightens (about 110 → 390 from 1e-5 to 1e-8 on Theoph subject 1). This happens where the friction circle's square root makes the ride itself non-smooth (leaving a corner limit). The strip, the readings and the segment positions don't move, but the peak value does.
+
+## 8. Banking and hot segments (Decision, owner, 2026-12-06)
+
+**Aspect: Talbot arc-length banking.** Talbot, Gerth & Hanrahan, ["Arc Length-Based Aspect Ratio Selection"](https://tableau.com/sites/default/files/2023-01/infovis2011-talbot-arclengthbanking.pdf), IEEE InfoVis 2011, §3.2, eq. 1.
+
+- **How it works.** Squeeze the normalized frame by diag(1/√a, √a). This keeps the area at 1 and the lower-left origin at (0, 0). Choose the a that makes the observed data polyline shortest.
+- **Solver.** The search runs in b = log a, as the paper does. The cost is convex in b, so the minimum is the single root of its derivative.
+- **Same results as the paper's examples:** a straight line banks to 45°, an ellipse to a circle. The result is also unit-invariant.
+- **Where it applies.** Geometry is measured in the banked frame: the built path, length, heading, bend and the Tracer ride. Time and height are still reported in the normalized frame, so windows and boxes keep their meaning.
+- **Arena unit.** The arena unit is now the side of the square with the plot's area.
+- **Theoph:** a ≈ 0.57–0.68, i.e. about 1.2–1.3 wide by 0.76–0.82 tall. The 1×1 square was squashing time.
+
+**Hot segments: heat above its mean (1).**
+
+- A segment is a stretch of the straightened string where the heat is above 1.
+- Its edges sit where the heat crosses 1 between breadcrumbs (linear in arc length).
+- Exposed as `Ride.hot_segments()` (arc length) and `Ride.hot_windows()` (normalized time), and in the summary as `heat.segments`.
+- The model reads the geometry inside each segment, not a picture.
+
+**Open:** the raw cut also produces slivers. These are pieces a fraction of one controller step long, or one segment split by a single cooler crumb. The rule is applied exactly as chosen; only zero-length pieces are dropped. One option is to keep only stretches (and gaps) at least one controller step long, since the heat can't resolve anything shorter than its own step. That rule is not adopted: it's for the owner to decide.
+
+**Pre-existing heuristic, now fed banked bends.** `detect_smoothness_class` has hardcoded thresholds (0.22, 30, 500, 2500, ...) tuned for the 1×1 frame. It now receives banked bends. It predates this work and breaks the no-constants rule.

@@ -4,10 +4,45 @@ import math
 from typing import Any
 
 import numpy as np
+from scipy.optimize import brentq
 from scipy.signal import lombscargle
 
 from retrofit.curve.pen import PenKind, build_pen_path
 from retrofit.types import FloatArray, TraceData
+
+
+def talbot_aspect(x: FloatArray, y: FloatArray) -> float:
+    """Arc-length banking: the aspect a (height/width) that makes the polyline shortest.
+
+    Talbot, Gerth & Hanrahan, "Arc Length-Based Aspect Ratio Selection", IEEE InfoVis 2011,
+    sec. 3.2, eq. 1: squeeze the plot by diag(1/sqrt(a), sqrt(a)) (area unchanged) and choose
+    a minimizing sum_i ||(dx_i / sqrt(a), sqrt(a) dy_i)||, searched in b = log a as the paper
+    does. Each term sqrt(dx^2 e^-b + dy^2 e^b) is convex in b (with g = dx^2 e^-b + dy^2 e^b,
+    2 g g'' - g'^2 = g^2 + 4 dx^2 dy^2 >= 0), so the minimum is the single root of the
+    derivative, found by Brent's method on a bracket grown from the Manhattan solution
+    a = sum|dy| / sum|dx| (the paper's eq. 3). With no extent in x or in y there is nothing to
+    bank and the frame is left as it is (a = 1).
+    """
+    dx = np.abs(np.diff(np.asarray(x, dtype=np.float64)))
+    dy = np.abs(np.diff(np.asarray(y, dtype=np.float64)))
+    sx, sy = float(np.sum(dx)), float(np.sum(dy))
+    if sx <= 0.0 or sy <= 0.0:
+        return 1.0
+    dx2, dy2 = dx * dx, dy * dy
+
+    def slope(b: float) -> float:
+        lo, hi = dx2 * math.exp(-b), dy2 * math.exp(b)
+        length = np.sqrt(lo + hi)
+        keep = length > 0.0
+        return float(np.sum((hi[keep] - lo[keep]) / (2.0 * length[keep])))
+
+    b0 = math.log(sy / sx)
+    lo_b, hi_b = b0 - 1.0, b0 + 1.0
+    while slope(lo_b) > 0.0:
+        lo_b -= 1.0
+    while slope(hi_b) < 0.0:
+        hi_b += 1.0
+    return math.exp(brentq(slope, lo_b, hi_b, xtol=1e-14, rtol=4.0 * np.finfo(float).eps))
 
 
 def resample_arc_length(

@@ -160,3 +160,33 @@ def test_lenses_exponential_vs_pulse_and_subwindow_summary() -> None:
     _assert_no_underscore_keys(sub)
     assert sub["frame"]["time-end"] < full["frame"]["time-end"]
     assert sub["length"]["distance"] < full["length"]["distance"]
+
+
+def test_talbot_banking_matches_paper_cases() -> None:
+    """Talbot et al. 2011: a straight line banks to 45 degrees, an ellipse to a circle."""
+    from retrofit.curve.geometry import talbot_aspect
+
+    x = np.linspace(0.0, 1.0, 50)
+    assert abs(talbot_aspect(x, 0.2 * x) - 5.0) < 1e-9
+    th = np.linspace(0.0, 2.0 * np.pi, 400)
+    assert abs(talbot_aspect(np.cos(th), 0.25 * np.sin(th)) - 4.0) < 1e-9
+    # Nothing to bank on a flat line.
+    assert talbot_aspect(x, np.zeros_like(x)) == 1.0
+    # Units cancel.
+    a = build_curve(build_trace(_T_OBS, _C_OBS, output_name="h"))
+    b = build_curve(build_trace(_T_OBS * 3600.0, _C_OBS * 1000.0, output_name="s"))
+    assert abs(a.banking - b.banking) < 1e-12
+    # Reported time and height stay in the normalized frame.
+    assert abs(float(a.time[0])) < 1e-12 and abs(float(a.time[-1]) - 1.0) < 1e-9
+
+
+def test_hot_segments_follow_heat_above_mean() -> None:
+    ride = _ride(_T_OBS, _C_OBS)
+    segs = ride.hot_segments()
+    assert segs
+    for a, b in segs:
+        assert 0.0 <= a < b <= float(ride.distance[-1])
+        inside = (ride.distance > a) & (ride.distance < b)
+        assert np.all(ride.heat[inside] > 1.0)
+    for (_, b0), (a1, _) in zip(segs[:-1], segs[1:], strict=True):
+        assert b0 <= a1

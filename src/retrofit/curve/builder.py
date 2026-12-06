@@ -1,6 +1,7 @@
 """Canonical Curve container, PARAMETER_GLOSSARY, build_curve, and window descriptor extraction."""
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -16,6 +17,7 @@ from retrofit.curve.geometry import (
     compute_spectrum,
     detect_smoothness_class,
     resample_arc_length,
+    talbot_aspect,
 )
 from retrofit.curve.pen import (
     PenKind,
@@ -29,6 +31,8 @@ from retrofit.types import FloatArray, TraceData
 
 PARAMETER_GLOSSARY: dict[str, str] = {
     "frame": "Normalized (time, height) bounding frame anchored at lower-left origin (0, 0).",
+    "banking": "Arc-length banking aspect a (Talbot 2011): geometry is measured in the squeezed "
+    "frame (time / sqrt(a), height * sqrt(a)), same area, shortest data line.",
     "time": "Normalized time coordinate from start (0) to end (1).",
     "height": "Normalized response value scaled relative to observed peak amplitude.",
     "width": "Normalized time duration covered by a window or box.",
@@ -53,7 +57,8 @@ PARAMETER_GLOSSARY: dict[str, str] = {
     "braking": "Front view (train): tangential load d(speed^2 / 2)/ds, fraction of grip.",
     "side-force": "Front view (train): lateral load speed^2 * bend, fraction of grip (sway ~ it).",
     "swing": "Bottom view (cable car): hanging cabin angle, grip units (lean plus wobble).",
-    "heat": "Breadcrumb density the step controller asks for; mean 1 over the ride.",
+    "heat": "Breadcrumb density the step controller asks for; mean 1 over the ride. Segments: "
+    "stretches of the straightened string where heat is above 1.",
     "phase": "Phase portrait trajectory (height, slope) eliminating explicit time.",
     "phase-area": "Signed loop area enclosed in phase space (zero for 1-state autonomous ODEs).",
     "log-curve": "Log-space trajectory (time, ln(height)) straightening exponentials.",
@@ -92,6 +97,7 @@ class Curve:
     pen: PenKind
     config: CurveConfig
     ceiling_violation: float
+    banking: float
 
     # Length & arc parameterization
     length: float
@@ -149,6 +155,7 @@ class Curve:
         out: dict[str, Any] = {
             "pen": str(self.pen),
             "ceiling-violation": round(self.ceiling_violation, 6),
+            "banking": round(self.banking, 6),
             "summary": self.summary_dict(),
         }
         if include_series:
@@ -185,31 +192,42 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
     cfg = config if config is not None else CurveConfig()
     noise = estimate_noise(trace.tau, trace.u_mean, replicate_var=trace.replicate_var)
 
-    tau_fine, u_fine = build_pen_path(
-        trace.tau,
-        trace.u_mean,
+    # Geometry lives in the arc-length banked frame (same area, shortest data line); time and
+    # height are reported back in the normalized frame so windows keep their meaning.
+    banking = talbot_aspect(trace.tau, trace.u_mean)
+    kx, ky = 1.0 / math.sqrt(banking), math.sqrt(banking)
+    bx, by = trace.tau * kx, trace.u_mean * ky
+
+    x_fine, y_fine = build_pen_path(
+        bx,
+        by,
         pen=cfg.pen,
         degree=cfg.bspline_degree,
         refine=cfg.bspline_refine,
         n_fine=cfg.n_fine,
     )
-    ceiling_viol = check_flank_ceiling(trace.tau, trace.u_mean, tau_fine, u_fine)
-    length, ds, distance, tau_s, u_s = resample_arc_length(tau_fine, u_fine, n_arc=cfg.n_arc)
+    ceiling_viol = check_flank_ceiling(trace.tau, trace.u_mean, x_fine / kx, y_fine / ky)
+    length, ds, distance, x_s, y_s = resample_arc_length(x_fine, y_fine, n_arc=cfg.n_arc)
+    tau_s, u_s = x_s / kx, y_s / ky
     progress = distance / length
 
-    fren = compute_frenet(tau_s, u_s, ds)
+    fren = compute_frenet(x_s, y_s, ds)
+    # Slope is reported as d(height)/d(time) in the normalized frame: dy/dx = a * du/dtau.
+    fren["slope"] = fren["slope"] / banking
+    fren["inflections"] = tuple(float(v) / kx for v in fren["inflections"])
     ride = None
     if cfg.pen == PenKind.BSPLINE and cfg.bspline_degree >= 3:
-        spl_tau, spl_u = schoenberg_bspline_path(
-            trace.tau,
-            trace.u_mean,
+        spl_x, spl_y = schoenberg_bspline_path(
+            bx,
+            by,
             degree=cfg.bspline_degree,
             refine=cfg.bspline_refine,
             n_fine=cfg.n_fine,
             return_splines=True,
         )
-        if int(spl_tau.k) >= 3:
-            ride = ride_path(ExactPath(spl_tau, spl_u))
+        if int(spl_x.k) >= 3:
+            raw = ride_path(ExactPath(spl_x, spl_y))
+            ride = replace(raw, time=raw.time / kx, height=raw.height / ky)
     log_data = compute_log_lens(tau_s, u_s, fren["slope"])
     sig = compute_signature(tau_s, u_s)
     phase_area = compute_phase_lens(u_s, fren["slope"])
@@ -221,7 +239,7 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
         fren["bend"],
         fren["bend_rate"],
     )
-    scale_bend = compute_scale_bend(trace.tau, trace.u_mean, tau_s, n_arc=cfg.n_arc)
+    scale_bend = compute_scale_bend(bx, by, x_s, n_arc=cfg.n_arc)
     spectrum = compute_spectrum(trace.tau, trace.u_mean)
     overlay = compute_observation_overlay(trace, tau_s, u_s, distance)
 
@@ -230,6 +248,7 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
         pen=cfg.pen,
         config=cfg,
         ceiling_violation=float(ceiling_viol),
+        banking=banking,
         length=length,
         ds=ds,
         distance=distance,
@@ -450,5 +469,10 @@ def _ride_window_blocks(ride: Ride | None, t0: float, t1: float) -> dict[str, An
             "peak": round(float(np.max(htw)), 4),
             "peak-time": round(float(tw[int(np.argmax(htw))]), 5),
             "ride-time": round(float(ride.ride_time[idx[-1]] - ride.ride_time[idx[0]]), 4),
+            "segments": [
+                [round(max(a, t0), 5), round(min(b, t1), 5)]
+                for a, b in ride.hot_windows()
+                if b > t0 and a < t1
+            ],
         },
     }
