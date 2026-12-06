@@ -33,7 +33,12 @@ Teach the model the way you teach a person: ideal examples first, then increasin
   - normal: $a_N = \kappa v^2$, the change in direction (centripetal).
   - Standard decomposition: [LibreTexts 13.5](https://math.libretexts.org/Courses/University_of_California_Davis/UCD_Mat_21D%3A_Vector_Analysis/Vector-Valued_Functions_and_Motion_in_Space/13.5%3A_Tangential_and_Normal_Components_of_Acceleration).
   - The code already has `braking` (tangential) and `side-force` (normal), plus `side-jerk` (rate of change of the normal component). There is no matching rate of change for the tangential component yet.
-- **Ghost fleet = data variation (Proposal).** The ghost fleet should be about *data* variation (noise, leave-one-out), not about variation between drawing pens. `run_ghost_fleet` currently mixes both (`_PEN_SPECS` in `src/retrofit/curve/ghosts.py`).
+- **No pen ghosts (Decision, 2026-12-06).** "We need to see what changes if we run the Tracer at different speeds. Making multiple Paths is not beneficial when we have real data. It brings nothing."
+  - The pen ghosts were introduced in commit `eb47e95` (author "Antigravity", 2026-12-05). They are not a project decision. They rebuild the path with 8 builder settings (`_PEN_SPECS` in `src/retrofit/curve/ghosts.py`: B-spline, fillet, PCHIP), each at 3 Tracer side-force limits (`_SIDE_FORCE_LEVELS`).
+  - What replaces them: **one path, with the Tracer run at several speed settings.**
+  - In the current code, the speed settings change only the Tracer channels (`speed`, `braking`, `side-force`, `side-jerk`). The path's shape channels (`height`, `slope`, `bend`, log lens) are computed before the Tracer runs and are unaffected.
+  - **Open question:** data ghosts (noise-jittered copies) and leave-one-out also rebuild multiple paths. Under this decision they go too, and stage 3 of the curriculum covers noise variation instead. Confirm.
+  - **Open question:** the default path builder is a cubic B-spline (`CurveConfig.pen`). "Straight lines, then rounding" matches `fillet_path` (polyline with rounded corners). Choose one builder.
 
 ## 3. Human-drawn boxes (Decision, 2026-12-06)
 
