@@ -181,3 +181,23 @@ All loads are in units of g and capped below g.
 **Open questions:**
 - $\mu$ (grip vs gravity) is the one number the data does not fix.
 - The cable car's string length and damping also set a time scale.
+
+### 6.4 What the math says about the three open numbers (2026-12-06)
+
+**μ (grip vs gravity): divides out.**
+- Real trains and cable cars ride gently. Passenger rail keeps steady lateral load around 0.1 g (§6 sources).
+- In that regime the cabin's pendulum equation linearizes ($\sin\theta \approx \theta$; valid to roughly 6–20°, [UT Austin](https://farside.ph.utexas.edu/teaching/315/Waveshtml/node7.html)).
+- Every bend-related reading then scales linearly with μ. Report readings as a fraction of grip and μ disappears.
+- **Derived:** the train's sway, $\arctan(v^2\kappa/g)$, and the coaster's felt weight, $v^2\kappa + g\cos\theta$, are pointwise functions of channels the model already has (bend, speed, heading). Only the cable car, which has memory, gives a reading that is not a pointwise function of existing channels.
+
+**Damping: $\zeta = 1/\sqrt2$.**
+- This is the maximally flat (Butterworth) second-order response ([McGill](https://cim.mcgill.ca/~boulet/304-303B/1999/L30.pdf), [MIT 2.161](https://ocw.mit.edu/courses/2-161-signal-processing-continuous-and-discrete-fall-2008/01a02bd64301037fa5b04e826e238b5a_lpfdesign.pdf)).
+- It is the standard choice for measuring instruments: accelerometers are designed at 0.6–0.8, with 0.707 preferred ([studfile excerpt](https://studfile.net/preview/959334/page:2/)).
+- It gives a small overshoot that dies out quickly.
+
+**String length: the cutoff sits at the data's finest supported bend.**
+- With $\zeta = 1/\sqrt2$, the cabin passes everything slower than $\omega_0$ undistorted and suppresses anything faster.
+- Set $\omega_0 = v/R_{\min}$, with $R_{\min} = \min_i c_i^2/(8\sigma)$, the tightest bend the dots support (sagitta, §6.3).
+- **Not "median gap":** pseudo-Nyquist rules from median or minimum spacing are not valid limits for irregular sampling ([VanderPlas 2017](https://arxiv.org/pdf/1703.09824)).
+
+**What remains is a statistical choice, not physics.** How many σ a bulge must exceed to count as real is a significance level. Tie it to the same confidence the box labels use, so it is one global setting for the project.
