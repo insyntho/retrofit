@@ -16,9 +16,15 @@ from retrofit.curve.geometry import (
     compute_spectrum,
     detect_smoothness_class,
     resample_arc_length,
-    run_tracer,
 )
-from retrofit.curve.pen import PenKind, build_pen_path, check_flank_ceiling, estimate_noise
+from retrofit.curve.pen import (
+    PenKind,
+    build_pen_path,
+    check_flank_ceiling,
+    estimate_noise,
+    schoenberg_bspline_path,
+)
+from retrofit.curve.ride import ExactPath, Ride, ride_path
 from retrofit.types import FloatArray, TraceData
 
 PARAMETER_GLOSSARY: dict[str, str] = {
@@ -41,13 +47,13 @@ PARAMETER_GLOSSARY: dict[str, str] = {
     "inflection": "Normalized time where bend crosses zero cleanly between sustained lobes.",
     "bend-rate": "Spatial derivative d(bend)/ds measuring how abruptly corners tighten.",
     "smoothness": "Empirical continuity class: C-1 (jump), C0 (kink), C1 (elbow), or C-inf.",
+    "ride": "Grid-free Tracer ride on the exact B-spline; breadcrumbs from Gustafsson steps.",
     "speed": "Tracer speed (cruise units); brakes before bends sharper than the arena unit.",
     "ride-time": "Tracer clock: elapsed time integral of ds / speed.",
-    "braking": "Front view (train): tangential load speed * d(speed)/ds, fraction of grip.",
-    "brake-jerk": "Front view (train): rate of change d(braking)/ds.",
+    "braking": "Front view (train): tangential load d(speed^2 / 2)/ds, fraction of grip.",
     "side-force": "Front view (train): lateral load speed^2 * bend, fraction of grip (sway ~ it).",
-    "side-jerk": "Front view (train): rate of change d(side-force)/ds.",
-    "swing": "Bottom view (cable car): cabin wobble around its quasi-static lean, grip units.",
+    "swing": "Bottom view (cable car): hanging cabin angle, grip units (lean plus wobble).",
+    "heat": "Breadcrumb density the step controller asks for; mean 1 over the ride.",
     "phase": "Phase portrait trajectory (height, slope) eliminating explicit time.",
     "phase-area": "Signed loop area enclosed in phase space (zero for 1-state autonomous ODEs).",
     "log-curve": "Log-space trajectory (time, ln(height)) straightening exponentials.",
@@ -107,15 +113,8 @@ class Curve:
     inflections: tuple[float, ...]
     smoothness: str
 
-    # Tracer physics
-    speed: FloatArray
-    speed_limit: FloatArray
-    ride_time: FloatArray
-    braking: FloatArray
-    brake_jerk: FloatArray
-    side_force: FloatArray
-    side_jerk: FloatArray
-    swing: FloatArray
+    # Tracer ride (breadcrumbs; None when the path is only C1 and has no continuous bend)
+    ride: Ride | None
 
     # Phase, log, signature, topology, scale-space, spectrum
     phase_area: float
@@ -159,12 +158,6 @@ class Curve:
                 "progress": [round(float(x), 5) for x in self.progress],
                 "slope": [round(float(x), 4) for x in self.slope],
                 "bend": [round(float(x), 4) for x in self.bend],
-                "speed": [round(float(x), 4) for x in self.speed],
-                "braking": [round(float(x), 4) for x in self.braking],
-                "side-force": [round(float(x), 4) for x in self.side_force],
-                "side-jerk": [round(float(x), 4) for x in self.side_jerk],
-                "brake-jerk": [round(float(x), 4) for x in self.brake_jerk],
-                "swing": [round(float(x), 4) for x in self.swing],
                 "log-curve": [round(float(x), 4) for x in self.log_curve],
                 "log-bend": [round(float(x), 4) for x in self.log_bend],
                 "residual": [round(float(x), 5) for x in self.residual],
@@ -172,6 +165,18 @@ class Curve:
                 "corridor-low": [round(float(x), 5) for x in self.corridor_low],
                 "corridor-high": [round(float(x), 5) for x in self.corridor_high],
             }
+            if self.ride is not None:
+                rd = self.ride
+                out["series"]["ride"] = {
+                    "time": [round(float(x), 5) for x in rd.time],
+                    "height": [round(float(x), 5) for x in rd.height],
+                    "speed": [round(float(x), 4) for x in rd.speed],
+                    "braking": [round(float(x), 4) for x in rd.braking],
+                    "side-force": [round(float(x), 4) for x in rd.side_force],
+                    "swing": [round(float(x), 4) for x in rd.swing],
+                    "ride-time": [round(float(x), 4) for x in rd.ride_time],
+                    "heat": [round(float(x), 4) for x in rd.heat],
+                }
         return out
 
 
@@ -193,7 +198,18 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
     progress = distance / length
 
     fren = compute_frenet(tau_s, u_s, ds)
-    tr = run_tracer(distance, fren["heading"], fren["bend"])
+    ride = None
+    if cfg.pen == PenKind.BSPLINE and cfg.bspline_degree >= 3:
+        spl_tau, spl_u = schoenberg_bspline_path(
+            trace.tau,
+            trace.u_mean,
+            degree=cfg.bspline_degree,
+            refine=cfg.bspline_refine,
+            n_fine=cfg.n_fine,
+            return_splines=True,
+        )
+        if int(spl_tau.k) >= 3:
+            ride = ride_path(ExactPath(spl_tau, spl_u))
     log_data = compute_log_lens(tau_s, u_s, fren["slope"])
     sig = compute_signature(tau_s, u_s)
     phase_area = compute_phase_lens(u_s, fren["slope"])
@@ -230,14 +246,7 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
         bend_rate=fren["bend_rate"],
         inflections=fren["inflections"],
         smoothness=smoothness,
-        speed=tr["speed"],
-        speed_limit=tr["speed_limit"],
-        ride_time=tr["ride_time"],
-        braking=tr["braking"],
-        brake_jerk=tr["brake_jerk"],
-        side_force=tr["side_force"],
-        side_jerk=tr["side_jerk"],
-        swing=tr["swing"],
+        ride=ride,
         phase_area=phase_area,
         log_curve=log_data["log_curve"],
         log_rate=log_data["log_rate"],
@@ -282,10 +291,6 @@ def extract_window_summary(curve: Curve, time_start: float, time_end: float) -> 
     hw = curve.heading[i0 : i1 + 1]
     bw = curve.bend[i0 : i1 + 1]
     brw = curve.bend_rate[i0 : i1 + 1]
-    spw = curve.speed[i0 : i1 + 1]
-    bkw = curve.braking[i0 : i1 + 1]
-    sfw = curve.side_force[i0 : i1 + 1]
-    sjw = curve.side_jerk[i0 : i1 + 1]
     lcur = curve.log_curve[i0 : i1 + 1]
     lrat = curve.log_rate[i0 : i1 + 1]
     lbd = curve.log_bend[i0 : i1 + 1]
@@ -321,8 +326,7 @@ def extract_window_summary(curve: Curve, time_start: float, time_end: float) -> 
     )
     max_gap_win = float(np.max(np.diff(curve.sample_time[obs_mask]))) if n_pts >= 2 else width
 
-    swg = curve.swing[i0 : i1 + 1]
-    bjw = curve.brake_jerk[i0 : i1 + 1]
+    ride_blocks = _ride_window_blocks(curve.ride, float(tw[0]), float(tw[-1]))
 
     return {
         "frame": {
@@ -373,28 +377,7 @@ def extract_window_summary(curve: Curve, time_start: float, time_end: float) -> 
             "max": round(float(np.max(np.abs(brw))), 4),
             "smoothness": curve.smoothness,
         },
-        "speed": {
-            "entry": round(float(spw[0]), 4),
-            "exit": round(float(spw[-1]), 4),
-            "min": round(float(np.min(spw)), 4),
-            "min-time": round(float(tw[int(np.argmin(spw))]), 5),
-        },
-        "braking": {
-            "min": round(float(np.min(bkw)), 4),
-            "max": round(float(np.max(bkw)), 4),
-            "brake-jerk-max": round(float(np.max(np.abs(bjw))), 4),
-        },
-        "side-force": {
-            "peak": round(float(sfw[int(np.argmax(np.abs(sfw)))]), 4),
-        },
-        "side-jerk": {
-            "min": round(float(np.min(sjw)), 4),
-            "max": round(float(np.max(sjw)), 4),
-        },
-        "swing": {
-            "peak": round(float(np.max(np.abs(swg))), 4),
-            "peak-time": round(float(tw[int(np.argmax(np.abs(swg)))]), 5),
-        },
+        **ride_blocks,
         "phase": {
             "phase-area": round(phase_area, 4),
         },
@@ -429,4 +412,43 @@ def extract_window_summary(curve: Curve, time_start: float, time_end: float) -> 
             "corridor-mean": round(float(np.mean(cor_span)), 5),
         },
         "noise": round(curve.noise, 5),
+    }
+
+
+def _ride_window_blocks(ride: Ride | None, t0: float, t1: float) -> dict[str, Any]:
+    """Tracer readings over the breadcrumbs whose time lies in [t0, t1] (empty without a ride)."""
+    if ride is None:
+        return {}
+    idx = np.flatnonzero((ride.time >= t0 - 1e-9) & (ride.time <= t1 + 1e-9))
+    if idx.size == 0:
+        idx = np.array([int(np.argmin(np.abs(ride.time - 0.5 * (t0 + t1))))])
+    tw = ride.time[idx]
+    spw = ride.speed[idx]
+    bkw = ride.braking[idx]
+    sfw = ride.side_force[idx]
+    swg = ride.swing[idx]
+    htw = ride.heat[idx]
+    return {
+        "speed": {
+            "entry": round(float(spw[0]), 4),
+            "exit": round(float(spw[-1]), 4),
+            "min": round(float(np.min(spw)), 4),
+            "min-time": round(float(tw[int(np.argmin(spw))]), 5),
+        },
+        "braking": {
+            "min": round(float(np.min(bkw)), 4),
+            "max": round(float(np.max(bkw)), 4),
+        },
+        "side-force": {
+            "peak": round(float(sfw[int(np.argmax(np.abs(sfw)))]), 4),
+        },
+        "swing": {
+            "peak": round(float(np.max(np.abs(swg))), 4),
+            "peak-time": round(float(tw[int(np.argmax(np.abs(swg)))]), 5),
+        },
+        "heat": {
+            "peak": round(float(np.max(htw)), 4),
+            "peak-time": round(float(tw[int(np.argmax(htw))]), 5),
+            "ride-time": round(float(ride.ride_time[idx[-1]] - ride.ride_time[idx[0]]), 4),
+        },
     }

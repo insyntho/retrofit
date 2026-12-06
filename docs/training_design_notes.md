@@ -227,3 +227,45 @@ All loads are in units of g and capped below g.
 - sharp bends taken below cruise;
 - flat line gives full speed, zero loads and zero wobble;
 - the same data in hours/mg and seconds/µg gives an identical ride.
+
+## 7. Grid-free Tracer and the heat strip (Decision, 2026-12-06)
+
+The stress test on R's Theoph and Indometh (section 6.5) showed the grid Tracer's readings changed with grid resolution. The owner's direction: no grids, treat the curve as an analog signal, let a step controller decide where to look, and read its breadcrumbs as a heat map.
+
+**Built** (`src/retrofit/curve/ride.py`):
+
+- **Exact geometry.** The Tracer rides the builder's B-spline itself (`schoenberg_bspline_path(..., return_splines=True)`). Heading, bend and d(bend)/dq come from the spline's own polynomial pieces. Nothing is sampled.
+- **Adaptive ride.**
+  - Method and controller: a Bogacki–Shampine 3(2) pair (the coefficients in `scipy.integrate.RK23`) with the explicit Gustafsson step controller. Constants k1 = 0.367, k2 = 0.268, safety 0.9, step ratio in [0.1, 5]; see Gustafsson 1991, *ACM TOMS*, and Fekete, Conde & Shadid, [arXiv:1806.08693](https://arxiv.org/abs/1806.08693), sec. 3.1.
+  - Starting step: Hairer, Nørsett & Wanner I, p. 169.
+- **Kinks are landed on, not stepped over.** The ride is a hybrid system: each speed pass is free, at cruise, or at a corner limit, with one smooth formula per mode.
+  - Known kinks are found in advance and landed on exactly: spline knots, and bend extrema (roots of an exact polynomial per piece).
+  - Mode switches are located by bisection on the step, landed on, and the stepper restarts there.
+  - Without this, the controller crawled into every kink. That gave fake heat of up to 10^6 that grew as the tolerance tightened.
+- **Speed.** The braking pass runs backwards in q (not in r = 1 − q: rounding in 1 − (1 − knot) landed it on the wrong spline piece). The forward ride takes the slower pass.
+  - A pass pinned to the corner limit cannot change speed: the whole grip budget is lateral there. So on a tie the free pass wins, and the friction circle holds at every crumb.
+- **Readings per breadcrumb:** distance, time, height, heading, bend, speed, braking a_T, side force a_N, cable-car `swing` (now the cabin's angle itself), ride time.
+- **Heat** = breadcrumbs per unit arc length that the controller asks for: 1 / (h_opt · ds/dq), scaled to a length-weighted mean of 1. This is the equidistribution density of adaptive meshing (Huang & Russell; Budd, Huang & Russell, [Acta Numerica 2009](https://people.bath.ac.uk/mascjb/Papers09/acta.pdf)).
+- **C1 pens have no ride.** Fillet and PCHIP have no continuous bend, so `Curve.ride` is `None` for them.
+
+**The heat strip (owner, 2026-12-06).** The heat is not a 2-D image. Pull the string straight from the right end, so arc length becomes one axis. The heat is then a 1-D strip along it:
+
+```
+------===---------=------======------
+----|--===---|----|--=---|---======---|---
+```
+
+`=` is where the controller had to work hard (bend, braking, sway changing fast). Those stretches are isolated as segments. The model never sees a picture of the curve: it sees the geometry measured inside each segment `|--===---|`. The bend direction is already in the data, and the strip frames where to look.
+
+**Checked (light, all 12 Theoph and 6 Indometh subjects, tolerance 1e-6 vs 1e-8):**
+
+- no crash, and grip load ≤ 1 everywhere;
+- minimum speed identical, because it sits on an exact bend extremum;
+- ride time agrees to 4 digits, and swing differs by ≤ 2e-4;
+- the above-mean heat strip differs on ≤ 6% of the length, only at segment edges;
+- about 0.5 s per subject at 1e-6.
+
+**Open:**
+
+- **The segment rule.** "Heat above its mean (1)" is the obvious, non-arbitrary cut, and the strips above use it. Whether a segment's edges should come from that cut, or from the evidence boxes (T-criterion), is the owner's call.
+- **Heat is not fully tolerance-invariant.** The peak heat grows as the tolerance tightens (about 110 → 390 from 1e-5 to 1e-8 on Theoph subject 1). This happens where the friction circle's square root makes the ride itself non-smooth (leaving a corner limit). The strip, the readings and the segment positions don't move, but the peak value does.

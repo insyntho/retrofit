@@ -16,12 +16,15 @@ from retrofit.curve.pen import (
     pchip_path,
     schoenberg_bspline_path,
 )
+from retrofit.curve.ride import ExactPath, Ride, ride_path
 
 __all__ = [
     "PARAMETER_GLOSSARY",
     "Curve",
     "CurveConfig",
+    "ExactPath",
     "PenKind",
+    "Ride",
     "build_curve",
     "build_pen_path",
     "check_flank_ceiling",
@@ -29,5 +32,6 @@ __all__ = [
     "extract_window_summary",
     "fillet_path",
     "pchip_path",
+    "ride_path",
     "schoenberg_bspline_path",
 ]

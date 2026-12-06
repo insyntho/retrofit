@@ -18,18 +18,15 @@ CH = [
     "heading",
     "bend",
     "bend_rate",
-    "speed",
-    "braking",
-    "side_force",
-    "side_jerk",
     "log_curve",
     "log_rate",
     "log_bend",
 ]
+RIDE_CH = ["speed", "braking", "side_force", "swing", "heat"]
 cfg = CurveConfig()
 rng = np.random.default_rng(1)
 grid = np.linspace(0.02, 0.98, 200)
-res = {c: [] for c in CH}
+res = {c: [] for c in CH + RIDE_CH}
 for t in VALID_SHAPE_TYPES:
     for _ in range(12):
         t_obs, _n = sample_timestamps(rng, SamplingStyle.UNIFORM_JITTER)
@@ -48,8 +45,15 @@ for t in VALID_SHAPE_TYPES:
             b = np.interp(grid, curves[1].time, getattr(curves[1], c))
             if np.std(a) > 1e-12 and np.std(b) > 1e-12:
                 res[c].append(np.corrcoef(a, b)[0, 1])
+        r0, r1 = curves[0].ride, curves[1].ride
+        if r0 is not None and r1 is not None:
+            for c in RIDE_CH:
+                a = np.interp(grid, r0.time, getattr(r0, c))
+                b = np.interp(grid, r1.time, getattr(r1, c))
+                if np.std(a) > 1e-12 and np.std(b) > 1e-12:
+                    res[c].append(np.corrcoef(a, b)[0, 1])
 print("noise 2% of amplitude, uniform-jitter sampling, 11 types x 12 curves")
 print(f"{'channel':12s} {'median r':>9s} {'r<0.5 %':>8s}  (r = agreement between two noise draws)")
-for c in CH:
+for c in CH + RIDE_CH:
     r = np.array(res[c])
     print(f"{c:12s} {np.median(r):9.2f} {100 * np.mean(r < 0.5):8.0f}")

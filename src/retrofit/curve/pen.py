@@ -2,6 +2,7 @@
 
 import math
 from enum import StrEnum
+from typing import Any
 
 import numpy as np
 from scipy.interpolate import BSpline, PchipInterpolator
@@ -24,8 +25,12 @@ def schoenberg_bspline_path(
     degree: int = 3,
     refine: int = 1,
     n_fine: int = 512,
-) -> tuple[FloatArray, FloatArray]:
+    return_splines: bool = False,
+) -> Any:
     """Construct a Schoenberg variation-diminishing B-spline path in (tau, u).
+
+    With ``return_splines`` it returns the exact parametric splines (tau(q), u(q)) instead of
+    a sampled polyline, so geometry can be evaluated without any grid.
 
     By Schoenberg's theorem (1946), midpoint refinement + chord-length Greville clamped knots
     keeps the resulting curve strictly inside the convex hull of the observations, preserves time
@@ -74,6 +79,8 @@ def schoenberg_bspline_path(
     knots = np.concatenate([np.zeros(k + 1), interior, np.ones(k + 1)])
     spl_t = BSpline(knots, tx, k)
     spl_u = BSpline(knots, uy, k)
+    if return_splines:
+        return spl_t, spl_u
 
     qf = np.linspace(0.0, 1.0, n_fine, dtype=np.float64)
     tau_fine = np.asarray(spl_t(qf), dtype=np.float64)

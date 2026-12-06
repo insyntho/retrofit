@@ -8,10 +8,14 @@ import numpy as np
 from retrofit.curve import (
     PARAMETER_GLOSSARY,
     CurveConfig,
+    ExactPath,
     PenKind,
+    Ride,
     build_curve,
     estimate_noise,
     extract_window_summary,
+    ride_path,
+    schoenberg_bspline_path,
 )
 from retrofit.io import build_trace
 
@@ -39,7 +43,12 @@ def test_theoph_subject1_path_builders_and_serialization() -> None:
         curve = build_curve(trace, config=CurveConfig(pen=pen))
         assert np.all(np.diff(curve.time) > 0.0)
         assert curve.ceiling_violation <= 1e-6
-        assert np.all(np.isfinite(curve.swing))
+        # Only the C2 B-spline has a continuous bend to ride; the C1 pens get no ride.
+        if pen == PenKind.BSPLINE:
+            assert curve.ride is not None
+            assert np.all(np.isfinite(curve.ride.swing))
+        else:
+            assert curve.ride is None
 
         summary = curve.summary_dict()
         full_dict = curve.to_dict(include_series=True)
@@ -47,37 +56,70 @@ def test_theoph_subject1_path_builders_and_serialization() -> None:
         _assert_no_underscore_keys(full_dict)
 
 
+_T_OBS = np.array([0.00, 0.25, 0.57, 1.12, 2.02, 3.82, 5.10, 7.03, 9.05, 12.12, 24.37])
+_C_OBS = np.array([0.74, 2.84, 6.57, 10.50, 9.66, 8.58, 8.36, 7.47, 6.89, 5.94, 3.28])
+
+
+def _ride(t: np.ndarray, y: np.ndarray, tol: float = 1e-6) -> Ride:
+    trace = build_trace(t, y, output_name="trace")
+    spl = schoenberg_bspline_path(trace.tau, trace.u_mean, return_splines=True)
+    return ride_path(ExactPath(*spl), rtol=tol, atol=tol)
+
+
 def test_tracer_physics_invariants() -> None:
-    """Friction circle holds, sharp bends are braked for, flat lines are quiet, units vanish."""
-    t_obs = np.array([0.00, 0.25, 0.57, 1.12, 2.02, 3.82, 5.10, 7.03, 9.05, 12.12, 24.37])
-    c_obs = np.array([0.74, 2.84, 6.57, 10.50, 9.66, 8.58, 8.36, 7.47, 6.89, 5.94, 3.28])
-    for y in (c_obs, 1.0 / (1.0 + np.exp(-(t_obs - 5.0)))):
-        curve = build_curve(build_trace(t_obs, y, output_name="trace"))
-        # Speed never exceeds cruise; side load never exceeds the grip budget.
-        assert float(np.max(curve.speed)) <= 1.0 + 1e-12
-        assert float(np.max(np.abs(curve.side_force))) <= 1.0 + 1e-9
-        # Braking and cornering share one budget.
-        load = np.hypot(curve.braking, curve.side_force)
-        assert float(np.max(load)) <= 1.0 + 1e-9
-        # Bends sharper than the arena unit are taken below cruise speed.
-        sharp = np.abs(curve.bend) > 1.0
-        if np.any(sharp):
-            assert float(np.max(curve.speed[sharp])) < 1.0
-        assert np.all(np.isfinite(curve.swing))
+    """Friction circle holds, corners are braked for, flat lines are quiet, units vanish."""
+    for y in (_C_OBS, 1.0 / (1.0 + np.exp(-(_T_OBS - 5.0)))):
+        ride = _ride(_T_OBS, y)
+        assert np.all(np.diff(ride.param) > 0.0)
+        assert float(np.max(ride.speed)) <= 1.0 + 1e-12
+        # Braking and cornering share one grip budget.
+        assert float(np.max(np.hypot(ride.braking, ride.side_force))) <= 1.0 + 1e-6
+        # Never faster than the corner limit v^2 <= 1/|bend|.
+        assert np.all(ride.speed**2 * np.abs(ride.bend) <= 1.0 + 1e-6)
+        assert np.all(np.isfinite(ride.swing))
+        # Heat is a density along the straightened string: positive, length-mean 1.
+        assert np.all(ride.heat > 0.0)
+        mean = np.trapezoid(ride.heat, ride.distance) / ride.distance[-1]
+        assert abs(mean - 1.0) < 1e-9
 
     # Units cancel: the same experiment in hours/mg vs seconds/ug gives the same ride.
-    a = build_curve(build_trace(t_obs, c_obs, output_name="h"))
-    b = build_curve(build_trace(t_obs * 3600.0, c_obs * 1000.0, output_name="s"))
-    for name in ("speed", "braking", "side_force", "swing"):
-        assert np.allclose(getattr(a, name), getattr(b, name), atol=1e-9)
+    # Normalization leaves rounding-level differences, so the adaptive steps may differ by a
+    # crumb or two: compare the rides as functions of distance, to the stepper's tolerance.
+    a = _ride(_T_OBS, _C_OBS)
+    b = _ride(_T_OBS * 3600.0, _C_OBS * 1000.0)
+    grid = np.linspace(0.0, float(a.distance[-1]), 400)
+    for name in ("speed", "swing", "ride_time"):
+        fa = np.interp(grid, a.distance, getattr(a, name))
+        fb = np.interp(grid, b.distance, getattr(b, name))
+        assert float(np.max(np.abs(fa - fb))) < 1e-4
+    assert abs(float(a.speed.min()) - float(b.speed.min())) < 1e-9
 
     # A straight flat line: full speed, no loads, no wobble.
     t = np.linspace(0.0, 10.0, 15)
-    flat = build_curve(build_trace(t, np.full_like(t, 2.0), output_name="flat"))
+    flat = _ride(t, np.full_like(t, 2.0))
     assert np.allclose(flat.speed, 1.0)
-    assert float(np.max(np.abs(flat.side_force))) < 1e-6
-    assert float(np.max(np.abs(flat.braking))) < 1e-6
-    assert float(np.max(np.abs(flat.swing))) < 1e-6
+    assert float(np.max(np.abs(flat.side_force))) < 1e-9
+    assert float(np.max(np.abs(flat.braking))) < 1e-9
+    assert float(np.max(np.abs(flat.swing))) < 1e-9
+
+
+def test_tracer_readings_do_not_depend_on_tolerance() -> None:
+    """The tolerance sets how many breadcrumbs there are, not what the ride reads."""
+    coarse = _ride(_T_OBS, _C_OBS, tol=1e-6)
+    fine = _ride(_T_OBS, _C_OBS, tol=1e-8)
+    assert fine.param.size > coarse.param.size
+    # The slowest point sits on an exact bend extremum, so it is the same crumb.
+    assert abs(float(coarse.speed.min()) - float(fine.speed.min())) < 1e-9
+    assert abs(coarse.ride_time[-1] - fine.ride_time[-1]) < 1e-3 * fine.ride_time[-1]
+    grid = np.linspace(0.0, float(fine.distance[-1]), 400)
+    for name in ("speed", "swing"):
+        ca = np.interp(grid, coarse.distance, getattr(coarse, name))
+        fa = np.interp(grid, fine.distance, getattr(fine, name))
+        assert float(np.max(np.abs(ca - fa))) < 1e-2
+    # The hot / cold strip along the straightened string is the same.
+    hot_c = np.interp(grid, coarse.distance, coarse.heat) > 1.0
+    hot_f = np.interp(grid, fine.distance, fine.heat) > 1.0
+    assert float(np.mean(hot_c != hot_f)) < 0.05
 
 
 def test_parameter_glossary_naming_rule() -> None:
