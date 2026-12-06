@@ -41,16 +41,13 @@ PARAMETER_GLOSSARY: dict[str, str] = {
     "inflection": "Normalized time where bend crosses zero cleanly between sustained lobes.",
     "bend-rate": "Spatial derivative d(bend)/ds measuring how abruptly corners tighten.",
     "smoothness": "Empirical continuity class: C-1 (jump), C0 (kink), C1 (elbow), or C-inf.",
-    "speed": "One Tracer speed v(s) for all views: cruise, slow for bends, brake before them.",
+    "speed": "Tracer speed (cruise units); brakes before bends sharper than the arena unit.",
     "ride-time": "Tracer clock: elapsed time integral of ds / speed.",
-    "braking": "Tangential acceleration a_T(s) = speed * d(speed)/ds, in units of g.",
-    "brake-jerk": "Rate of change d(braking)/ds of the tangential load.",
-    "side-force": "Front view (train, gravity along Z): side load v^2 * bend(s), in units of g.",
+    "braking": "Front view (train): tangential load speed * d(speed)/ds, fraction of grip.",
+    "brake-jerk": "Front view (train): rate of change d(braking)/ds.",
+    "side-force": "Front view (train): lateral load speed^2 * bend, fraction of grip (sway ~ it).",
     "side-jerk": "Front view (train): rate of change d(side-force)/ds.",
-    "sway": "Front view (train): idealized no-wobble lean angle atan(side-force / gravity).",
-    "felt-weight": "Top view (coaster): specific force normal to track, v^2*bend + g*cos(heading).",
-    "felt-weight-rate": "Top view (coaster): rate of change d(felt-weight)/ds.",
-    "swing": "Bottom view (cable car): damped pendulum angle away from its rest direction.",
+    "swing": "Bottom view (cable car): cabin wobble around its quasi-static lean, grip units.",
     "phase": "Phase portrait trajectory (height, slope) eliminating explicit time.",
     "phase-area": "Signed loop area enclosed in phase space (zero for 1-state autonomous ODEs).",
     "log-curve": "Log-space trajectory (time, ln(height)) straightening exponentials.",
@@ -72,21 +69,13 @@ PARAMETER_GLOSSARY: dict[str, str] = {
 
 @dataclass(frozen=True, slots=True)
 class CurveConfig:
-    """Configuration controlling the path builder and the physical Tracer."""
+    """Configuration controlling the path builder (the Tracer has no free constants)."""
 
     pen: PenKind = PenKind.BSPLINE
     bspline_degree: int = 3
     bspline_refine: int = 1
     n_fine: int = 512
     n_arc: int = 128
-    # Physical Tracer constants (docs/training_design_notes.md section 5).
-    gravity: float = 1.0
-    cruise_speed: float = 1.0
-    max_side_force: float = 0.1
-    max_accel: float = 0.1
-    max_brake: float = 0.1
-    swing_length: float = 0.05
-    swing_damping: float = 0.3
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,9 +115,6 @@ class Curve:
     brake_jerk: FloatArray
     side_force: FloatArray
     side_jerk: FloatArray
-    sway: FloatArray
-    felt_weight: FloatArray
-    felt_weight_rate: FloatArray
     swing: FloatArray
 
     # Phase, log, signature, topology, scale-space, spectrum
@@ -178,8 +164,6 @@ class Curve:
                 "side-force": [round(float(x), 4) for x in self.side_force],
                 "side-jerk": [round(float(x), 4) for x in self.side_jerk],
                 "brake-jerk": [round(float(x), 4) for x in self.brake_jerk],
-                "sway": [round(float(x), 4) for x in self.sway],
-                "felt-weight": [round(float(x), 4) for x in self.felt_weight],
                 "swing": [round(float(x), 4) for x in self.swing],
                 "log-curve": [round(float(x), 4) for x in self.log_curve],
                 "log-bend": [round(float(x), 4) for x in self.log_bend],
@@ -209,19 +193,7 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
     progress = distance / length
 
     fren = compute_frenet(tau_s, u_s, ds)
-    tr = run_tracer(
-        distance,
-        u_s,
-        fren["heading"],
-        fren["bend"],
-        gravity=cfg.gravity,
-        cruise_speed=cfg.cruise_speed,
-        max_side_force=cfg.max_side_force,
-        max_accel=cfg.max_accel,
-        max_brake=cfg.max_brake,
-        swing_length=cfg.swing_length,
-        swing_damping=cfg.swing_damping,
-    )
+    tr = run_tracer(distance, fren["heading"], fren["bend"])
     log_data = compute_log_lens(tau_s, u_s, fren["slope"])
     sig = compute_signature(tau_s, u_s)
     phase_area = compute_phase_lens(u_s, fren["slope"])
@@ -265,9 +237,6 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
         brake_jerk=tr["brake_jerk"],
         side_force=tr["side_force"],
         side_jerk=tr["side_jerk"],
-        sway=tr["sway"],
-        felt_weight=tr["felt_weight"],
-        felt_weight_rate=tr["felt_weight_rate"],
         swing=tr["swing"],
         phase_area=phase_area,
         log_curve=log_data["log_curve"],
@@ -352,8 +321,6 @@ def extract_window_summary(curve: Curve, time_start: float, time_end: float) -> 
     )
     max_gap_win = float(np.max(np.diff(curve.sample_time[obs_mask]))) if n_pts >= 2 else width
 
-    swy = curve.sway[i0 : i1 + 1]
-    fww = curve.felt_weight[i0 : i1 + 1]
     swg = curve.swing[i0 : i1 + 1]
     bjw = curve.brake_jerk[i0 : i1 + 1]
 
@@ -423,14 +390,6 @@ def extract_window_summary(curve: Curve, time_start: float, time_end: float) -> 
         "side-jerk": {
             "min": round(float(np.min(sjw)), 4),
             "max": round(float(np.max(sjw)), 4),
-        },
-        "sway": {
-            "peak": round(float(swy[int(np.argmax(np.abs(swy)))]), 4),
-        },
-        "felt-weight": {
-            "min": round(float(np.min(fww)), 4),
-            "max": round(float(np.max(fww)), 4),
-            "min-time": round(float(tw[int(np.argmin(fww))]), 5),
         },
         "swing": {
             "peak": round(float(np.max(np.abs(swg))), 4),

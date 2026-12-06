@@ -201,3 +201,29 @@ All loads are in units of g and capped below g.
 - **Not "median gap":** pseudo-Nyquist rules from median or minimum spacing are not valid limits for irregular sampling ([VanderPlas 2017](https://arxiv.org/pdf/1703.09824)).
 
 **What remains is a statistical choice, not physics.** How many σ a bulge must exceed to count as real is a significance level. Tie it to the same confidence the box labels use, so it is one global setting for the project.
+
+### 6.5 Built (Decision, 2026-12-06)
+
+**One length: the arena unit.** It is the only length that exists in all three curriculum stages and on every curve. The dot gap and noise scales do not exist for stage-1 ideal curves.
+
+**Correction to §6.3.** The sagitta scale $c^2/(8\sigma)$ is the *gentlest* bend the noise lets you tell from straight, not the sharpest supported one. The sharpest bend dots can show is about half the gap (a chord is never longer than the diameter).
+
+**Speed: one profile for all views.**
+- It is a quasi-steady-state point-mass speed profile with a friction circle: forward and backward sweeps around each apex, the standard lap-time method ([Massaro & Limebeer review](https://research.unipd.it/bitstream/11577/3389257/5/2021%20-%20Minimum-lap-time%20optimization%20and%20simulation%20PP.pdf), [Rossi et al. 2020](https://www.mdpi.com/2076-3417/10/4/1498/html)).
+- Speed is in cruise units, so the grip budget is cruise² / arena unit = 1.
+- Bends wider than the arena unit are taken at full speed. Sharper bends are taken at $v = \sqrt{1/|\kappa|}$.
+- Braking and cornering share the budget, $a_T^2 + a_N^2 \le 1$. Each sweep step enforces it at both ends of the step, and a test checks it at every point.
+
+**Readings (fractions of grip; μ divides out):**
+- **Front / train:** `braking`, `brake-jerk`, `side-force`, `side-jerk`. Linearized sway is proportional to `side-force`, so it is not a separate channel.
+- **Top / roller coaster:** no separate channel. Its felt load is $\cos\theta + \mu \cdot$ side load, a pointwise mix of `heading` and `side-force`. Recombining them would reintroduce μ.
+- **Bottom / cable car:** `swing`, the wobble of a linear (small-angle) hanging cabin around its quasi-static lean. It is driven by the carriage's horizontal acceleration, with damping $1/\sqrt2$ and natural frequency equal to the heading rate of a one-unit bend at cruise.
+
+**Removed:** g = 1, the 0.1 caps, the "refuse at or above 1 g" check, and every Tracer field in `CurveConfig`. The Tracer has no free constants. The only fixed values left are the unit choices and $1/\sqrt2$.
+
+**Tests:**
+- friction circle at every point;
+- no speed above cruise;
+- sharp bends taken below cruise;
+- flat line gives full speed, zero loads and zero wobble;
+- the same data in hours/mg and seconds/µg gives an identical ride.

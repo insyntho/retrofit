@@ -87,87 +87,71 @@ def compute_frenet(tau_s: FloatArray, u_s: FloatArray, ds: float) -> dict[str, A
     }
 
 
+# Physical Tracer units (docs/training_design_notes.md sections 5-6). The canonical arena
+# (tau by time span, u = y / y_max) supplies the only length: 1 = the arena unit.
+# Speed is measured in cruise units, so the grip budget is cruise^2 / arena unit = 1, and
+# every load below is a fraction of that budget (mu divides out in the gentle, linear regime).
+_ARENA_UNIT = 1.0
+_CRUISE = 1.0
+_GRIP = _CRUISE * _CRUISE / _ARENA_UNIT
+# Maximally flat (Butterworth) second-order response: the standard damping for instruments.
+_CABIN_DAMPING = 1.0 / math.sqrt(2.0)
+# Cabin natural frequency: heading rate of a one-arena-unit bend taken at cruise speed.
+_CABIN_OMEGA = _CRUISE / _ARENA_UNIT
+
+
 def run_tracer(
     distance: FloatArray,
-    height: FloatArray,
     heading: FloatArray,
     bend: FloatArray,
-    *,
-    gravity: float = 1.0,
-    cruise_speed: float = 1.0,
-    max_side_force: float = 0.1,
-    max_accel: float = 0.1,
-    max_brake: float = 0.1,
-    swing_length: float = 0.05,
-    swing_damping: float = 0.3,
 ) -> dict[str, FloatArray]:
-    """Ride one point Tracer along the path at one speed, read from three orientations (XYZ).
+    """Ride one point Tracer along the path in arena units and read it from three views (XYZ).
 
-    Speed (one profile, shared by all three vehicles): the ideal train of
-    docs/curve_geometry_reference.md Lens 1. It cruises on straights, slows for bends so the
-    side load v^2 |kappa| never exceeds ``max_side_force``, brakes *before* bends (backward
-    pass, ``max_brake``) and accelerates out of them (forward pass, ``max_accel``). All loads
-    are in units of ``gravity`` and must stay below it, so no reading can exceed about 1 g.
+    Speed (one profile for all views): quasi-steady-state point-mass speed profile with a
+    friction circle. Braking and cornering share one grip budget, so with
+    a_N = v^2 kappa and a_T = v dv/ds every point keeps a_T^2 + a_N^2 <= grip:
 
-    The drawn curve lies in the X-Y plane (x = time, y = height). Each view is that curve
-    rotated 90 degrees in space, so only the direction of gravity differs:
+    * corner limit: v_max = min(cruise, sqrt(grip / |kappa|)), so a bend of one arena unit is
+      taken at full speed and anything sharper is taken slower;
+    * forward pass accelerates out of bends, backward pass brakes before them (the Tracer sees
+      the whole road), each with whatever grip the corner leaves: sqrt(grip^2 - a_N^2).
 
-    * Front / train: runs *on* the line, gravity along Z (perpendicular to the drawing).
-      Readings: ``braking`` = v dv/ds, ``brake_jerk``, ``side_force`` = v^2 kappa,
-      ``side_jerk``, and the idealized no-wobble ``sway`` = atan(side_force / g).
-    * Top / roller coaster: runs on *top* of the line, gravity along -Y.
-      Reading: ``felt_weight`` = v^2 kappa + g cos(theta), the specific force normal to the track.
-    * Bottom / cable car: hangs *below* the line, gravity along -Y. Reading: ``swing``, a damped
-      pendulum of length ``swing_length`` on the moving pivot, as its angle away from rest.
-      Because every load stays below g, the felt force stays within arcsin(a_max / g) of
-      straight down, so the pendulum cannot go over the top.
+    Views (the drawn curve lies in X-Y; each view is that curve rotated 90 degrees in space):
+
+    * Front / train, gravity along Z: ``braking`` (a_T), ``side_force`` (a_N), their rates.
+      In the linear regime the idealized sway is proportional to ``side_force``.
+    * Top / roller coaster, gravity along -Y: its felt load is cos(heading) plus mu times the
+      bend load, a pointwise mix of existing channels, so it adds no separate channel.
+    * Bottom / cable car, gravity along -Y: carriage on the rail, string, hanging cabin. Small
+      angle (linear) pendulum on the moving pivot, Butterworth-damped, natural frequency set
+      by the arena unit. ``swing`` is the cabin's wobble around its quasi-static lean, in
+      grip units (the lean itself is the pointwise term -a_x).
     """
-    a_max = math.hypot(max_side_force, max(max_accel, max_brake))
-    if min(gravity, cruise_speed, max_side_force, max_accel, max_brake, swing_length) <= 0.0:
-        raise ValueError("tracer constants must be > 0")
-    if a_max >= gravity:
-        raise ValueError("combined side and brake/accel load must stay below gravity")
-    if swing_damping < 0.0:
-        raise ValueError("swing_damping must be >= 0")
-    n = distance.size
     ds = float(distance[1] - distance[0])
-    g = float(gravity)
+    abs_bend = np.abs(bend)
 
-    # One speed: corner ceiling (v^2 |kappa| < max_side_force), then the inertia envelope.
-    v_max = cruise_speed / np.power(
-        1.0 + np.power((cruise_speed * cruise_speed * np.abs(bend)) / max_side_force, 2.0),
-        0.25,
+    v_max = np.where(
+        abs_bend * _CRUISE * _CRUISE > _GRIP,
+        np.sqrt(_GRIP / np.maximum(abs_bend, 1e-300)),
+        _CRUISE,
     )
-    v_fwd = np.empty(n, dtype=np.float64)
-    v_fwd[0] = v_max[0]
-    for i in range(1, n):
-        v_fwd[i] = min(float(v_max[i]), math.sqrt(v_fwd[i - 1] ** 2 + 2.0 * max_accel * ds))
-    v_bwd = np.empty(n, dtype=np.float64)
-    v_bwd[-1] = v_max[-1]
-    for i in range(n - 2, -1, -1):
-        v_bwd[i] = min(float(v_max[i]), math.sqrt(v_bwd[i + 1] ** 2 + 2.0 * max_brake * ds))
-    speed = np.minimum(v_fwd, v_bwd)
+
+    v2_max = v_max * v_max
+    v2_fwd = _grip_pass(v2_max, abs_bend, ds)
+    v2_bwd = _grip_pass(v2_max[::-1], abs_bend[::-1], ds)[::-1]
+    speed = np.sqrt(np.minimum(v2_fwd, v2_bwd))
     ride_time = np.concatenate([[0.0], np.cumsum(ds * 0.5 * (1.0 / speed[1:] + 1.0 / speed[:-1]))])
 
-    # Front / train (gravity along Z).
-    braking = speed * np.gradient(speed, ds, edge_order=2)
+    # Front / train: loads as fractions of the grip budget.
+    # v dv/ds = d(v^2/2)/ds; first-order edges keep every value an in-budget segment average.
+    braking = 0.5 * np.gradient(speed * speed, ds, edge_order=1) / _GRIP
     brake_jerk = np.gradient(braking, ds, edge_order=2)
-    side_force = (speed * speed) * bend
+    side_force = (speed * speed) * bend / _GRIP
     side_jerk = np.gradient(side_force, ds, edge_order=2)
-    sway = np.arctan2(side_force, g)
 
-    # Top / roller coaster (gravity along -Y): specific force along the track's left normal.
-    felt_weight = side_force + g * np.cos(heading)
-    felt_weight_rate = np.gradient(felt_weight, ds, edge_order=2)
-
-    # Bottom / cable car (gravity along -Y): pendulum on the moving pivot.
-    # Specific force f = a - g_vec with g_vec = (0, -g); the bob rests along -f.
-    tx, ty = np.cos(heading), np.sin(heading)
-    nx, ny = -ty, tx
-    fx = braking * tx + side_force * nx
-    fy = braking * ty + side_force * ny + g
-    rest = np.arctan2(-fx, fy)
-    swing = _ride_pendulum(ride_time, fx, fy, rest, swing_length, swing_damping, g)
+    # Bottom / cable car: horizontal (X) pivot acceleration drives the hanging cabin.
+    pivot_x = braking * np.cos(heading) - side_force * np.sin(heading)
+    swing = _ride_cabin(ride_time, pivot_x)
 
     return {
         "speed": speed,
@@ -177,43 +161,78 @@ def run_tracer(
         "brake_jerk": brake_jerk,
         "side_force": side_force,
         "side_jerk": side_jerk,
-        "sway": sway,
-        "felt_weight": felt_weight,
-        "felt_weight_rate": felt_weight_rate,
         "swing": swing,
     }
 
 
-def _ride_pendulum(
-    ride_time: FloatArray,
-    fx: FloatArray,
-    fy: FloatArray,
-    rest: FloatArray,
-    length: float,
-    damping_ratio: float,
-    gravity: float,
-) -> FloatArray:
-    """Integrate L a'' = -fx cos a - fy sin a - 2 zeta w0 L a' and return a - rest (wrapped)."""
-    omega0 = math.sqrt(gravity / length)
-    c_damp = 2.0 * damping_ratio * omega0
+def _grip_pass(v2_max: FloatArray, abs_bend: FloatArray, ds: float) -> FloatArray:
+    """One sweep of the speed envelope where each step obeys the grip budget at both ends.
+
+    For the step i -> i+1 the speed-squared gain is limited by 2 ds times the smaller of the
+    longitudinal grip left at either end, sqrt(grip^2 - (v^2 kappa)^2). The end value appears
+    on both sides, so it is found by bisection (the gain grows and the budget shrinks with it).
+    """
+
+    def budget(v2: float, k: float) -> float:
+        a_n = v2 * k
+        return math.sqrt(max(0.0, _GRIP * _GRIP - a_n * a_n))
+
+    n = v2_max.size
+    v2 = np.empty(n, dtype=np.float64)
+    v2[0] = v2_max[0]
+    for i in range(1, n):
+        start = float(v2[i - 1])
+        b_start = budget(start, float(abs_bend[i - 1]))
+        k_end = float(abs_bend[i])
+
+        def ok(
+            x: float, start: float = start, b_start: float = b_start, k_end: float = k_end
+        ) -> bool:
+            return x - start <= 2.0 * ds * min(b_start, budget(x, k_end))
+
+        hi = float(v2_max[i])
+        if ok(hi):
+            v2[i] = hi
+            continue
+        lo = min(start, hi)
+        for _ in range(60):
+            mid = 0.5 * (lo + hi)
+            if ok(mid):
+                lo = mid
+            else:
+                hi = mid
+        v2[i] = lo
+    return v2
+
+
+def _ride_cabin(ride_time: FloatArray, pivot_x: FloatArray) -> FloatArray:
+    """Linear hanging cabin: phi'' + 2 zeta w phi' + w^2 (phi + a_x) = 0; returns phi + a_x.
+
+    phi is the cabin angle divided by mu (grip units); -a_x is its quasi-static lean, so the
+    returned value is the wobble around that lean. Starts at rest in its lean.
+    """
+    w = _CABIN_OMEGA
+    zeta = _CABIN_DAMPING
+    if ride_time[-1] <= ride_time[0] or not np.any(pivot_x):
+        return np.zeros_like(pivot_x)
 
     def rhs(t: float, y: FloatArray) -> list[float]:
-        fxt = float(np.interp(t, ride_time, fx))
-        fyt = float(np.interp(t, ride_time, fy))
-        a, w = float(y[0]), float(y[1])
-        return [w, -(fxt * math.cos(a) + fyt * math.sin(a)) / length - c_damp * w]
+        ax = float(np.interp(t, ride_time, pivot_x))
+        return [float(y[1]), -w * w * (float(y[0]) + ax) - 2.0 * zeta * w * float(y[1])]
 
     sol = solve_ivp(
         rhs,
         (float(ride_time[0]), float(ride_time[-1])),
-        [float(rest[0]), 0.0],
+        [-float(pivot_x[0]), 0.0],
         t_eval=ride_time,
-        method="LSODA",
-        rtol=1e-6,
-        atol=1e-8,
+        method="RK45",
+        rtol=1e-8,
+        atol=1e-10,
+        max_step=float(np.min(np.diff(ride_time))) if ride_time.size > 1 else np.inf,
     )
-    angle = sol.y[0] if sol.success and sol.y.shape[1] == ride_time.size else rest.copy()
-    return np.angle(np.exp(1j * (angle - rest)))
+    if not sol.success or sol.y.shape[1] != ride_time.size:
+        raise RuntimeError(f"cabin integration failed: {sol.message}")
+    return sol.y[0] + pivot_x
 
 
 def compute_log_lens(
