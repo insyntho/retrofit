@@ -69,3 +69,38 @@ Teach the model the way you teach a person: ideal examples first, then increasin
 **Open question:** should INVALID be a plain rejection score, or carry diagnostic tags (`TOO_NOISY`, `DISCONTINUITY_SPLIT`, `UNEXPLAINED_RESIDUAL`)?
 
 The geometry half of that conversation (five lenses, train kinematics, smoothness classes) is already in `curve_geometry_reference.md`.
+
+## 5. Physical Tracer: one ride, three orientations (owner's proposal, 2026-12-06)
+
+**Decisions:** no pen ghosts, no data ghosts, no speed sweeps. Treat the path as a string and ride it once with a point tracer, read from three orientations:
+- **train:** the curve lies flat, the car steers and sways;
+- **roller coaster:** the curve stands up, the car rides on top;
+- **cable car / inverted coaster:** the car hangs underneath.
+
+Idealized sway only: no wobble after a bend.
+
+**What the orientations add is gravity.**
+- Without gravity, rotating the curve changes nothing. Signed curvature as a function of arc length determines a plane curve up to rigid motion ([fundamental theorem of curves](https://en.wikipedia.org/wiki/Fundamental_theorem_of_curves)).
+- With gravity, each orientation points gravity differently relative to the curve.
+
+**One reading for all orientations:** what an accelerometer riding the tracer measures, i.e. specific force (acceleration relative to free fall), expressed in the tracer's own frame ([specific force](https://en.wikipedia.org/wiki/Specific_force), [accelerometer](https://en.wikipedia.org/wiki/Accelerometer)). Acceleration splits into $a_T = dv/dt$ and $a_N = \kappa v^2$ (§2).
+
+**Train (gravity perpendicular to the curve's plane):**
+- Speed does not depend on height.
+- Ideal sway angle: $\tan\varphi = v^2\kappa/g$.
+- The centre-of-mass height cancels in the torque balance, so the idealized sway needs no car height ([Illinois Q&A](https://van.physics.illinois.edu/ask/listing/14948), [arXiv:1611.03857](https://arxiv.org/pdf/1611.03857)).
+- Height only matters for dynamic lean (wobble), which is out of scope.
+
+**Roller coaster (gravity in the curve's plane):**
+- Speed comes from energy conservation, $v = \sqrt{v_0^2 + 2g(h_0 - h)}$, frictionless ([UT Austin notes](https://farside.ph.utexas.edu/teaching/301/lectures/node67.html)). It slows climbing to peaks and speeds through valleys.
+- Felt weight: $g - v^2/r$ over a crest, $g + v^2/r$ in a dip ([EIU vertical circles](https://www.ux1.eiu.edu/~addavis/1150-05/06Applications/vert.html), [Wikipedia](https://en.wikipedia.com/wiki/Physics_of_roller_coasters)).
+- This couples height, slope and curvature into one reading.
+- The only free choice left is the starting energy, which must be enough to crest the highest point.
+
+**Cable car vs coaster:**
+- With a point tracer on the same track, under the same gravity and at the same speed, the accelerometer reading is identical. Only the direction of the track's force flips (pushing vs holding). So it is a sign flip of the coaster, not new data.
+- With a car height $d$, the centre of mass rides a parallel curve with curvature $\kappa/(1+\kappa d)$ ([Parallel curve](https://en.wikipedia.org/wiki/Parallel_curve), [MIT hyperbook](https://web.mit.edu/hyperbook/Patrikalakis-Maekawa-Cho/node220.html)). That is still a function of the same $\kappa$.
+- **Open question:** did "upside down" mean the car hanging under the same curve, or the curve itself flipped ($u \to -u$)?
+  - Flipping the curve does change the coaster's data: energy then slows the car at former troughs instead of peaks.
+
+**Scope note:** these readings re-express the same curve so that features become easy to read, the same role as the lenses in `curve_geometry_reference.md`. They do not add measurement information.
