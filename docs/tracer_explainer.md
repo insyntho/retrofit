@@ -200,31 +200,42 @@ Fillet and PCHIP pens (C¹ only, no continuous bend) get no ride.
   - **Poor agreement with the truth:** clean dots disagreed on **0.34** of the length. Heat correlated with the truth's heat at r = 0.20.
   - **More dots didn't help:** 25 dots scored 0.38, 6 dots 0.35.
 
-### 7.2 Version 2 (current): hot = corners, |bend| > 1
+### 7.2 Version 2: hot = corners, |bend| > 1 (superseded)
 
 - **Definition:** hot means |κ| > 1 in the banked frame. That's exactly where grip forces the vehicle below cruise: a bend tighter than one arena unit.
 - **Edges:** exact roots of (x′y″ − y′x″)² = (x′² + y′²)³ per spline piece. A breadcrumb lands on every edge.
 - **Second Colab run** (1100 curves): clean dots now disagree with the truth's corners on **0.21** of the length, and straight lines get no corners.
 - **With noise** (0.5%, 2.5%, 4.5% of amplitude) the raw disagreement climbs: **0.28, 0.39, 0.44**.
+- **Why it was replaced:** it asks a *pointwise second-derivative* question ("is the steering wheel cranked tighter than radius 1 at this exact millimetre?"). A 2-mile highway curve is never straight, yet |κ| stays far below 1 the whole way. A logistic's S has κ = 0 exactly at its inflection, so the rule punched a hole through the middle of a real S-transition, and gentle wide arches (`exponential`, `sqrt`, `log`, Michaelis–Menten) never crossed 1 at all. Even on the true curve it covered only 33% of the generator's feature boxes.
 
-### 7.3 The noise test (on top of version 2)
+### 7.3 Version 3 (current): hot = ruler features, 0th derivative
 
-**Question:** is a corner real, or is it noise?
+- **Idea:** a feature is an episode that a single straight line cannot explain within the noise (with back-to-back opposite lobes of an S kept together across their shared inflection). In English a bend is "not straight"; the calculus translation is **not** pointwise |κ| > 1.
+- **0th derivative = zero derivatives taken:** differentiate 0 times and look at positions (x, y) themselves. Lay a straight ruler (a chord) over a stretch and measure the physical gap between the curve and the ruler. Inside a ±2σ̂ tunnel it is straight; wherever it bulges outside, it is a feature, whether that is a razor-sharp `Pulse` spike or a gentle `Sqrt` arch spanning the whole plot. Noise enters as σ, not σ/h (slope) or σ/h² (bend).
+- **Implementation** (`ride.py`, `ruler_profile_on_grid`): orthogonal Total-Least-Squares (Pearson 1901) RMS residual of straight rulers pushed in from each end (monotone), plus a local hinge ruler of length W = L/6 (a straight line has m = 2 parameters, so m + 1 = 3 Chebyshev alternation spans). R(s) = max(min(e_left, e_right), e_hinge). The cut is the exact TLS residual of a symmetric 45° arch across the arena diagonal (κ = (π/4)/√2, residual κW²/(12√5), the second Legendre polynomial norm): no free constants. Positive runs are mapped back to path parameter q on the exact path, and a breadcrumb lands on every edge.
+- **Denoising before riding** (`pen.py`, `whittaker_smoother`): noise-aware cubic-roughness linear smoother, minimizing Σ((û − u)/σ)² + (2/π⁴)∫û″² (Whittaker 1923; Reinsch 1967; Wahba 1978 JRSS-B 40:364). The second-difference operator annihilates affine functions, so S(a + bτ) = a + bτ exactly: straight lines stay straight, and applying the same linear S to data and null simulations preserves exact exchangeability.
+- **Noise estimate** (`pen.py`, `estimate_noise`): leave-one-out local polynomial pseudo-residuals (Gasser, Sroka & Jennen-Steinmetz, *Biometrika* 1986, 73:625), choosing 3-point quadratic vs 2-point linear from timestamp leverage ‖w‖² only (never from heights), MAD-scaled to σ.
+
+### 7.4 The noise test (on top of version 3)
+
+**Question:** is a feature real, or is it noise?
 
 - **Null hypothesis:** nothing is happening. Simulate data as the least-squares straight line through the dots, plus Gaussian noise of the app's own σ̂, at the same timestamps with the same replicate pattern, **1999 times**.
-- **Same frame as the data:** every simulation is pushed through the app's exact string pipeline, in **the data's own frame** (same height scale, same banking).
+- **Same frame and same operator as the data:** every simulation is pushed through the app's pipeline, in **the data's own frame** (same height scale, same banking), and through the *same linear* Whittaker smoother S.
   - **Why:** re-normalizing each simulation zooms in on the noise. On one pulse curve, pure noise then looked ~70× sharper than the real peak.
-- **The test:** a one-sided global **extreme-rank-length (ERL) envelope** (Myllymäki & Mrkvička, *GET: Global Envelopes in R*, [arXiv:1911.06583](https://arxiv.org/abs/1911.06583), app. A.2, eqs. 7–10).
-  - **Which corners survive:** at level α, a corner survives where its bend sticks out above the envelope.
+- **The test:** a one-sided global **extreme-rank-length (ERL) envelope** (Myllymäki & Mrkvička, *GET: Global Envelopes in R*, [arXiv:1911.06583](https://arxiv.org/abs/1911.06583), app. A.2, eqs. 7–10), on the **studentized multiscale 0th-derivative ruler statistic** (spans L/6, L/3, 2L/3, L; studentized by the pooled RMS over all n_sim + 1 rows, which is permutation-invariant, so exchangeability is exact in finite samples).
+  - **Which features survive:** at level α, a feature survives where the curve sticks out above the envelope somewhere inside it.
   - **Interpretation:** the data leaves the envelope somewhere **iff** the global test rejects (their Definition 2.1). So "where it leaves" is a legitimate answer to "where is it real".
-- **Compute:** the whole pipeline is re-implemented batched in torch float64. It matches the app to 1e-12. All 1999 simulations of a curve run at once on the GPU: median 0.24 s per curve on a Colab L4.
-- **Result, α swept from 0.01 to 0.2:**
-  - **It removes junk under noise.** At 2.5% noise: sqrt 0.42 → 0.12, gompertz 0.38 → 0.19, pulse 0.32 → 0.21, straight lines 0.42 → 0.00.
-  - **It deletes real wide corners.** Damped-wave 0.36 → 0.68, hill 0.44 → 0.56, logistic 0.35 → 0.50.
-  - **α barely matters:** disagreement is 0.31 at every α. So the **statistic** is the bottleneck, not the level.
-  - **Why:** bend is a second derivative. Noise σ at dot spacing h fakes bends of order σ/h², as large as the real ones.
+- **Compute:** the whole pipeline is re-implemented batched in torch float64 (`significance.py`): Talbot banking, Schoenberg knots, de Boor, a fixed-step safeguarded Newton–bisection per breadcrumb (no CPU↔GPU sync inside loops), and a GPU argsort for the ERL ranking. It matches the app to 1e-12. Curves are grouped by dot count and 32 curves x (n_sim + 1) rows run at once. Measured on 8 CPU cores: 165 curves x 199 simulations in 5 s (~30 ms per curve; ~0.3 s at 1999). The L4 does float64 at 1/64 of float32, so an A100 is much faster, but this is already minutes, not hours.
+- **Result on the 33-case dry run** (3 curves per type, seed 8888, 199 sims, α = 0.05 medians):
+  - **It keeps real features.** Box coverage on the truth ride is **0.84** (was 0.33 for corners); landmark hits 1.00.
+  - **More dots now help instead of hurting.** Strip disagreement at 4.5% noise: 6–9 dots 0.36, 20–25 dots **0.00**.
+  - **Straight lines stay clean.** Pure rising/falling lines: 0% false alarms clean, 50% at 4.5% noise; delayed ramps (a real hinge): 100% caught.
+  - **Still the weak spot:** at 4.5% noise the tested strip disagrees with the truth on 0.27 of the length, and the speed reading correlates at only 0.50.
 
 ## 8. Scorecard so far
+
+First full Colab runs (1100 curves), corner strip:
 
 | | clean dots | 0.5% noise | 2.5% noise | 4.5% noise |
 |---|---|---|---|---|
@@ -234,29 +245,39 @@ Fillet and PCHIP pens (C¹ only, no continuous bend) get no ride.
 | swing correlation with truth | 0.99 | 0.98 | 0.95 | 0.93 |
 | speed correlation with truth | 0.82 | 0.59 | 0.40 | 0.33 |
 
+Ruler strip (v3), 33-case dry run (seed 8888, 3 curves per type, 199 sims, medians):
+
+| | clean dots | 0.5% noise | 2.5% noise | 4.5% noise |
+|---|---|---|---|---|
+| raw ruler strip ≠ truth | **0.05** | 0.15 | 0.24 | 0.20 |
+| tested strip (α = 0.05) ≠ truth | 0.05 | 0.12 | **0.27** | **0.27** |
+| box coverage (truth ride) | 0.84 | | | |
+| swing correlation with truth | 0.98 | 0.96 | 0.97 | 0.93 |
+| speed correlation with truth | 0.77 | 0.64 | 0.48 | **0.50** |
+
 **Caveats:**
 
-- **Coverage of the generator's boxes:** even on the *true* curve, |bend| > 1 corners cover only **33%** of the generator's true feature boxes.
-- **Those boxes are crude:** they cover the whole curve in half the recipes.
+- **Coverage of the generator's boxes:** even on the *true* curve, |bend| > 1 corners cover only **33%** of the generator's true feature boxes; the ruler strip covers **84%**. Those boxes are crude: they cover the whole curve in half the recipes.
+- **The ruler strip is deliberately wide:** it frames a whole feature episode (a full S-transition, an entire arch), with a median hot fraction of ~0.7 even on true curves. Precision against the generator's boxes is ~0.85, coverage is not the problem.
 - **What "≠ truth" means:** the share of the time axis where the version and the truth disagree about hot/not hot. A definition that never marks anything would score a perfect 0 here.
+- **The v3 row is a 33-case dry run**, not the full 1100-case Colab run yet; treat its numbers as a preview.
 
 ## 9. Open questions (what we'd love opinions on)
 
-1. **Is |bend| > 1 the right definition of a feature?** Known problems:
-   - the "1" depends on the arena ruler (normalization + banking);
-   - a real corner hovering near 1 flickers into dashes;
-   - it's on/off, with no strength;
-   - it misses 2/3 of the generator's feature boxes.
+1. **Is the ruler strip the right definition of a feature?** It replaced |bend| > 1 (see 7.3). Known open points:
+   - it is on/off, with no strength per feature;
+   - the cut is fixed at the 45° arch scale, so a very gentle feature under heavy noise can still hide;
+   - it marks the whole episode, not a peak, so "where exactly is the knee" is only as sharp as the episode's edges.
 
-   Candidates:
-   - **Persistence of bend peaks** (Edelsbrunner, Letscher & Zomorodian, [*Topological Persistence and Simplification*](https://link.springer.com/doi/10.1007/s00454-002-2885-2), 2002). Every bend peak gets a score for how far it stands above the valley separating it from its neighbours, and owns the stretch out to those valleys. That gives isolated segments with a strength, no threshold, and no ruler. **Current favourite.**
+   Still-open candidates:
+   - **Persistence of the ruler profile.** Every bulge gets a score for how far it stands above the valley separating it from its neighbours, and owns the stretch out to those valleys. That gives isolated segments with a strength, no threshold. **Current favourite for a strength measure.**
    - **Lobes between inflections:** cut where the bend changes sign, and score each lobe by its total turn. A single-lobe curve (sqrt) can't locate its knee this way.
    - **Curvature scale space** (Mokhtarian & Mackworth, [IEEE PAMI 1992](https://www.cs.ubc.ca/~mack/Publications/b2hd-IEEE-PAMI92.html)): features are what survives smoothing. Shaky on 6–25 dots.
 2. **How do we score a definition without gaming it?** "Clean agrees with truth" rewards stability, not meaning. The proposal is to score each definition on the *true* curve against the recipes' known landmarks (peak time, knee) and regime transitions, and use clean/noisy only for stability.
-3. **The noise test's statistic.** Test the **total turn across a segment** (∫κ ds, the heading change: a first derivative, noise ~σ/h) instead of pointwise bend (~σ/h²)?
-4. **The "linear" recipes aren't a pure null.** Some are clipped at 0 or delayed ramps, so they have real kinks. False-alarm rates need splitting by variant.
-5. **σ̂ quality.** The estimator runs low at higher noise (around 0.02 on 4.5% data), which causes false corners. Its hardcoded floor of 0.002 makes dense truth data look noisy to the test.
-6. **Midpoint refinement:** keep it, drop it, or replace it? It adds a ripple at every dot.
+3. **The noise test's statistic.** Solved for now: the 0th-derivative multiscale ruler (positions only, noise ~σ) replaced pointwise bend (~σ/h²), and it is studentized against the pooled null rows. A segment-level total-turn statistic (∫κ ds, noise ~σ/h) is still a reasonable alternative to compare against.
+4. **The "linear" recipes aren't a pure null.** Addressed in the eval: pure rising/falling lines and delayed ramps are now scored separately (delayed ramps have a real hinge, so their hit rate is a power measurement, not a false alarm).
+5. **σ̂ quality.** The estimator runs low at higher noise (around 0.02 on 4.5% data), which causes false features. It was rewritten as a leverage-chosen local polynomial pseudo-residual MAD estimator; the floor is gone but the high-noise behaviour still deserves a check.
+6. **Midpoint refinement:** dropped by default (`bspline_refine = 0`) after it added a ripple at every dot. The option is still there.
 7. **Smoothness classifier:** `detect_smoothness_class` still has hardcoded thresholds tuned for the old 1×1 frame.
 8. **Data sparsity is a ceiling.** In one case the true knee sat between 0.5 and 0.77 on the time axis, with zero dots between 0.37 and 1. No definition can find it, and the score should probably not punish that.
 
@@ -267,8 +288,8 @@ Fillet and PCHIP pens (C¹ only, no continuous bend) get no ride.
 | normalization, replicates | `src/retrofit/io/contract.py` (`build_trace`) |
 | noise estimate, string (pens) | `src/retrofit/curve/pen.py` |
 | banking | `src/retrofit/curve/geometry.py` (`talbot_aspect`) |
-| exact geometry, ride, cars, heat, corners | `src/retrofit/curve/ride.py` (`ExactPath`, `ride_path`, `Ride`) |
+| exact geometry, ride, cars, heat, ruler | `src/retrofit/curve/ride.py` (`ExactPath`, `ride_path`, `Ride`) |
 | wiring it together | `src/retrofit/curve/builder.py` (`build_curve`) |
-| noise test (GPU) | `src/retrofit/curve/significance.py` (`corner_test`) |
+| noise test (batched torch) | `src/retrofit/curve/significance.py` (`corner_test_many`, `erl_envelope_torch`) |
 | accuracy evaluation | `src/retrofit/eval/ride_accuracy.py`, `notebooks/ride_accuracy_colab.ipynb` |
 | decision log | `docs/training_design_notes.md` |

@@ -357,3 +357,28 @@ The stress test on R's Theoph and Indometh (section 6.5) showed the grid Tracer'
 - **Pointwise bend at stage-3 noise has little power.** At 2.5% noise not even a clear pulse peak passes (p = 0.89). Bend is a second derivative: noise at dot spacing h gives bends of order σ/h², comparable to real corners.
   - If Colab confirms this, the next question is a statistic that integrates over the corner, such as the heading change across it, instead of pointwise bend.
 - **σ̂ quality matters.** On some 4.5%-noise cases σ̂ came out around 0.02, which caused false corners. `estimate_noise` also floors σ̂ at 0.002, so the dense truth never passes the test. Truth isn't meant to be tested: its raw corners are the reference.
+
+*Superseded by §11 for the strip definition; the Colab results above stand as the corner-strip baseline.*
+
+## 11. Ruler strip: features from 0th-derivative position, and the multiscale GET test (Proposal, 2026-12-07)
+
+**Why.** "Feature" should mean an episode a straight line cannot explain within the noise, not a pointwise |κ| > 1. Bend is a second derivative: at an S-curve's inflection it is exactly 0 (so the corner rule punched a hole through real transitions), and a gentle wide arch (exp, sqrt, log, Michaelis–Menten) never reaches 1 at all. A 2-mile highway curve is never straight, yet never exceeds |κ| = 1.
+
+**Built.**
+
+- **Ruler profile** (`ride.py`, `ruler_profile_on_grid`): 0th-derivative orthogonal TLS RMS residual of straight rulers pushed in from each end (monotone), plus a local hinge ruler of length W = L/6 (Chebyshev: a line has m = 2 parameters, m + 1 = 3 alternation spans). Cut = exact TLS residual of a symmetric 45° arch across the arena diagonal (κ = (π/4)/√2, κW²/(12√5), P₂ norm): no free constants. Edges are mapped back to path parameter and landed on by the ride.
+- **Noise-aware denoising** (`pen.py`, `whittaker_smoother`): min Σ((û − u)/σ)² + (2/π⁴)∫û″² (Whittaker 1923, Reinsch 1967, Wahba 1978). S(a + bτ) = a + bτ exactly, and the same linear S applies to data and nulls, so exchangeability is exact.
+- **Noise estimate** (`pen.py`, `estimate_noise`): leave-one-out local polynomial pseudo-residuals (Gasser, Sroka & Jennen-Steinmetz, *Biometrika* 1986), 3-point quadratic vs 2-point linear chosen from timestamp leverage ‖w‖² only, MAD-scaled.
+- **Studentized multiscale ruler statistic + batched ERL** (`significance.py`): spans L/6, L/3, 2L/3, L; studentized by the pooled RMS over all n_sim + 1 rows (permutation-invariant, exact finite-sample exchangeability, Myllymäki et al. 2017); one-sided global ERL envelope (GET, arXiv:1911.06583, app. A.2) in pure batched torch float64 with GPU argsort. Fixed-step safeguarded Newton–bisection and 60-step Talbot bisection remove every per-iteration CPU↔GPU sync.
+- **Config:** `CurveConfig(bspline_refine=0, denoise=True)`; the `ruler` reading is exposed like the others, and the eval splits pure linear from delayed ramps.
+
+**Measured** (33 cases x 5 versions = 165 rides, seed 8888, 3 per type, 199 sims, 8 CPU cores):
+
+- **Speed:** 2.5 s for all 165 rides (15 ms/ride) and 5 s for 165 tests x 199 sims (~30 ms per curve; ~0.3 s at 1999).
+- **Coverage of the generator's boxes on the true curve:** 0.84 (corners: 0.33); landmark hits 1.00; precision 0.82.
+- **Strip ≠ truth (median):** raw clean 0.05, 0.5% 0.15, 2.5% 0.24, 4.5% 0.20; tested at α = 0.05: 0.05, 0.12, 0.27, 0.27.
+- **Dot count:** more dots now help at every noise level (4.5% noise: 6–9 dots 0.36, 20–25 dots 0.00).
+- **False alarms:** pure rising/falling lines 0% (clean and 0.5%), 50% at 2.5–4.5%; delayed ramps 100% caught at every level (they have a real hinge).
+- **Still weak:** speed correlation at 4.5% noise is 0.50 (was 0.33 with corners); the strip is deliberately wide (median hot fraction ~0.7 on true curves), and the test is still a global one, so α only enters through p ≤ α.
+
+**Open:** run the full 1100-case notebook; add a per-feature strength (persistence of the ruler profile is the favourite); check σ̂ at high noise.
