@@ -154,7 +154,7 @@ def worksheets_for_curve(
     sample_prefix: str = "",
 ) -> list[EvidenceWorksheet]:
     """Draw one target curve (+ one other-Type curve) and emit all worksheet kinds for it."""
-    cfg = config or GeneratorConfig(curve_config=CurveConfig(include_ghosts=False))
+    cfg = config or GeneratorConfig(curve_config=CurveConfig())
     rng = np.random.default_rng(seed)
     rivals = CONFUSABLE_NEIGHBORS[target]
     sample = TypeGenerator(target, config=cfg).sample_positive(rng)

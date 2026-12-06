@@ -15,7 +15,7 @@ from retrofit.labeler import label_window, observations
 
 out_path = sys.argv[1] if len(sys.argv) > 1 else "out/generator_boxes.png"
 seed = int(sys.argv[2]) if len(sys.argv) > 2 else 7
-cfg = GeneratorConfig(curve_config=CurveConfig(include_ghosts=False))
+cfg = GeneratorConfig(curve_config=CurveConfig())
 rng = np.random.default_rng(seed)
 colors = {"type": "#1a9850", "underdetermined": "#e08a00", "invalid": "#d73027"}
 

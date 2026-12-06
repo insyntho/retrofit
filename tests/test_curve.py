@@ -1,4 +1,4 @@
-"""Tests for retrofit.curve shape-first path geometry, pens, and ghost verification."""
+"""Tests for retrofit.curve shape-first path geometry and the physical Tracer."""
 
 import math
 from typing import Any
@@ -27,7 +27,7 @@ def _assert_no_underscore_keys(obj: Any, path: str = "") -> None:
             _assert_no_underscore_keys(item, f"{path}[{idx}]")
 
 
-def test_theoph_subject1_both_pens_and_two_axis_ghosts() -> None:
+def test_theoph_subject1_path_builders_and_serialization() -> None:
     t_obs = np.array([0.00, 0.25, 0.57, 1.12, 2.02, 3.82, 5.10, 7.03, 9.05, 12.12, 24.37])
     c_obs = np.array([0.74, 2.84, 6.57, 10.50, 9.66, 8.58, 8.36, 7.47, 6.89, 5.94, 3.28])
     trace = build_trace(t_obs, c_obs, output_name="theophylline")
@@ -36,27 +36,44 @@ def test_theoph_subject1_both_pens_and_two_axis_ghosts() -> None:
     assert 0.005 <= noise_est <= 0.04
 
     for pen in (PenKind.BSPLINE, PenKind.FILLET, PenKind.PCHIP):
-        cfg = CurveConfig(pen=pen, include_ghosts=True, n_data_ghosts=16, ghost_seed=7)
-        curve = build_curve(trace, config=cfg)
+        curve = build_curve(trace, config=CurveConfig(pen=pen))
         assert np.all(np.diff(curve.time) > 0.0)
         assert curve.ceiling_violation <= 1e-6
-
-        stab = curve.stability
-        assert stab is not None
-        assert stab.all_monotonic
-        assert stab.max_ceiling_violation <= 1e-6
-        assert stab.n_pen_ghosts >= 21
-
-        peak_idx = int(np.argmax(np.abs(stab.bend_gated)))
-        assert float(stab.bend_gated[peak_idx]) < -30.0
-        assert float(stab.bend_agreement[peak_idx]) >= 0.90
-        assert float(np.max(stab.bend_snr)) > 3.0
+        assert np.all(np.isfinite(curve.swing))
 
         summary = curve.summary_dict()
         full_dict = curve.to_dict(include_series=True)
         _assert_no_underscore_keys(summary)
         _assert_no_underscore_keys(full_dict)
-        _assert_no_underscore_keys(stab.to_dict())
+
+
+def test_tracer_physics_invariants() -> None:
+    """Energy speed, felt force normal to the track, sway and wobble on a straight line."""
+    t = np.linspace(0.0, 10.0, 15)
+    trace = build_trace(t, 1.0 / (1.0 + np.exp(-(t - 5.0))), output_name="sigmoid")
+    cfg = CurveConfig()
+    curve = build_curve(trace, config=cfg)
+    g = cfg.gravity
+
+    # One ride: v^2 = crest^2 + 2 g (u_max - u), slowest at the highest point.
+    expected = cfg.crest_speed**2 + 2.0 * g * (np.max(curve.height) - curve.height)
+    assert np.allclose(curve.speed**2, expected)
+    assert math.isclose(float(np.min(curve.speed)), cfg.crest_speed, rel_tol=1e-9)
+
+    # Frictionless energy ride: tangential specific force a_T + g sin(theta) vanishes.
+    inner = slice(3, -3)
+    tangential = curve.braking + g * np.sin(curve.heading)
+    assert float(np.max(np.abs(tangential[inner]))) < 0.05 * g
+
+    # Train sway is the idealized lean atan(v^2 kappa / g).
+    assert np.allclose(curve.sway, np.arctan2(curve.side_force, g))
+
+    # A straight flat line: no lateral force, no sway, felt weight = g, no wobble.
+    flat = build_curve(build_trace(t, np.full_like(t, 2.0), output_name="flat"), config=cfg)
+    assert float(np.max(np.abs(flat.side_force))) < 1e-6
+    assert float(np.max(np.abs(flat.sway))) < 1e-6
+    assert np.allclose(flat.felt_weight, g, atol=1e-6)
+    assert float(np.max(np.abs(flat.swing))) < 1e-6
 
 
 def test_parameter_glossary_naming_rule() -> None:
@@ -74,7 +91,7 @@ def test_replicates_corridor_and_exact_noise() -> None:
     trace = build_trace(t, y_reps)
     assert trace.replicate_var is not None
 
-    curve = build_curve(trace, config=CurveConfig(include_ghosts=False))
+    curve = build_curve(trace, config=CurveConfig())
     assert math.isclose(curve.noise, math.sqrt(trace.replicate_var), rel_tol=1e-4)
     assert np.all(curve.corridor_high >= curve.corridor_low)
     assert float(np.max(curve.corridor_high - curve.corridor_low)) > 0.01
@@ -83,13 +100,13 @@ def test_replicates_corridor_and_exact_noise() -> None:
 def test_lenses_exponential_vs_pulse_and_subwindow_summary() -> None:
     t_exp = np.linspace(0.0, 10.0, 18)
     y_exp = 4.0 * np.exp(-0.25 * t_exp)
-    curve_exp = build_curve(build_trace(t_exp, y_exp), config=CurveConfig(include_ghosts=False))
+    curve_exp = build_curve(build_trace(t_exp, y_exp), config=CurveConfig())
     assert abs(curve_exp.phase_area) < 0.25
     assert float(np.median(np.abs(curve_exp.log_bend[5:-5]))) < 0.15
 
     t_pk = np.array([0.0, 0.4, 0.8, 1.5, 2.5, 4.0, 6.0, 9.0, 13.0, 18.0, 24.0])
     y_pk = 14.0 * (np.exp(-0.12 * t_pk) - np.exp(-1.2 * t_pk)) + 0.5
-    curve_pk = build_curve(build_trace(t_pk, y_pk), config=CurveConfig(include_ghosts=False))
+    curve_pk = build_curve(build_trace(t_pk, y_pk), config=CurveConfig())
     assert abs(curve_pk.phase_area) > 0.5
 
     sub = extract_window_summary(curve_pk, 0.0, 0.25)

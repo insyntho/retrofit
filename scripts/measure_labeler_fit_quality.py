@@ -13,7 +13,7 @@ from retrofit.generator import VALID_SHAPE_TYPES, GeneratorConfig, TypeGenerator
 from retrofit.labeler import fit_type, observations
 
 N_PER_TYPE = 12
-cfg = GeneratorConfig(curve_config=CurveConfig(include_ghosts=False))
+cfg = GeneratorConfig(curve_config=CurveConfig())
 rng = np.random.default_rng(11)
 print(f"{'type':18s} {'fit>1.1x truth':>14s}  variants that failed")
 only = sys.argv[1:]

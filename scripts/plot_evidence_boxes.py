@@ -30,7 +30,7 @@ seed = int(sys.argv[2]) if len(sys.argv) > 2 else 7
 show = (S.PULSE, S.MICHAELIS_MENTEN, S.BIEXPONENTIAL, S.EXPONENTIAL)
 
 # Replay the same draw order as plot_generator_boxes.py so the samples match.
-cfg = GeneratorConfig(curve_config=CurveConfig(include_ghosts=False))
+cfg = GeneratorConfig(curve_config=CurveConfig())
 rng = np.random.default_rng(seed)
 samples = {t: TypeGenerator(t, config=cfg).sample_positive(rng) for t in VALID_SHAPE_TYPES}
 

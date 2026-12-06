@@ -5,7 +5,7 @@ import numpy as np
 from retrofit.curve import CurveConfig
 from retrofit.generator import VALID_SHAPE_TYPES, GeneratorConfig, TypeGenerator
 
-cfg = GeneratorConfig(curve_config=CurveConfig(include_ghosts=False))
+cfg = GeneratorConfig(curve_config=CurveConfig())
 rng = np.random.default_rng(0)
 print(f"{'type':18s} {'width':>6s} {'dots_med':>8s} {'<=3dots%':>8s} {'full[0,1]%':>10s}")
 for t in VALID_SHAPE_TYPES:

@@ -34,7 +34,7 @@ def _assert_kebab_keys(obj: Any, prefix: str = "") -> None:
 
 def test_all_shape_types_positive_and_all_negative_reasons() -> None:
     fast_cfg = GeneratorConfig(
-        curve_config=CurveConfig(include_ghosts=False, n_fine=256, n_arc=64),
+        curve_config=CurveConfig(n_fine=256, n_arc=64),
     )
     rng = np.random.default_rng(123)
 
@@ -61,7 +61,7 @@ def test_all_shape_types_positive_and_all_negative_reasons() -> None:
 
 def test_all_sampling_styles_and_truth_metrics() -> None:
     cfg = GeneratorConfig(
-        curve_config=CurveConfig(include_ghosts=True, n_data_ghosts=8, n_fine=256, n_arc=64),
+        curve_config=CurveConfig(n_fine=256, n_arc=64),
     )
     samples = generate_expert_dataset(
         ShapeType.PULSE,
@@ -81,15 +81,12 @@ def test_all_sampling_styles_and_truth_metrics() -> None:
     rep = evaluate_pipeline_on_truth(samples)
     assert rep["monotonic-rate"] == 1.0
     assert rep["ceiling-pass-rate"] == 1.0
-    assert rep["ghost-gate-positive-bend-max-median"] > 10.0 * max(
-        rep["ghost-gate-pure-noise-bend-max-median"], 0.01
-    )
     _assert_kebab_keys(rep)
 
 
 def test_boxer_dataset_jsonl_roundtrip_and_determinism(tmp_path: Path) -> None:
     fast_cfg = GeneratorConfig(
-        curve_config=CurveConfig(include_ghosts=False, n_fine=256, n_arc=64),
+        curve_config=CurveConfig(n_fine=256, n_arc=64),
     )
     ds_a = generate_boxer_dataset(samples_per_type=2, seed=99, config=fast_cfg)
     ds_b = generate_boxer_dataset(samples_per_type=2, seed=99, config=fast_cfg)

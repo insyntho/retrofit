@@ -26,7 +26,7 @@ CH = [
     "log_rate",
     "log_bend",
 ]
-cfg = CurveConfig(include_ghosts=False)
+cfg = CurveConfig()
 rng = np.random.default_rng(1)
 grid = np.linspace(0.02, 0.98, 200)
 res = {c: [] for c in CH}

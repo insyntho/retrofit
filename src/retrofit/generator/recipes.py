@@ -319,9 +319,7 @@ def sample_truth_recipe(
         v_max = decay * y_hi
         alphas = np.linspace(0.0, 1.0, 200)
         hill_gain = v_max / (decay * k_half)
-        deficit = float(
-            np.max(alphas - hill_gain * (alphas**n_coeff) / (1.0 + alphas**n_coeff))
-        )
+        deficit = float(np.max(alphas - hill_gain * (alphas**n_coeff) / (1.0 + alphas**n_coeff)))
         margin = float(rng.uniform(0.06, 0.16))
         kb = decay * k_half * max(deficit + margin, 0.05)
         y0 = float(rng.uniform(0.01, 0.15)) * k_half

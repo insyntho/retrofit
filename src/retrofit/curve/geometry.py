@@ -4,6 +4,7 @@ import math
 from typing import Any
 
 import numpy as np
+from scipy.integrate import solve_ivp
 from scipy.signal import lombscargle
 
 from retrofit.curve.pen import PenKind, build_pen_path
@@ -88,43 +89,107 @@ def compute_frenet(tau_s: FloatArray, u_s: FloatArray, ds: float) -> dict[str, A
 
 def run_tracer(
     distance: FloatArray,
+    height: FloatArray,
+    heading: FloatArray,
     bend: FloatArray,
     *,
-    cruise_speed: float = 1.0,
-    max_side_force: float = 3.5,
-    max_accel: float = 3.0,
-    max_brake: float = 3.0,
+    gravity: float = 1.0,
+    crest_speed: float = 1.0,
+    swing_length: float = 0.05,
+    swing_damping: float = 0.3,
 ) -> dict[str, FloatArray]:
-    """Compute rigid-rail ideal-train Tracer speed, braking, side-force, and side-jerk."""
-    n = distance.size
+    """Ride one point Tracer along the path and read it from three orientations.
+
+    One ride, one speed. The path is treated as a frictionless track standing in the vertical
+    plane, so speed follows from energy conservation: v^2 = crest_speed^2 + 2 g (u_max - u).
+    The same ride is then read three ways (docs/training_design_notes.md section 5):
+
+    * Train (curve lying flat, gravity perpendicular to its plane): forward force ``braking``
+      = v dv/ds, lateral force ``side_force`` = v^2 kappa, and the idealized no-wobble ``sway``
+      angle atan(v^2 kappa / g). The centre-of-mass height cancels in that balance.
+    * Roller coaster (curve standing up, car on top): ``felt_weight`` = v^2 kappa + g cos(theta),
+      the specific force normal to the track. On a frictionless track the tangential specific
+      force is zero, so this is the whole reading.
+    * Cable car (hanging under the same track): a damped pendulum of length ``swing_length``
+      on the moving pivot. ``swing`` is its angle away from its rest direction (the wobble).
+
+    Free constants: ``gravity`` and ``crest_speed`` (only their ratio matters for the shape of
+    the readings), plus ``swing_length`` (the time scale the wobble resonates with) and
+    ``swing_damping`` (damping ratio: how long the wobble rings after a bend).
+    """
+    if gravity <= 0.0 or crest_speed <= 0.0 or swing_length <= 0.0 or swing_damping < 0.0:
+        raise ValueError("gravity, crest_speed, swing_length must be > 0; swing_damping >= 0")
     ds = float(distance[1] - distance[0])
-    v_max = cruise_speed / np.power(
-        1.0 + np.power((cruise_speed * cruise_speed * np.abs(bend)) / max_side_force, 2.0),
-        0.25,
-    )
+    g = float(gravity)
 
-    v_fwd = np.empty(n, dtype=np.float64)
-    v_fwd[0] = v_max[0]
-    for i in range(1, n):
-        v_fwd[i] = min(float(v_max[i]), math.sqrt(v_fwd[i - 1] ** 2 + 2.0 * max_accel * ds))
+    # One ride: energy conservation on a frictionless track, slowest at the highest point.
+    speed = np.sqrt(crest_speed * crest_speed + 2.0 * g * (float(np.max(height)) - height))
+    ride_time = np.concatenate([[0.0], np.cumsum(ds * 0.5 * (1.0 / speed[1:] + 1.0 / speed[:-1]))])
 
-    v_bwd = np.empty(n, dtype=np.float64)
-    v_bwd[-1] = v_max[-1]
-    for i in range(n - 2, -1, -1):
-        v_bwd[i] = min(float(v_max[i]), math.sqrt(v_bwd[i + 1] ** 2 + 2.0 * max_brake * ds))
-
-    speed = np.minimum(v_fwd, v_bwd)
+    # Train view.
     braking = speed * np.gradient(speed, ds, edge_order=2)
     side_force = (speed * speed) * bend
     side_jerk = np.gradient(side_force, ds, edge_order=2)
+    brake_jerk = np.gradient(braking, ds, edge_order=2)
+    sway = np.arctan2(side_force, g)
+
+    # Roller-coaster view: specific force normal to the track (left normal).
+    felt_weight = side_force + g * np.cos(heading)
+    felt_weight_rate = np.gradient(felt_weight, ds, edge_order=2)
+
+    # Cable-car view: pendulum hanging from the moving pivot, in the plane of the track.
+    # Specific force f = a - g_vec with g_vec = (0, -g); the bob rests along -f.
+    tx, ty = np.cos(heading), np.sin(heading)
+    nx, ny = -ty, tx
+    fx = braking * tx + side_force * nx
+    fy = braking * ty + side_force * ny + g
+    rest = np.arctan2(-fx, fy)
+    swing = _ride_pendulum(ride_time, fx, fy, rest, swing_length, swing_damping, g)
 
     return {
         "speed": speed,
-        "speed_limit": v_max,
+        "ride_time": ride_time,
         "braking": braking,
+        "brake_jerk": brake_jerk,
         "side_force": side_force,
         "side_jerk": side_jerk,
+        "sway": sway,
+        "felt_weight": felt_weight,
+        "felt_weight_rate": felt_weight_rate,
+        "swing": swing,
     }
+
+
+def _ride_pendulum(
+    ride_time: FloatArray,
+    fx: FloatArray,
+    fy: FloatArray,
+    rest: FloatArray,
+    length: float,
+    damping_ratio: float,
+    gravity: float,
+) -> FloatArray:
+    """Integrate L a'' = -fx cos a - fy sin a - 2 zeta w0 L a' and return a - rest (wrapped)."""
+    omega0 = math.sqrt(gravity / length)
+    c_damp = 2.0 * damping_ratio * omega0
+
+    def rhs(t: float, y: FloatArray) -> list[float]:
+        fxt = float(np.interp(t, ride_time, fx))
+        fyt = float(np.interp(t, ride_time, fy))
+        a, w = float(y[0]), float(y[1])
+        return [w, -(fxt * math.cos(a) + fyt * math.sin(a)) / length - c_damp * w]
+
+    sol = solve_ivp(
+        rhs,
+        (float(ride_time[0]), float(ride_time[-1])),
+        [float(rest[0]), 0.0],
+        t_eval=ride_time,
+        method="LSODA",
+        rtol=1e-6,
+        atol=1e-8,
+    )
+    angle = sol.y[0] if sol.success and sol.y.shape[1] == ride_time.size else rest.copy()
+    return np.angle(np.exp(1j * (angle - rest)))
 
 
 def compute_log_lens(
@@ -255,9 +320,7 @@ def compute_extrema_persistence(
                     else -math.inf
                 )
                 prom = float(u_s[i] - max(left_saddle, right_saddle))
-            peaks.append(
-                {"time": float(tau_s[i]), "height": float(u_s[i]), "prominence": prom}
-            )
+            peaks.append({"time": float(tau_s[i]), "height": float(u_s[i]), "prominence": prom})
 
         if (i == 0 or i == n - 1 or u_s[i] < u_s[i - 1] or u_s[i] < u_s[i + 1]) and (
             is_left_ge and is_right_ge
@@ -268,9 +331,7 @@ def compute_extrema_persistence(
                 prom = float(np.max(u_s) - u_s[i])
             else:
                 left_saddle = (
-                    float(np.max(u_s[int(left_lower[-1]) : i + 1]))
-                    if left_lower.size
-                    else math.inf
+                    float(np.max(u_s[int(left_lower[-1]) : i + 1])) if left_lower.size else math.inf
                 )
                 right_saddle = (
                     float(np.max(u_s[i : i + 1 + int(right_lower[0])]))
@@ -278,9 +339,7 @@ def compute_extrema_persistence(
                     else math.inf
                 )
                 prom = float(min(left_saddle, right_saddle) - u_s[i])
-            troughs.append(
-                {"time": float(tau_s[i]), "height": float(u_s[i]), "prominence": prom}
-            )
+            troughs.append({"time": float(tau_s[i]), "height": float(u_s[i]), "prominence": prom})
 
     peaks.sort(key=lambda item: (-item["prominence"], -item["height"]))
     troughs.sort(key=lambda item: (-item["prominence"], item["height"]))

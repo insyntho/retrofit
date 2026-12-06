@@ -43,9 +43,7 @@ _SAMPLING_STYLES: tuple[SamplingStyle, ...] = (
 class GeneratorConfig:
     """Knobs controlling Curve reconstruction, noise amplitude, sampling mix, and negative mix."""
 
-    curve_config: CurveConfig = field(
-        default_factory=lambda: CurveConfig(include_ghosts=True, n_data_ghosts=12)
-    )
+    curve_config: CurveConfig = field(default_factory=CurveConfig)
     noise_range: tuple[float, float] = (0.005, 0.045)
     sampling_weights: tuple[float, float, float, float] = (0.35, 0.30, 0.15, 0.20)
     other_type_frac: float = 0.50
@@ -211,9 +209,7 @@ class TypeGenerator:
         reason: InvalidReason | None = None,
     ) -> GeneratedSample:
         """Sample an INVALID negative (confusable other-type, bad-box, pure-noise, or shock)."""
-        chosen_reason = (
-            reason if reason is not None else _pick_invalid_reason(rng, self.config)
-        )
+        chosen_reason = reason if reason is not None else _pick_invalid_reason(rng, self.config)
 
         if chosen_reason is InvalidReason.OTHER_TYPE:
             neighbors = CONFUSABLE_NEIGHBORS.get(
@@ -226,9 +222,7 @@ class TypeGenerator:
                 pool = [t for t in VALID_SHAPE_TYPES if t is not self.target_type]
                 other_type = pool[int(rng.integers(0, len(pool)))]
 
-            trace, curve, truth, _ = _synthesize_trace_and_curve(
-                other_type, None, rng, self.config
-            )
+            trace, curve, truth, _ = _synthesize_trace_and_curve(other_type, None, rng, self.config)
             base_box = truth.ideal_boxes[0]
             neg_box = FeatureBox(
                 shape_type=other_type,
@@ -350,33 +344,21 @@ def export_samples_jsonl(
 
 
 def evaluate_pipeline_on_truth(samples: list[GeneratedSample]) -> dict[str, Any]:
-    """Score pen admissibility, noise estimator accuracy, and ghost-gate separation vs truth."""
+    """Score path admissibility and noise estimator accuracy against the generator truth."""
     if not samples:
         raise ValueError("samples must be non-empty")
 
     mono_hits: list[bool] = []
     ceil_viols: list[float] = []
     noise_ratios: list[float] = []
-    pos_bends: list[float] = []
-    noise_bends: list[float] = []
 
     for smp in samples:
-        stab = smp.curve.stability
         is_mono = bool(np.all(np.diff(smp.curve.time) > 0.0))
-        if stab is not None:
-            is_mono = is_mono and stab.all_monotonic
         mono_hits.append(is_mono)
         ceil_viols.append(float(smp.curve.ceiling_violation))
 
         if smp.truth.noise > 1e-4:
             noise_ratios.append(float(smp.curve.noise / smp.truth.noise))
-
-        if stab is not None:
-            peak_gated = float(np.max(np.abs(stab.bend_gated)))
-            if smp.invalid_reason is InvalidReason.PURE_NOISE:
-                noise_bends.append(peak_gated)
-            elif smp.valid and smp.target_type is not ShapeType.LINEAR:
-                pos_bends.append(peak_gated)
 
     max_viol = max(ceil_viols)
     pass_rate = float(np.mean(np.asarray(ceil_viols) <= 1e-6))
@@ -389,9 +371,6 @@ def evaluate_pipeline_on_truth(samples: list[GeneratedSample]) -> dict[str, Any]
     else:
         nr_p25 = nr_med = nr_p75 = math.nan
 
-    pos_med = float(np.median(pos_bends)) if pos_bends else 0.0
-    noise_med = float(np.median(noise_bends)) if noise_bends else 0.0
-
     return {
         "sample-count": len(samples),
         "monotonic-rate": round(float(np.mean(mono_hits)), 5),
@@ -400,6 +379,4 @@ def evaluate_pipeline_on_truth(samples: list[GeneratedSample]) -> dict[str, Any]
         "noise-ratio-p25": round(nr_p25, 4),
         "noise-ratio-median": round(nr_med, 4),
         "noise-ratio-p75": round(nr_p75, 4),
-        "ghost-gate-positive-bend-max-median": round(pos_med, 4),
-        "ghost-gate-pure-noise-bend-max-median": round(noise_med, 4),
     }

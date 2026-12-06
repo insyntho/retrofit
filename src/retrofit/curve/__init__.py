@@ -1,4 +1,4 @@
-"""Shape-first curve geometry, Tracer mechanics, and two-axis ghost stability."""
+"""Shape-first curve geometry and the physical Tracer (train, roller coaster, cable car)."""
 
 from retrofit.curve.builder import (
     PARAMETER_GLOSSARY,
@@ -7,7 +7,6 @@ from retrofit.curve.builder import (
     build_curve,
     extract_window_summary,
 )
-from retrofit.curve.ghosts import StabilityReport, run_ghost_fleet
 from retrofit.curve.pen import (
     PenKind,
     build_pen_path,
@@ -23,7 +22,6 @@ __all__ = [
     "Curve",
     "CurveConfig",
     "PenKind",
-    "StabilityReport",
     "build_curve",
     "build_pen_path",
     "check_flank_ceiling",
@@ -31,6 +29,5 @@ __all__ = [
     "extract_window_summary",
     "fillet_path",
     "pchip_path",
-    "run_ghost_fleet",
     "schoenberg_bspline_path",
 ]

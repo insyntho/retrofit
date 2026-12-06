@@ -18,7 +18,6 @@ from retrofit.curve.geometry import (
     resample_arc_length,
     run_tracer,
 )
-from retrofit.curve.ghosts import StabilityReport, run_ghost_fleet
 from retrofit.curve.pen import PenKind, build_pen_path, check_flank_ceiling, estimate_noise
 from retrofit.types import FloatArray, TraceData
 
@@ -42,10 +41,16 @@ PARAMETER_GLOSSARY: dict[str, str] = {
     "inflection": "Normalized time where bend crosses zero cleanly between sustained lobes.",
     "bend-rate": "Spatial derivative d(bend)/ds measuring how abruptly corners tighten.",
     "smoothness": "Empirical continuity class: C-1 (jump), C0 (kink), C1 (elbow), or C-inf.",
-    "speed": "Ideal-train Tracer speed v(s) shaped by corner ceiling and braking envelope.",
-    "braking": "Tangential acceleration a_T(s) = speed * d(speed)/ds (negative while braking).",
-    "side-force": "Centripetal rail load a_N(s) = speed^2 * bend(s) (centrifugal is negative).",
-    "side-jerk": "Rate of change d(side-force)/ds of lateral cornering load.",
+    "speed": "Tracer speed v(s) from energy conservation on a frictionless track.",
+    "ride-time": "Tracer clock: elapsed time integral of ds / speed along the ride.",
+    "braking": "Train view: tangential acceleration a_T(s) = speed * d(speed)/ds.",
+    "brake-jerk": "Train view: rate of change d(braking)/ds of the tangential load.",
+    "side-force": "Train view: centripetal rail load a_N(s) = speed^2 * bend(s).",
+    "side-jerk": "Train view: rate of change d(side-force)/ds of the lateral load.",
+    "sway": "Train view: idealized no-wobble lean angle atan(side-force / gravity).",
+    "felt-weight": "Coaster view: specific force normal to the track, v^2 * bend + g cos(heading).",
+    "felt-weight-rate": "Coaster view: rate of change d(felt-weight)/ds.",
+    "swing": "Cable-car view: damped hanging-pendulum angle away from its rest direction.",
     "phase": "Phase portrait trajectory (height, slope) eliminating explicit time.",
     "phase-area": "Signed loop area enclosed in phase space (zero for 1-state autonomous ODEs).",
     "log-curve": "Log-space trajectory (time, ln(height)) straightening exponentials.",
@@ -61,33 +66,24 @@ PARAMETER_GLOSSARY: dict[str, str] = {
     "residual": "Signed vertical difference observed_height - curve_height at measured dots.",
     "gap": "Unmeasured normalized time width between neighboring raw dots.",
     "corridor": "Vertical replicate envelope [low, high] at each measured timestamp.",
-    "stability": "Two-axis ghost-fleet consensus across data noise, LOO, and admissible pens.",
     "noise": "Data-derived normalized observation noise sigma.",
-    "data-spread": "Standard deviation across noise-perturbed data ghosts.",
-    "pen-spread": "Standard deviation across admissible multi-family pen/driver redraws.",
-    "agreement": "Directional sign consensus across ghosts (0.5 random to 1.0 unanimous).",
-    "gate": "Stability reliability weight [0, 1] combining sign agreement, SNR, and pen consensus.",
-    "loo-shock": "Maximum curve/bend distortion caused by dropping one interior observation.",
 }
 
 
 @dataclass(frozen=True, slots=True)
 class CurveConfig:
-    """Configuration controlling path pen, Tracer mechanics, and ghost verification."""
+    """Configuration controlling the path builder and the physical Tracer."""
 
     pen: PenKind = PenKind.BSPLINE
     bspline_degree: int = 3
     bspline_refine: int = 1
     n_fine: int = 512
     n_arc: int = 128
-    cruise_speed: float = 1.0
-    max_side_force: float = 3.5
-    max_accel: float = 3.0
-    max_brake: float = 3.0
-    include_ghosts: bool = True
-    n_data_ghosts: int = 16
-    include_pen_ghosts: bool = True
-    ghost_seed: int = 0
+    # Physical Tracer constants (docs/training_design_notes.md section 5).
+    gravity: float = 1.0
+    crest_speed: float = 1.0
+    swing_length: float = 0.05
+    swing_damping: float = 0.3
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,10 +117,15 @@ class Curve:
 
     # Tracer physics
     speed: FloatArray
-    speed_limit: FloatArray
+    ride_time: FloatArray
     braking: FloatArray
+    brake_jerk: FloatArray
     side_force: FloatArray
     side_jerk: FloatArray
+    sway: FloatArray
+    felt_weight: FloatArray
+    felt_weight_rate: FloatArray
+    swing: FloatArray
 
     # Phase, log, signature, topology, scale-space, spectrum
     phase_area: float
@@ -150,9 +151,6 @@ class Curve:
     corridor_low: FloatArray
     corridor_high: FloatArray
 
-    # Two-axis stability report (optional if disabled in config)
-    stability: StabilityReport | None
-
     def summary_dict(self) -> dict[str, Any]:
         """Return full-curve plain-English / thing-hyphen summary dictionary."""
         return extract_window_summary(self, 0.0, 1.0)
@@ -175,6 +173,10 @@ class Curve:
                 "braking": [round(float(x), 4) for x in self.braking],
                 "side-force": [round(float(x), 4) for x in self.side_force],
                 "side-jerk": [round(float(x), 4) for x in self.side_jerk],
+                "brake-jerk": [round(float(x), 4) for x in self.brake_jerk],
+                "sway": [round(float(x), 4) for x in self.sway],
+                "felt-weight": [round(float(x), 4) for x in self.felt_weight],
+                "swing": [round(float(x), 4) for x in self.swing],
                 "log-curve": [round(float(x), 4) for x in self.log_curve],
                 "log-bend": [round(float(x), 4) for x in self.log_bend],
                 "residual": [round(float(x), 5) for x in self.residual],
@@ -205,11 +207,13 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
     fren = compute_frenet(tau_s, u_s, ds)
     tr = run_tracer(
         distance,
+        u_s,
+        fren["heading"],
         fren["bend"],
-        cruise_speed=cfg.cruise_speed,
-        max_side_force=cfg.max_side_force,
-        max_accel=cfg.max_accel,
-        max_brake=cfg.max_brake,
+        gravity=cfg.gravity,
+        crest_speed=cfg.crest_speed,
+        swing_length=cfg.swing_length,
+        swing_damping=cfg.swing_damping,
     )
     log_data = compute_log_lens(tau_s, u_s, fren["slope"])
     sig = compute_signature(tau_s, u_s)
@@ -225,29 +229,6 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
     scale_bend = compute_scale_bend(trace.tau, trace.u_mean, tau_s, n_arc=cfg.n_arc)
     spectrum = compute_spectrum(trace.tau, trace.u_mean)
     overlay = compute_observation_overlay(trace, tau_s, u_s, distance)
-
-    stability: StabilityReport | None = None
-    if cfg.include_ghosts:
-        stability = run_ghost_fleet(
-            trace,
-            tau_s,
-            u_s,
-            tr["speed"],
-            fren["bend"],
-            pen=cfg.pen,
-            bspline_degree=cfg.bspline_degree,
-            bspline_refine=cfg.bspline_refine,
-            n_fine=cfg.n_fine,
-            n_arc=cfg.n_arc,
-            cruise_speed=cfg.cruise_speed,
-            max_side_force=cfg.max_side_force,
-            max_accel=cfg.max_accel,
-            max_brake=cfg.max_brake,
-            n_data_ghosts=cfg.n_data_ghosts,
-            include_pen_ghosts=cfg.include_pen_ghosts,
-            ghost_seed=cfg.ghost_seed,
-        )
-        ceiling_viol = max(ceiling_viol, stability.max_ceiling_violation)
 
     return Curve(
         trace=trace,
@@ -271,10 +252,15 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
         inflections=fren["inflections"],
         smoothness=smoothness,
         speed=tr["speed"],
-        speed_limit=tr["speed_limit"],
+        ride_time=tr["ride_time"],
         braking=tr["braking"],
+        brake_jerk=tr["brake_jerk"],
         side_force=tr["side_force"],
         side_jerk=tr["side_jerk"],
+        sway=tr["sway"],
+        felt_weight=tr["felt_weight"],
+        felt_weight_rate=tr["felt_weight_rate"],
+        swing=tr["swing"],
         phase_area=phase_area,
         log_curve=log_data["log_curve"],
         log_rate=log_data["log_rate"],
@@ -295,7 +281,6 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
         max_gap=overlay["max_gap"],
         corridor_low=overlay["corridor_low"],
         corridor_high=overlay["corridor_high"],
-        stability=stability,
     )
 
 
@@ -357,53 +342,12 @@ def extract_window_summary(curve: Curve, time_start: float, time_end: float) -> 
         if n_pts > 0
         else np.array([0.0], dtype=np.float64)
     )
-    max_gap_win = (
-        float(np.max(np.diff(curve.sample_time[obs_mask]))) if n_pts >= 2 else width
-    )
+    max_gap_win = float(np.max(np.diff(curve.sample_time[obs_mask]))) if n_pts >= 2 else width
 
-    stab = curve.stability
-    if stab is not None:
-        bk_g = stab.bend_gated[i0 : i1 + 1]
-        idx_gb = int(np.argmax(np.abs(bk_g)))
-        stab_block: dict[str, Any] = {
-            "noise": round(stab.noise, 5),
-            "data-spread": round(float(np.mean(stab.height_spread[i0 : i1 + 1])), 5),
-            "pen-spread": round(float(np.mean(stab.bend_pen_spread[i0 : i1 + 1])), 4),
-            "agreement": round(float(stab.bend_agreement[i0 : i1 + 1][idx_gb]), 4),
-            "gate": round(float(stab.bend_gate[i0 : i1 + 1][idx_gb]), 4),
-            "peak-bend-gated": round(float(bk_g[idx_gb]), 4),
-            "peak-bend-snr": round(float(np.max(stab.bend_snr[i0 : i1 + 1])), 4),
-            "max-side-jerk-gated": round(
-                float(np.max(np.abs(stab.side_jerk_gated[i0 : i1 + 1]))), 4
-            ),
-            "max-log-bend-gated": round(
-                float(np.max(np.abs(stab.log_bend_gated[i0 : i1 + 1]))), 4
-            ),
-            "loo-shock": round(
-                max(
-                    (
-                        item["bend-shock"]
-                        for item in stab.loo_shocks
-                        if tw[0] <= item["time"] <= tw[-1]
-                    ),
-                    default=0.0,
-                ),
-                4,
-            ),
-        }
-    else:
-        stab_block = {
-            "noise": round(curve.noise, 5),
-            "data-spread": 0.0,
-            "pen-spread": 0.0,
-            "agreement": 1.0,
-            "gate": 1.0,
-            "peak-bend-gated": round(float(bw[idx_pk_bend]), 4),
-            "peak-bend-snr": 0.0,
-            "max-side-jerk-gated": round(float(np.max(np.abs(sjw))), 4),
-            "max-log-bend-gated": round(float(np.max(np.abs(lbd))), 4),
-            "loo-shock": 0.0,
-        }
+    swy = curve.sway[i0 : i1 + 1]
+    fww = curve.felt_weight[i0 : i1 + 1]
+    swg = curve.swing[i0 : i1 + 1]
+    bjw = curve.brake_jerk[i0 : i1 + 1]
 
     return {
         "frame": {
@@ -463,6 +407,7 @@ def extract_window_summary(curve: Curve, time_start: float, time_end: float) -> 
         "braking": {
             "min": round(float(np.min(bkw)), 4),
             "max": round(float(np.max(bkw)), 4),
+            "brake-jerk-max": round(float(np.max(np.abs(bjw))), 4),
         },
         "side-force": {
             "peak": round(float(sfw[int(np.argmax(np.abs(sfw)))]), 4),
@@ -470,6 +415,18 @@ def extract_window_summary(curve: Curve, time_start: float, time_end: float) -> 
         "side-jerk": {
             "min": round(float(np.min(sjw)), 4),
             "max": round(float(np.max(sjw)), 4),
+        },
+        "sway": {
+            "peak": round(float(swy[int(np.argmax(np.abs(swy)))]), 4),
+        },
+        "felt-weight": {
+            "min": round(float(np.min(fww)), 4),
+            "max": round(float(np.max(fww)), 4),
+            "min-time": round(float(tw[int(np.argmin(fww))]), 5),
+        },
+        "swing": {
+            "peak": round(float(np.max(np.abs(swg))), 4),
+            "peak-time": round(float(tw[int(np.argmax(np.abs(swg)))]), 5),
         },
         "phase": {
             "phase-area": round(phase_area, 4),
@@ -504,5 +461,5 @@ def extract_window_summary(curve: Curve, time_start: float, time_end: float) -> 
             "gap-max": round(max_gap_win, 5),
             "corridor-mean": round(float(np.mean(cor_span)), 5),
         },
-        "stability": stab_block,
+        "noise": round(curve.noise, 5),
     }

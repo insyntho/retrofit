@@ -13,7 +13,7 @@ from retrofit.generator import VALID_SHAPE_TYPES, GeneratorConfig, TypeGenerator
 from retrofit.labeler import label_window, observations
 
 N_PER_TYPE = 12
-cfg = GeneratorConfig(curve_config=CurveConfig(include_ghosts=False))
+cfg = GeneratorConfig(curve_config=CurveConfig())
 rng = np.random.default_rng(5)
 
 print(f"seed=5, {N_PER_TYPE} positives per Type, delta=4 AICc, misfit chi2>3")
