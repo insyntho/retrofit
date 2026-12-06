@@ -65,7 +65,8 @@ def test_tracer_physics_invariants() -> None:
     tangential = curve.braking + g * np.sin(curve.heading)
     assert float(np.max(np.abs(tangential[inner]))) < 0.05 * g
 
-    # Train sway is the idealized lean atan(v^2 kappa / g).
+    # Front view: gravity along Z, so the train rides at constant speed; sway = atan(v^2 k / g).
+    assert np.allclose(curve.side_force, cfg.crest_speed**2 * curve.bend)
     assert np.allclose(curve.sway, np.arctan2(curve.side_force, g))
 
     # A straight flat line: no lateral force, no sway, felt weight = g, no wobble.

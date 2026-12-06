@@ -79,6 +79,16 @@ The geometry half of that conversation (five lenses, train kinematics, smoothnes
 
 Idealized sway only: no wobble after a bend.
 
+**Orientation in space (Decision, 2026-12-06).** The drawn curve lies in the X–Y plane (x = time, y = height). Each view is that curve rotated 90° in space, so gravity points a different way:
+
+| View | Vehicle | Where it rides | Gravity | Speed |
+|---|---|---|---|---|
+| Front | Train | *on* the line | along Z, perpendicular to the drawing | constant: height cannot change it |
+| Top | Roller coaster | on *top* of the line | along −Y | energy-conserving |
+| Bottom | Cable car | *below* the line, hanging | along −Y | same as the coaster |
+
+The front view's gravity is perpendicular to the top view's gravity. All three vehicles follow the same rule (frictionless, energy conserved); only the gravity direction differs.
+
 **What the orientations add is gravity.**
 - Without gravity, rotating the curve changes nothing. Signed curvature as a function of arc length determines a plane curve up to rigid motion ([fundamental theorem of curves](https://en.wikipedia.org/wiki/Fundamental_theorem_of_curves)).
 - With gravity, each orientation points gravity differently relative to the curve.
