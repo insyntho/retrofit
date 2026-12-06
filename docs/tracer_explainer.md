@@ -1,0 +1,274 @@
+# How retrofit reads a curve: the string, the trajectory, the three cars, and the heat strip
+
+Snapshot of what the code does **right now**: branch `ccr-dec9984c-0on6jb`, commit `772cbd0`, 2026-12-06. Written to be read by people outside the project, so they can poke holes in it. Every formula here is the one in the code. Open questions are collected in §9.
+
+---
+
+## 0. The goal in one paragraph
+
+Input: a sparse, noisy time series, e.g. drug concentration measured at 6–25 time points, sometimes with replicates. Output: **boxes around the features of the curve** (a rise, a peak, a knee, a decay…), which a model then types and fits.
+
+The idea is to stop treating the curve as a picture:
+
+1. Turn the dots into a smooth **string**.
+2. Send a physical vehicle along it (the **trajectory**, or ride).
+3. Let an adaptive step controller decide where the ride is "interesting".
+4. Straighten the string into a 1-D **strip** that marks the interesting stretches.
+
+The model never sees an image. It sees the geometry measured inside each marked stretch.
+
+---
+
+## 1. Input and normalization
+
+- **Normalized time and height**, from `build_trace` (`src/retrofit/io/contract.py`):
+  - time: τ = (t − t₀) / (t_last − t₀), so τ runs from 0 to 1;
+  - height: u = y / y_max.
+- **Why not min–max on height:** u = 0 stays true zero, so ratios and ln u stay meaningful. Min–max would stretch a 5% drift (10 → 9.5) into a fake 100% drop.
+- **Replicates:** several measurements at one time are averaged into `u_mean`. Their spread gives the replicate variance.
+- **At least 6 time points** (`_MIN_POINTS = 6`).
+- **Noise estimate σ̂** (`estimate_noise`):
+  - **with replicates:** the replicate SD;
+  - **without:** a robust local-residual estimator (Gasser–Sroka–Jennen-Steinmetz style).
+  - It's clipped to [0.002, 0.20], or [1e-4, 0.25] with replicates. **These clips are hardcoded** (see §9).
+
+## 2. The arena: Talbot arc-length banking
+
+Before any geometry, the plot gets an aspect ratio. The source is Talbot, Gerth & Hanrahan, [*Arc Length-Based Aspect Ratio Selection*](https://tableau.com/sites/default/files/2023-01/infovis2011-talbot-arclengthbanking.pdf), IEEE InfoVis 2011, §3.2, eq. 1.
+
+- **Squeeze:** squeeze the normalized frame by diag(1/√a, √a). The banked coordinates are x = τ/√a and y = u·√a. The area stays 1, and the origin stays at (0, 0).
+- **Choose a:** pick the a that makes the polyline through the data **shortest**.
+  - **Solver:** the cost is convex in b = log a, so the answer is the single root of its derivative, found with Brent's method. The search bracket starts from the paper's eq. 3.
+  - **Checked:** a straight line banks to 45°, and an ellipse banks to a circle.
+- **Arena unit:** the side of the unit-area square. It is the **only length** in the whole system. Speeds and bends are measured against it.
+- **Why bank:** a bend's sharpness depends on the aspect ratio you plot at. Banking fixes the aspect from the data itself instead of from whatever axes happened to be drawn.
+- **Units:** time and height are reported back in the normalized frame (τ, u), so boxes keep their meaning.
+
+## 3. The string (the path)
+
+**What it is:** a parametric cubic B-spline (x(q), y(q)), q ∈ [0, 1], in the banked frame. It is built by `schoenberg_bspline_path` (`src/retrofit/curve/pen.py`).
+
+**Construction, exactly:**
+
+1. **Midpoint refinement**, once by default (`bspline_refine = 1`): insert the midpoint between every pair of neighbouring dots. 10 dots become 19 control points.
+2. **Control points = those points.** The spline does **not** pass through the dots. It follows their polygon, like a Bézier curve follows its handles.
+3. **Parameter q** = chord length along the control polygon, normalized to [0, 1].
+4. **Knots:** clamped, with the interior knots at the Greville points (each knot is the average of k consecutive chord parameters).
+5. **Degree** k = 3.
+
+This is the Schoenberg **variation-diminishing** spline construction (each coefficient is a data value at a Greville point). See [Gonska, Woźnicka & Zeilfelder](https://www.math.ubbcluj.ro/~mathjour/fulltext/2010-1/gonska-woznicka-zeilfelder.pdf) for the operator and its linear-reproduction property. On B-spline curves following their control polygon via the convex-hull property, see [Kaishev et al. 2015](https://openaccess.city.ac.uk/id/eprint/12418/1/Kaishev%20et%20al.%20%282015%29%20GeDS.pdf).
+
+**Why this string:**
+
+- **No invented wiggles.** It stays inside the convex hull of the dots and doesn't add peaks the dots don't show. An interpolating spline through 6 noisy dots would overshoot.
+- **It never runs backwards in time**, because the control times are strictly increasing.
+- **It's exact.** On every knot span each coordinate is a cubic polynomial. Heading, bend and the bend's rate of change come straight from those polynomials, so nothing is ever sampled on a grid.
+- **Exact-geometry helper** (`ExactPath` in `src/retrofit/curve/ride.py`): it evaluates any piece at any q. It also finds as exact polynomial roots:
+  - every bend extremum (degree 4k − 6 per piece);
+  - every point where |bend| crosses a level (degree 6k − 6 per piece).
+
+**The "straightened string":** pull the string from the right end until it's straight. Position along it is **arc length** s (distance travelled). Every strip in this document lives on that axis.
+
+**Known weakness:** midpoint refinement puts a small curvature ripple at every dot. That's suspected of inventing small corners. Turning it off halved the number of segments, but didn't change the agreement with the truth. See §8.
+
+## 4. The trajectory (the ride)
+
+**What it is:** one vehicle rides the string once, from q = 0 to q = 1. The integrator's accepted steps are the **breadcrumbs**. Everything the model reads is a value at a breadcrumb.
+
+> Naming note: the code has an older module `retrofit.trajectory` (a smoother) that has nothing to do with this. In this document, "trajectory" means the ride (`Ride`, from `ride_path`).
+
+### 4.1 Units: no free constants
+
+- **Length:** arena unit = 1.
+- **Speed:** cruise speed = 1.
+- **Grip:** grip = cruise² / arena unit = 1, so **every load is a fraction of grip**.
+- **Why:** an earlier version used g = 1 and a 0.1 g comfort cap. Both were made-up numbers: they produced side loads of tens of g and a cable car that looped. They were removed.
+
+### 4.2 The speed profile (shared by all three cars)
+
+This is a standard minimum-lap-time, quasi-steady-state profile for a point mass with a friction circle ([Massaro & Limebeer review](https://research.unipd.it/bitstream/11577/3389257/5/2021%20-%20Minimum-lap-time%20optimization%20and%20simulation%20PP.pdf)).
+
+- **Friction circle:** a_T² + a_N² ≤ 1, where:
+  - a_T = d(v²/2)/ds is braking or accelerating;
+  - a_N = v²·κ is the sideways load, with κ the bend (signed curvature).
+- **Corner cap:** v² ≤ 1/|κ|. A bend wider than one arena unit (|κ| ≤ 1) is taken at full cruise. Sharper bends force the vehicle below cruise.
+- **Two sweeps:**
+  - **Backward, q from 1 to 0:** the fastest you can go and still brake in time for what's ahead.
+  - **Forward:** accelerate out of corners.
+  - In both, the free phase uses **all the grip left over** from cornering: d(v²)/ds = 2·√(1 − (v²κ)²).
+  - The ride takes the **slower** sweep at every point.
+- **Exact switches:** each sweep is a hybrid system with three modes (free, pinned at cruise, pinned at the corner limit), each with its own exact formula. Mode changes are found by bisection and landed on exactly.
+- **Ties:** a pass pinned to the corner limit has no grip left to change speed, so on a tie the free pass wins. That's what keeps the friction circle true at every breadcrumb, and a test checks it.
+
+### 4.3 Numerics: the step controller that makes the breadcrumbs
+
+- **Method:** Bogacki–Shampine 3(2) embedded Runge–Kutta pair, with the same coefficients as `scipy.integrate.RK23`.
+- **Step controller:** explicit Gustafsson (Gustafsson 1991, ACM TOMS; constants from Fekete, Conde & Shadid, [arXiv:1806.08693](https://arxiv.org/abs/1806.08693) §3.1):
+  - k₁ = 0.367 and k₂ = 0.268;
+  - safety factor 0.9;
+  - step ratio limited to [0.1, 5];
+  - tolerance rtol = atol = 1e-6.
+- **Kinks are landed on, never stepped over.** These points are found in advance and become forced stops, where the stepper restarts:
+  - spline knots;
+  - bend extrema;
+  - |bend| = 1 crossings;
+  - speed-mode switches.
+  - **Why:** without this, the controller crawls into every kink, and the breadcrumb density blew up by 10⁶ for no real reason.
+- **Between breadcrumbs:** values are read from the stepper's cubic Hermite dense output.
+- **What the tolerance changes:** only how many breadcrumbs there are, not what the ride reads. Tests check this:
+  - minimum speed is identical across tolerances;
+  - ride time agrees to 4 digits;
+  - swing agrees to 1e-4;
+  - corner edges agree to 1e-5 of the length.
+
+## 5. The three cars
+
+The drawn curve lies in the X–Y plane (x = time, y = height). Each "car" is the same ride with the drawing rotated 90° in space, so **gravity points a different way**. Without gravity, rotating a curve changes nothing: curvature as a function of arc length determines a plane curve up to rigid motion ([fundamental theorem of curves](https://en.wikipedia.org/wiki/Fundamental_theorem_of_curves)). Gravity is the only thing the orientations add.
+
+**All three use the one speed profile of §4.2.** An energy-conserving coaster speed was tried first and dropped: it had no corner limit and produced side loads of tens of g.
+
+| View | Car | Gravity | What it reads |
+|---|---|---|---|
+| Front | **Train**, riding *on* the line | along Z, perpendicular to the drawing | `braking` = a_T, `side_force` = a_N |
+| Top | **Roller coaster**, riding *on top* | along −Y, in the drawing's plane | no separate channel (see below) |
+| Bottom | **Cable car**, hanging *below* the line | along −Y, in the drawing's plane | `swing`: the hanging cabin's angle |
+
+### Train
+- **What it measures:** what an accelerometer on the train feels. Gravity is perpendicular to the curve's plane, so the train reads the two in-plane components directly:
+  - `braking` (tangential, a_T);
+  - `side_force` (normal, a_N).
+- **Sway:** its ideal sway, tan φ = v²κ/g, is proportional to `side_force` at small angles. It's a pointwise function of a channel we already have, so it isn't a separate channel.
+
+### Roller coaster
+- **Felt load:** its felt load (cos θ + μ·side load, θ = heading) is a **pointwise mix of `heading` and `side_force`**.
+- **Why no channel:** recombining them would reintroduce the grip-to-gravity ratio μ, the one number the data can't fix. So the coaster adds no channel. It's kept as a view so the picture stays complete.
+
+### Cable car: the only car with memory
+- **Model:** a linear (small-angle) pendulum cabin hangs under the carriage. The carriage's horizontal acceleration a_x = a_T·cos θ − a_N·sin θ drives it:
+
+  φ'' + 2ζω·φ' + ω²·(φ + a_x) = 0   (in ride time)
+
+- **Starting state:** the cabin starts at rest in its steady lean, φ = −a_x.
+- **Damping** ζ = 1/√2 (Butterworth, maximally flat). It's the standard design point for measuring instruments, giving a small overshoot that dies quickly.
+- **Natural frequency** ω = 1: the heading rate of a one-arena-unit bend taken at cruise. In unit terms that's v/R = 1/1.
+- **What swing means:** `swing` is the cabin angle φ in grip units, i.e. lean plus wobble.
+- **Why the pendulum goes on the cable car:**
+  - **Hanging is stable:** gravity alone restores a hanging pendulum.
+  - **Standing is unstable:** a car standing on top with height is an inverted pendulum, unstable without an invented suspension.
+- **Why it matters:** the cable car is the only reading that **isn't** a pointwise function of other channels, because it remembers recent bends.
+
+## 6. What the model gets per breadcrumb
+
+`Ride` fields (`src/retrofit/curve/ride.py`):
+
+| Field | Meaning |
+|---|---|
+| `param` | spline parameter q |
+| `distance` | arc length along the string (the straightened-string axis) |
+| `time`, `height` | normalized τ and u of that point |
+| `heading`, `bend` | tangent angle (unwrapped) and signed curvature κ, banked frame |
+| `speed` | v, in cruise units |
+| `braking`, `side_force` | a_T and a_N, as fractions of grip (train) |
+| `swing` | cable-car cabin angle |
+| `ride_time` | the Tracer's clock, ∫ ds / v |
+| `heat` | breadcrumb density (§7.1) |
+| `hot` / `hot_segments()` / `hot_windows()` | the hot strip (§7.2) as arc-length or time intervals |
+
+Fillet and PCHIP pens (C¹ only, no continuous bend) get no ride.
+
+## 7. The heat-map idea (the owner's) and how it's implemented
+
+**The idea, in the owner's words, roughly:** the heat map is *not* a 2-D image. After the ride, pull the string straight from the right end. The heat is then a **1-D strip** along it:
+
+```
+------===---------=------======------
+----|--===---|----|--=---|---======---|---
+```
+
+- **`=`:** where the controller went "whoa, a lot of bend and sway here, something is happening".
+- **Segments:** those stretches are cut out as segments `|--===---|`.
+- **What the model sees:** the geometry inside each segment (more breadcrumbs, more data in the `=`), never a picture of the curve.
+- **Direction is already in the data:** the data already says which way it bends. The strip only frames where to look.
+
+### 7.1 Version 1: heat = breadcrumb density (still computed, no longer the strip)
+
+- **Per step:** heat ∝ err^(1/3) / ds, where err is the step's scaled local error estimate and ds its arc length. This is the step density the controller *wants*. The pair's local error is ~C·h³, so steps forced short by a landing don't count as heat.
+- **Per breadcrumb:** the length-weighted average of the steps on either side, then scaled to a mean of 1 over the ride. This is the equidistribution density of adaptive meshing (Budd, Huang & Russell, [Acta Numerica 2009](https://people.bath.ac.uk/mascjb/Papers09/acta.pdf)).
+- **The cut:** hot = heat above its own mean (1).
+- **Why it failed, from the first Colab run** (1100 true curves × 5 versions, no failures):
+  - **A straight line lit up.** Rebuilt from 10 exact dots, its largest bend was 1e-13, yet it got **4 hot segments covering 38%**. A cut relative to its own mean ranks rounding noise.
+  - **Poor agreement with the truth:** clean dots disagreed on **0.34** of the length. Heat correlated with the truth's heat at r = 0.20.
+  - **More dots didn't help:** 25 dots scored 0.38, 6 dots 0.35.
+
+### 7.2 Version 2 (current): hot = corners, |bend| > 1
+
+- **Definition:** hot means |κ| > 1 in the banked frame. That's exactly where grip forces the vehicle below cruise: a bend tighter than one arena unit.
+- **Edges:** exact roots of (x′y″ − y′x″)² = (x′² + y′²)³ per spline piece. A breadcrumb lands on every edge.
+- **Second Colab run** (1100 curves): clean dots now disagree with the truth's corners on **0.21** of the length, and straight lines get no corners.
+- **With noise** (0.5%, 2.5%, 4.5% of amplitude) the raw disagreement climbs: **0.28, 0.39, 0.44**.
+
+### 7.3 The noise test (on top of version 2)
+
+**Question:** is a corner real, or is it noise?
+
+- **Null hypothesis:** nothing is happening. Simulate data as the least-squares straight line through the dots, plus Gaussian noise of the app's own σ̂, at the same timestamps with the same replicate pattern, **1999 times**.
+- **Same frame as the data:** every simulation is pushed through the app's exact string pipeline, in **the data's own frame** (same height scale, same banking).
+  - **Why:** re-normalizing each simulation zooms in on the noise. On one pulse curve, pure noise then looked ~70× sharper than the real peak.
+- **The test:** a one-sided global **extreme-rank-length (ERL) envelope** (Myllymäki & Mrkvička, *GET: Global Envelopes in R*, [arXiv:1911.06583](https://arxiv.org/abs/1911.06583), app. A.2, eqs. 7–10).
+  - **Which corners survive:** at level α, a corner survives where its bend sticks out above the envelope.
+  - **Interpretation:** the data leaves the envelope somewhere **iff** the global test rejects (their Definition 2.1). So "where it leaves" is a legitimate answer to "where is it real".
+- **Compute:** the whole pipeline is re-implemented batched in torch float64. It matches the app to 1e-12. All 1999 simulations of a curve run at once on the GPU: median 0.24 s per curve on a Colab L4.
+- **Result, α swept from 0.01 to 0.2:**
+  - **It removes junk under noise.** At 2.5% noise: sqrt 0.42 → 0.12, gompertz 0.38 → 0.19, pulse 0.32 → 0.21, straight lines 0.42 → 0.00.
+  - **It deletes real wide corners.** Damped-wave 0.36 → 0.68, hill 0.44 → 0.56, logistic 0.35 → 0.50.
+  - **α barely matters:** disagreement is 0.31 at every α. So the **statistic** is the bottleneck, not the level.
+  - **Why:** bend is a second derivative. Noise σ at dot spacing h fakes bends of order σ/h², as large as the real ones.
+
+## 8. Scorecard so far
+
+| | clean dots | 0.5% noise | 2.5% noise | 4.5% noise |
+|---|---|---|---|---|
+| v1 heat strip ≠ truth | 0.34 | 0.33 | 0.36 | 0.38 |
+| v2 corners ≠ truth | **0.21** | 0.28 | 0.39 | 0.44 |
+| v2 corners + noise test (α = 0.05) ≠ truth | 0.22 | 0.25 | **0.31** | **0.31** |
+| swing correlation with truth | 0.99 | 0.98 | 0.95 | 0.93 |
+| speed correlation with truth | 0.82 | 0.59 | 0.40 | 0.33 |
+
+**Caveats:**
+
+- **Coverage of the generator's boxes:** even on the *true* curve, |bend| > 1 corners cover only **33%** of the generator's true feature boxes.
+- **Those boxes are crude:** they cover the whole curve in half the recipes.
+- **What "≠ truth" means:** the share of the time axis where the version and the truth disagree about hot/not hot. A definition that never marks anything would score a perfect 0 here.
+
+## 9. Open questions (what we'd love opinions on)
+
+1. **Is |bend| > 1 the right definition of a feature?** Known problems:
+   - the "1" depends on the arena ruler (normalization + banking);
+   - a real corner hovering near 1 flickers into dashes;
+   - it's on/off, with no strength;
+   - it misses 2/3 of the generator's feature boxes.
+
+   Candidates:
+   - **Persistence of bend peaks** (Edelsbrunner, Letscher & Zomorodian, [*Topological Persistence and Simplification*](https://link.springer.com/doi/10.1007/s00454-002-2885-2), 2002). Every bend peak gets a score for how far it stands above the valley separating it from its neighbours, and owns the stretch out to those valleys. That gives isolated segments with a strength, no threshold, and no ruler. **Current favourite.**
+   - **Lobes between inflections:** cut where the bend changes sign, and score each lobe by its total turn. A single-lobe curve (sqrt) can't locate its knee this way.
+   - **Curvature scale space** (Mokhtarian & Mackworth, [IEEE PAMI 1992](https://www.cs.ubc.ca/~mack/Publications/b2hd-IEEE-PAMI92.html)): features are what survives smoothing. Shaky on 6–25 dots.
+2. **How do we score a definition without gaming it?** "Clean agrees with truth" rewards stability, not meaning. The proposal is to score each definition on the *true* curve against the recipes' known landmarks (peak time, knee) and regime transitions, and use clean/noisy only for stability.
+3. **The noise test's statistic.** Test the **total turn across a segment** (∫κ ds, the heading change: a first derivative, noise ~σ/h) instead of pointwise bend (~σ/h²)?
+4. **The "linear" recipes aren't a pure null.** Some are clipped at 0 or delayed ramps, so they have real kinks. False-alarm rates need splitting by variant.
+5. **σ̂ quality.** The estimator runs low at higher noise (around 0.02 on 4.5% data), which causes false corners. Its hardcoded floor of 0.002 makes dense truth data look noisy to the test.
+6. **Midpoint refinement:** keep it, drop it, or replace it? It adds a ripple at every dot.
+7. **Smoothness classifier:** `detect_smoothness_class` still has hardcoded thresholds tuned for the old 1×1 frame.
+8. **Data sparsity is a ceiling.** In one case the true knee sat between 0.5 and 0.77 on the time axis, with zero dots between 0.37 and 1. No definition can find it, and the score should probably not punish that.
+
+## 10. Code map
+
+| Piece | Where |
+|---|---|
+| normalization, replicates | `src/retrofit/io/contract.py` (`build_trace`) |
+| noise estimate, string (pens) | `src/retrofit/curve/pen.py` |
+| banking | `src/retrofit/curve/geometry.py` (`talbot_aspect`) |
+| exact geometry, ride, cars, heat, corners | `src/retrofit/curve/ride.py` (`ExactPath`, `ride_path`, `Ride`) |
+| wiring it together | `src/retrofit/curve/builder.py` (`build_curve`) |
+| noise test (GPU) | `src/retrofit/curve/significance.py` (`corner_test`) |
+| accuracy evaluation | `src/retrofit/eval/ride_accuracy.py`, `notebooks/ride_accuracy_colab.ipynb` |
+| decision log | `docs/training_design_notes.md` |
