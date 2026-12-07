@@ -195,7 +195,7 @@ def evaluate_cases(
     *,
     objects: Sequence[Object] | None = None,
     moe: ObjectMoE | None = None,
-    top_k: int = 5,
+    top_k: int | None = None,
 ) -> list[EvalOutcome]:
     """Run discover() on each EvalCase and score both Object match and future trajectory error."""
     outcomes: list[EvalOutcome] = []

@@ -74,10 +74,10 @@ def _rank_underdetermined(items: list[CandidateFit]) -> tuple[CandidateFit, ...]
 def _select_candidates(
     objects: Sequence[Object],
     ranked_names: Sequence[str] | None,
-    top_k: int,
+    top_k: int | None,
 ) -> list[Object]:
     by_name = {obj.name: obj for obj in objects}
-    if ranked_names is None:
+    if ranked_names is None or top_k is None:
         return list(objects)
 
     chosen: list[Object] = []
@@ -98,11 +98,16 @@ def discover(
     *,
     objects: Sequence[Object] | None = None,
     moe: ObjectMoE | None = None,
-    top_k: int = 5,
+    top_k: int | None = None,
     grid_size: int = 256,
     noise_std: float | None = None,
 ) -> DiscoveryResult:
-    """Run smooth trajectory scan, Curve+MoE proposal, Radau ODE fitting, and AICc ranking."""
+    """Run smooth trajectory scan, Curve+MoE proposal, Radau ODE fitting, and AICc ranking.
+
+    By default (``top_k=None``), all objects in ``catalog`` are fitted on a single curve so the
+    true mechanism cannot be dropped by an imperfect MoE shortlist; pass an explicit ``top_k``
+    only when pruning a large catalog for speed.
+    """
     catalog = tuple(objects) if objects is not None else default_objects()
     if not catalog:
         raise ValueError("objects catalog must be non-empty")
