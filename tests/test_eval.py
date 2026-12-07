@@ -10,6 +10,8 @@ import numpy as np
 
 from retrofit.eval import build_curated_cases, evaluate_cases, sample_random_cases
 from retrofit.ml import (
+    N_CURVE_CHANNELS,
+    N_SAMPLES,
     generate_symmetric_dataset,
     load_moe,
     save_moe,
@@ -23,7 +25,7 @@ def test_parallel_dataset_supervised_regime_and_checkpoint(tmp_path: Path) -> No
     objs = [Linear(), Exponential(), Logistic(), Pulse(), DampedWave()]
     ds = generate_symmetric_dataset(objs, samples_per_object=35, seed=9, n_jobs=2)
 
-    assert ds.curves.shape == (len(objs) * 35, 6, 64)
+    assert ds.curves.shape == (len(objs) * 35, N_CURVE_CHANNELS, N_SAMPLES)
     assert ds.regimes.shape == (len(objs) * 35,)
     assert np.all((ds.regimes >= 0) & (ds.regimes <= 3))
 

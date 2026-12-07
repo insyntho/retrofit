@@ -4,7 +4,8 @@ import math
 from collections.abc import Sequence
 from dataclasses import replace
 
-from retrofit.ml.features import extract_window_features
+from retrofit.curve.builder import build_curve
+from retrofit.ml.features import extract_curve_features
 from retrofit.ml.moe import REGIME_NAMES, ObjectMoE
 from retrofit.objects.base import Object
 from retrofit.objects.registry import default_objects
@@ -101,7 +102,7 @@ def discover(
     grid_size: int = 256,
     noise_std: float | None = None,
 ) -> DiscoveryResult:
-    """Run smooth trajectory scan, MoE proposal, Radau ODE fitting, and AICc ranking."""
+    """Run smooth trajectory scan, Curve+MoE proposal, Radau ODE fitting, and AICc ranking."""
     catalog = tuple(objects) if objects is not None else default_objects()
     if not catalog:
         raise ValueError("objects catalog must be non-empty")
@@ -112,13 +113,14 @@ def discover(
     ranked_names: list[str] | None = None
 
     if moe is not None:
-        curve, ctx = extract_window_features(scan)
+        curve_obj = build_curve(trace)
+        curve, ctx = extract_curve_features(curve_obj)
         ranked_global, regime_weights = moe.predict_ranked(curve, ctx)
         ranked_names = [name for name, _ in ranked_global]
 
         for alpha in scan.alphas:
-            a_curve, a_ctx = extract_window_features(
-                scan, tau_start=alpha.tau_start, tau_end=alpha.tau_end
+            a_curve, a_ctx = extract_curve_features(
+                curve_obj, tau_start=alpha.tau_start, tau_end=alpha.tau_end
             )
             a_ranked, a_regimes = moe.predict_ranked(a_curve, a_ctx)
             top_obj, top_prob = a_ranked[0]
