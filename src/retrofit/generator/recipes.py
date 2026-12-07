@@ -1,4 +1,4 @@
-"""Exact ODE recipes, special cases, ideal feature boxes, and hard negatives for all 11 Types."""
+"""Exact ODE recipes, special cases, ideal feature boxes, and hard negatives for all 10 Types."""
 
 import math
 from typing import Any
@@ -21,9 +21,8 @@ CONFUSABLE_NEIGHBORS: dict[ShapeType, tuple[ShapeType, ...]] = {
         ShapeType.BIEXPONENTIAL,
         ShapeType.LINEAR,
     ),
-    ShapeType.LOGISTIC: (ShapeType.GOMPERTZ, ShapeType.HILL, ShapeType.EXPONENTIAL),
-    ShapeType.GOMPERTZ: (ShapeType.LOGISTIC, ShapeType.HILL, ShapeType.MICHAELIS_MENTEN),
-    ShapeType.HILL: (ShapeType.LOGISTIC, ShapeType.GOMPERTZ, ShapeType.PULSE),
+    ShapeType.LOGISTIC: (ShapeType.HILL, ShapeType.EXPONENTIAL),
+    ShapeType.HILL: (ShapeType.LOGISTIC, ShapeType.PULSE),
     ShapeType.SQRT: (ShapeType.LOG, ShapeType.EXPONENTIAL, ShapeType.LINEAR),
     ShapeType.LOG: (ShapeType.SQRT, ShapeType.EXPONENTIAL, ShapeType.MICHAELIS_MENTEN),
     ShapeType.PULSE: (ShapeType.DAMPED_WAVE, ShapeType.BIEXPONENTIAL, ShapeType.LOGISTIC),
@@ -286,29 +285,6 @@ def sample_truth_recipe(
             "params": {"K": k_cap, "r": r, "t_inflect": t_inflect, "offset": base_off},
             "variant": variant,
             "raw_boxes": [(ShapeType.LOGISTIC, t_start, t_end, tau_inf)],
-        }
-
-    if shape_type is ShapeType.GOMPERTZ:
-        k_cap = float(rng.uniform(0.9, 2.2))
-        y0_frac = float(rng.uniform(0.01, 0.12))
-        t_inflect = float(rng.uniform(0.20, 0.65)) * span
-        r = math.log(-math.log(y0_frac)) / t_inflect
-        g_obs = k_cap * np.power(y0_frac, np.exp(-r * dt_obs))
-        g_den = k_cap * np.power(y0_frac, np.exp(-r * dt_den))
-        if rng.random() < 0.75:
-            variant = "asymmetric-growth"
-            y_obs, y_den = g_obs, g_den
-        else:
-            variant = "inverted-asymmetric"
-            y_obs = 0.05 + (k_cap - g_obs)
-            y_den = 0.05 + (k_cap - g_den)
-        t_start, t_end, tau_inf = _window_05_95(tau_dense, y_den)
-        return {
-            "y_obs": y_obs,
-            "y_dense": y_den,
-            "params": {"K": k_cap, "y0_frac": y0_frac, "r": r, "t_inflect": t_inflect},
-            "variant": variant,
-            "raw_boxes": [(ShapeType.GOMPERTZ, t_start, t_end, tau_inf)],
         }
 
     if shape_type is ShapeType.HILL:

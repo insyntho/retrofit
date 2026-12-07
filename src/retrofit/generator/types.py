@@ -33,7 +33,6 @@ VALID_SHAPE_TYPES: tuple[ShapeType, ...] = (
     ShapeType.BIEXPONENTIAL,
     ShapeType.MICHAELIS_MENTEN,
     ShapeType.LOGISTIC,
-    ShapeType.GOMPERTZ,
     ShapeType.HILL,
     ShapeType.SQRT,
     ShapeType.LOG,
