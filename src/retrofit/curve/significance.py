@@ -47,42 +47,7 @@ def default_device() -> torch.device:
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
-# ---------------------------------------------------------------- batched path pipeline
-
-
-def _talbot_batched(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-    """``geometry.talbot_aspect`` for a batch of heights y (B, n) over shared times x (n,).
-
-    Same objective, same convex derivative in b = log a, same bracket from the Manhattan
-    solution; fixed-iteration safeguarded bisection avoids GPU-CPU sync stalls inside loops.
-    """
-    dx = (x[1:] - x[:-1]).abs()
-    dy = (y[:, 1:] - y[:, :-1]).abs()
-    sx = float(dx.sum().item())
-    sy = dy.sum(dim=1)
-    ok = (sy > 0.0) & (sx > 0.0)
-    dx2, dy2 = dx * dx, dy * dy
-
-    def slope(b: torch.Tensor) -> torch.Tensor:
-        lo = dx2[None, :] * torch.exp(-b)[:, None]
-        hi = dy2 * torch.exp(b)[:, None]
-        length = torch.sqrt(lo + hi)
-        safe = torch.where(length > 0.0, length, torch.ones_like(length))
-        return torch.where(length > 0.0, (hi - lo) / (2.0 * safe), 0.0).sum(dim=1)
-
-    b0 = torch.log(torch.where(ok, sy, torch.ones_like(sy)) / (sx if sx > 0.0 else 1.0))
-    lo_b, hi_b = b0 - 4.0, b0 + 4.0
-    while bool((ok & (slope(lo_b) > 0.0)).any()):
-        lo_b = torch.where(ok & (slope(lo_b) > 0.0), lo_b - 4.0, lo_b)
-    while bool((ok & (slope(hi_b) < 0.0)).any()):
-        hi_b = torch.where(ok & (slope(hi_b) < 0.0), hi_b + 4.0, hi_b)
-    # 60 bisection steps shrink width 8.0 by 2^-60 < 1e-17 (< float64 eps) with zero sync stalls.
-    for _ in range(60):
-        mid = 0.5 * (lo_b + hi_b)
-        above = slope(mid) > 0.0
-        hi_b = torch.where(above, mid, hi_b)
-        lo_b = torch.where(above, lo_b, mid)
-    return torch.where(ok, torch.exp(0.5 * (lo_b + hi_b)), torch.ones_like(sy))
+# ---------------------------------------------------------------- batched B-spline evaluation
 
 
 def _deboor(t: torch.Tensor, c: torch.Tensor, k: int, q: torch.Tensor) -> torch.Tensor:
@@ -106,15 +71,6 @@ def _deboor(t: torch.Tensor, c: torch.Tensor, k: int, q: torch.Tensor) -> torch.
     return d[k]
 
 
-def _derivative(t: torch.Tensor, c: torch.Tensor, k: int) -> tuple[torch.Tensor, torch.Tensor]:
-    """Knots and coefficients of the derivative spline (as ``scipy`` BSpline.derivative)."""
-    n = c.shape[1]
-    dt = t[:, k + 1 : n + k] - t[:, 1:n]
-    safe = torch.where(dt > 0.0, dt, torch.ones_like(dt))
-    dc = torch.where(dt > 0.0, k * (c[:, 1:] - c[:, :-1]) / safe, 0.0)
-    return t[:, 1:-1].contiguous(), dc
-
-
 def _schoenberg_knots(bx: torch.Tensor, by: torch.Tensor, k: int) -> torch.Tensor:
     """Chord-length Greville clamped knots of ``pen.schoenberg_bspline_path``, per row."""
     b, n = bx.shape
@@ -136,79 +92,6 @@ def _schoenberg_knots(bx: torch.Tensor, by: torch.Tensor, k: int) -> torch.Tenso
         interior = q[:, :0]
     zeros = torch.zeros((b, k + 1), dtype=_DTYPE, device=bx.device)
     return torch.cat([zeros, interior, zeros + 1.0], dim=1).contiguous()
-
-
-def batched_bends(
-    tau: FloatArray,
-    heights: FloatArray | torch.Tensor,
-    tau_eval: FloatArray,
-    *,
-    degree: int,
-    refine: int,
-    banking: float | None = None,
-    device: torch.device | None = None,
-) -> torch.Tensor:
-    """|bend| (banked frame) of the app's B-spline path at the times ``tau_eval``."""
-    dev = device if device is not None else default_device()
-    x = torch.as_tensor(np.asarray(tau, dtype=np.float64), dtype=_DTYPE, device=dev)
-    y = torch.as_tensor(heights, dtype=_DTYPE, device=dev)
-    if y.ndim == 1:
-        y = y[None, :]
-    if banking is None:
-        a = _talbot_batched(x, y)
-    else:
-        a = torch.full((y.shape[0],), float(banking), dtype=_DTYPE, device=dev)
-    kx, ky = torch.rsqrt(a), torch.sqrt(a)
-
-    for _ in range(max(0, int(refine))):
-        x_new = torch.empty(2 * x.numel() - 1, dtype=_DTYPE, device=dev)
-        x_new[0::2] = x
-        x_new[1::2] = 0.5 * (x[:-1] + x[1:])
-        y_new = torch.empty((y.shape[0], 2 * y.shape[1] - 1), dtype=_DTYPE, device=dev)
-        y_new[:, 0::2] = y
-        y_new[:, 1::2] = 0.5 * (y[:, :-1] + y[:, 1:])
-        x, y = x_new, y_new
-
-    n = x.numel()
-    k = max(1, min(int(degree), n - 1))
-    rows = y.shape[0]
-    cx = x[None, :].expand(rows, n).contiguous()
-    knots = _schoenberg_knots(cx * kx[:, None], y * ky[:, None], k)
-
-    t1, c1 = _derivative(knots, cx, k)
-    target = torch.as_tensor(np.asarray(tau_eval, dtype=np.float64), dtype=_DTYPE, device=dev)
-    target = target[None, :].expand(rows, -1).contiguous()
-    greville = torch.stack(
-        [knots[:, i + 1 : i + k + 1].mean(dim=1) for i in range(n)], dim=1
-    ).contiguous()
-    j = (torch.searchsorted(cx, target, right=True) - 1).clamp(0, n - 2)
-    c0, c1_ = cx.gather(1, j), cx.gather(1, j + 1)
-    g0, g1 = greville.gather(1, j), greville.gather(1, j + 1)
-    q = (g0 + (target - c0) / (c1_ - c0) * (g1 - g0)).clamp(0.0, 1.0)
-    lo, hi = torch.zeros_like(q), torch.ones_like(q)
-    last = torch.full_like(q, torch.inf)
-    tol = 4.0 * _EPS
-    # 24 unrolled safeguarded Newton-bisection steps reach machine precision without GPU syncs.
-    for _ in range(24):
-        f = _deboor(knots, cx, k, q) - target
-        lo = torch.where(f < 0.0, q, lo)
-        hi = torch.where(f > 0.0, q, hi)
-        mid = 0.5 * (lo + hi)
-        newton = q - f / _deboor(t1, c1, k - 1, q)
-        done = (f == 0.0) | (mid <= lo) | (mid >= hi) | ((newton - q).abs() <= tol)
-        bad = ~torch.isfinite(newton) | (newton <= lo) | (newton >= hi) | (f.abs() > 0.5 * last)
-        last = f.abs()
-        q = torch.where(done, q, torch.where(bad, mid, newton))
-
-    t2, c2 = _derivative(t1, c1, k - 1)
-    u1_t, u1_c = _derivative(knots, y, k)
-    u2_t, u2_c = _derivative(u1_t, u1_c, k - 1)
-    x1 = kx[:, None] * _deboor(t1, c1, k - 1, q)
-    x2 = kx[:, None] * _deboor(t2, c2, k - 2, q) if k >= 2 else torch.zeros_like(q)
-    y1 = ky[:, None] * _deboor(u1_t, u1_c, k - 1, q)
-    y2 = ky[:, None] * _deboor(u2_t, u2_c, k - 2, q) if k >= 2 else torch.zeros_like(q)
-    speed = torch.hypot(x1, y1)
-    return ((x1 * y2 - y1 * x2) / (speed * speed * speed)).abs()
 
 
 # ---------------------------------------------------------------- batched 0th-derivative ruler
@@ -334,26 +217,6 @@ def _fit_null_line(trace: TraceData) -> tuple[FloatArray, FloatArray, FloatArray
     line = intercept + slope * tau_arr
     counts = np.maximum(1.0, np.sum(finite, axis=1).astype(np.float64))
     return line, finite, counts
-
-
-def null_heights(
-    trace: TraceData,
-    sigma: float,
-    n_sim: int,
-    *,
-    seed: int,
-    device: torch.device | None = None,
-) -> torch.Tensor:
-    """Mean heights (n_sim, n) of data simulated from the straight-line null, data frame."""
-    dev = device if device is not None else default_device()
-    line, finite, counts = _fit_null_line(trace)
-    gen = torch.Generator(device=dev)
-    gen.manual_seed(int(seed))
-    mask = torch.as_tensor(finite, device=dev)
-    noise = torch.randn((n_sim, *finite.shape), generator=gen, dtype=_DTYPE, device=dev)
-    sim = torch.as_tensor(line, dtype=_DTYPE, device=dev)[None, :, None] + sigma * noise
-    cnt_t = torch.as_tensor(counts, dtype=_DTYPE, device=dev)
-    return torch.where(mask[None], sim, 0.0).sum(dim=2) / cnt_t[None, :]
 
 
 # ---------------------------------------------------------------- ERL envelope
@@ -560,10 +423,9 @@ def corner_test_many(
 ) -> list[CornerTest]:
     """Batched GPU significance test for many curves at once.
 
-    Each item in ``items`` is a dict with keys ``trace``, ``ride``, ``sigma``, ``degree``,
-    ``refine``, ``seed``, and optional ``denoise`` (default ``True``) and ``banking``.
-    Grouping by observation count ``n`` lets ``batch_size`` curves x ``(n_sim + 1)`` rows run
-    in a single vectorized PyTorch pass on GPU.
+    Each item in ``items`` is a dict with keys ``trace``, ``ride``, ``sigma``, ``seed``, and
+    optional ``denoise`` (default ``True``) and ``banking``. Grouping by observation count ``n``
+    lets ``batch_size`` curves x ``(n_sim + 1)`` rows run in a single vectorized PyTorch pass.
     """
     if not items:
         return []
@@ -571,15 +433,14 @@ def corner_test_many(
     alphas_t = tuple(float(a) for a in alphas)
     results: list[CornerTest | None] = [None] * len(items)
 
-    # Group indices by (n_obs, degree, refine) so tensors stack cleanly without ragged padding.
-    groups: dict[tuple[int, int, int], list[int]] = {}
+    # Group indices by observation count n so tensors stack cleanly without ragged padding.
+    groups: dict[int, list[int]] = {}
     for idx, it in enumerate(items):
         n_obs = int(np.asarray(it["trace"].tau).size)
-        key = (n_obs, int(it["degree"]), int(it["refine"]))
-        groups.setdefault(key, []).append(idx)
+        groups.setdefault(n_obs, []).append(idx)
 
     s_rows = int(n_sim) + 1
-    for (n_obs, degree, refine), indices in groups.items():
+    for n_obs, indices in groups.items():
         for start in range(0, len(indices), batch_size):
             chunk_idx = indices[start : start + batch_size]
             g_cnt = len(chunk_idx)
@@ -635,26 +496,13 @@ def corner_test_many(
             x_t = torch.as_tensor(tau_np, dtype=_DTYPE, device=dev)[:, None, :].expand(
                 g_cnt, s_rows, n_obs
             )
-            y_t = heights_smooth
-
-            for _ in range(max(0, refine)):
-                n_cur = x_t.shape[2]
-                x_new = torch.empty((g_cnt, s_rows, 2 * n_cur - 1), dtype=_DTYPE, device=dev)
-                x_new[:, :, 0::2] = x_t
-                x_new[:, :, 1::2] = 0.5 * (x_t[:, :, :-1] + x_t[:, :, 1:])
-                y_new = torch.empty((g_cnt, s_rows, 2 * n_cur - 1), dtype=_DTYPE, device=dev)
-                y_new[:, :, 0::2] = y_t
-                y_new[:, :, 1::2] = 0.5 * (y_t[:, :, :-1] + y_t[:, :, 1:])
-                x_t, y_t = x_new, y_new
-
-            n_ctrl = x_t.shape[2]
-            bx_flat = (x_t * kx).reshape(g_cnt * s_rows, n_ctrl).contiguous()
-            by_flat = (y_t * ky).reshape(g_cnt * s_rows, n_ctrl).contiguous()
+            bx_flat = (x_t * kx).reshape(g_cnt * s_rows, n_obs).contiguous()
+            by_flat = (heights_smooth * ky).reshape(g_cnt * s_rows, n_obs).contiguous()
 
             f_stat, s_prop_t = _batched_multiscale_ruler(
                 bx_flat,
                 by_flat,
-                degree=degree,
+                degree=3,
                 n_groups=g_cnt,
                 rows_per_group=s_rows,
             )
@@ -695,8 +543,6 @@ def corner_test(
     ride: Ride,
     sigma: float,
     *,
-    degree: int,
-    refine: int,
     alphas: tuple[float, ...],
     n_sim: int,
     seed: int = 0,
@@ -711,8 +557,6 @@ def corner_test(
                 "trace": trace,
                 "ride": ride,
                 "sigma": sigma,
-                "degree": degree,
-                "refine": refine,
                 "seed": seed,
                 "denoise": denoise,
                 "banking": banking,
@@ -726,15 +570,11 @@ def corner_test(
 
 
 def corner_test_curve(curve: Any, **kwargs: Any) -> CornerTest:
-    """``corner_test`` for a built Curve (B-spline pen with a ride), with its own noise."""
-    if curve.ride is None:
-        raise ValueError("the curve has no ride (B-spline pen of degree >= 3 needed)")
+    """``corner_test`` for a built Curve, using its own noise estimate and banking frame."""
     return corner_test(
         curve.trace,
         curve.ride,
         curve.noise,
-        degree=curve.config.bspline_degree,
-        refine=curve.config.bspline_refine,
         denoise=curve.config.denoise,
         banking=curve.banking,
         **kwargs,
@@ -744,12 +584,10 @@ def corner_test_curve(curve: Any, **kwargs: Any) -> CornerTest:
 __all__ = [
     "CornerTest",
     "Envelope",
-    "batched_bends",
     "corner_test",
     "corner_test_curve",
     "corner_test_many",
     "default_device",
     "erl_envelope",
     "erl_envelope_torch",
-    "null_heights",
 ]

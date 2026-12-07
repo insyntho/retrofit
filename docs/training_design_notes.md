@@ -409,3 +409,36 @@ Each fixes one failure mode and breaks another: the max scan gives 0% pure-line 
 - **Taut string / TV denoising** (Rudin-Osher-Fatemi; Davies & Kovac 2001) solved through its dual box-constrained QP at lambda = sigma-hat sqrt(2 log n): 12 pieces per curve and knots inside a true box 86% of the time vs 95% chance. Without a proper lambda calibration and a knot-selection rule it fits noise; deferred as a design project, not a drop-in.
 
 **Conclusion:** the remaining error on single-curve benchmarks is the information budget (6-25 dots at up to 4.5% noise), not the test. Next evaluation milestone should include embedded/composite multi-regime curves where naive full-span strips cannot score high by saturation.
+
+## 12. Full A100 baseline (`75cbd45`), adaptive RDP + Schwarz BIC string, prefix/suffix ruler fix, and fossil cleanup (2026-12-07)
+
+**A100 Colab baseline (`75cbd45`, 1,000 cases × 5 versions = 5,000 rides, 1,999 null sims, 0 failures, 2.8 min, 5.9 ms/test):**
+
+- Raw `strip ≠ truth` (medians): `0.07` (clean, IoU `0.90`), `0.14` (0.5%, IoU `0.81`), `0.24` (2.5%, IoU `0.72`), `0.27` (4.5%, IoU `0.70`). Tested (`α = 0.05`): `0.07 / 0.13 / 0.21 / 0.27`; pure-linear false alarms `0% / 14% / 16% / 17%`; delayed-ramp hits `100% / 100% / 100% / 83%`.
+- Readings vs truth (`clean / 0.5% / 2.5% / 4.5%`): `swing = 0.98 / 0.96 / 0.93 / 0.93`, `ruler = 0.94 / 0.89 / 0.72 / 0.64`, `speed = 0.78 / 0.62 / 0.47 / 0.41`, `braking = 0.58 / 0.44 / 0.35 / 0.28`, `side_force = 0.80 / 0.63 / 0.44 / 0.43`, `heat = 0.18 / 0.15 / 0.08 / 0.08`.
+- **Two bottlenecks exposed by the full JSON:**
+  1. **Noisy U-shape in dot count:** clean dots converged monotonically (`0.14 → 0.07 → 0.04 → 0.02` from 5–9 to 20–25 dots), but noisy dots *reversed* at 20–25 dots (`0.24` raw at 0.5% noise, `0.31` at 2.5%), while `hot_fraction` inflated from `0.65` (clean) to `0.88` (2.5–4.5% noise).
+  2. **Root causes:** (a) placing a Schoenberg B-spline control point at *every* dot gave 20–25 noisy dots 20–25 degrees of freedom to wiggle (and shrank clean curves inward); (b) `ruler_profile_on_grid` started end-peeling at an arbitrary `w_min = L/32` and divided by `span_l^2` (28× amplification vs `W_foot = L/6`) before `maximum.accumulate`, latching tiny endpoint wiggles hot across the whole curve.
+
+**Built (zero magic constants):**
+
+1. **Adaptive RDP + bounded WLS cubic B-spline (`pen.py`, `fit_adaptive_bspline`):**
+   - Order interior timestamps via parameter-free greedy vertical Ramer–Douglas–Peucker on the Whittaker-smoothed guide `y_guide` (collapsing close/redundant noisy dots to the back of the order).
+   - For each nested knot subset $V_m$ ($m = 2 \dots n$), fit the banked cubic B-spline control points to *all* raw observations by convex range-bounded WLS (`scipy.optimize.lsq_linear` on `[min(u), max(u)]`) so zero measurements are discarded and the B-spline convex-hull property guarantees zero Gibbs ringing (`ceiling_violation <= 0` even on step jumps).
+   - Select $m^*$ by exact **Schwarz BIC** ($\text{RSS}_w / \hat\sigma^2 + m \ln n$, Schwarz 1978, *Ann. Statist.* 6:461; GeDS spirit, Kaishev et al. 2015), degree-elevating $m \in \{2, 3\}$ identically to cubic ($k = 3$).
+   - Fixed a float64 ULP tie-break in `estimate_noise` on uniform grids so unit rescaling (`t * 3600`, `y * 1000`) is invariant to `1e-12` everywhere.
+2. **Exact prefix/suffix ruler (`ride.py`, `ruler_profile_on_grid`):**
+   - Removed the arbitrary `w_min = L/32` constant and `span_l^2` blow-up; `e_left = cummax(_tls(0, s))`, `e_right = rev_cummax(_tls(s, L))`, `e_hinge` at Chebyshev foot `W_foot = L/6`, all directly in physical arena length units against the exact 45° arch cut.
+3. **Complete fossil removal across `src/retrofit/curve/` and `src/retrofit/eval/`:**
+   - Removed `PenKind`, `fillet_path`, `pchip_path`, `build_pen_path`, and `bspline_refine` midpoint refinement (`pen.py`, `builder.py`).
+   - Removed broken hardcoded `detect_smoothness_class` and redundant 3-spline `compute_scale_bend` (`geometry.py`, `builder.py`).
+   - Removed v1 `heat` and `step_err` bookkeeping (`ride.py`, `builder.py`, `ride_accuracy.py`, `ride_accuracy_colab.ipynb`, `measure_channel_stability.py`).
+   - Removed v2 dead GPU corner-test code `batched_bends`, `_talbot_batched`, `_derivative`, `null_heights`, and `refine`/`degree` plumbing (`significance.py`).
+   - Eliminated duplicate B-spline construction in `build_curve`: one exact cubic B-spline is built once and shared by arc-length lenses and `ride_path`.
+   - Replaced the arbitrary `0.25` noise clip in `estimate_noise` with Popoviciu's exact `[0, 1]` SD bound `0.5`.
+
+**Local verification (100 cases, raw strip before GPU noise test):**
+- `strip ≠ truth` (`IoU`): clean **`0.018` (`0.973`)**, 0.5% **`0.036` (`0.946`)**, 2.5% **`0.101` (`0.855`)**, 4.5% **`0.121` (`0.839`)**; `RMSE = 0.0033 / 0.0052 / 0.0209 / 0.0350`.
+- Full-ride physics readings at 4.5% noise (30 cases): `speed` `0.33 → 0.64`, `braking` `0.11 → 0.55`, `side_force` `0.42 → 0.70`, `swing` `0.88 → 0.94`.
+- Zero Gibbs overshoot across 60 positive + negative/step-jump generator traces (`max_peak_overshoot = -1.1e-16`, `max_undershoot = -3.5e-18`).
+

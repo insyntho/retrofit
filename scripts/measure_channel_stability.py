@@ -22,7 +22,7 @@ CH = [
     "log_rate",
     "log_bend",
 ]
-RIDE_CH = ["speed", "braking", "side_force", "swing", "heat"]
+RIDE_CH = ["speed", "braking", "side_force", "swing", "ruler"]
 cfg = CurveConfig()
 rng = np.random.default_rng(1)
 grid = np.linspace(0.02, 0.98, 200)

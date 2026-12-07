@@ -8,13 +8,11 @@ from retrofit.curve.builder import (
     extract_window_summary,
 )
 from retrofit.curve.pen import (
-    PenKind,
-    build_pen_path,
     check_flank_ceiling,
     estimate_noise,
-    fillet_path,
-    pchip_path,
+    fit_adaptive_bspline,
     schoenberg_bspline_path,
+    whittaker_smoother,
 )
 from retrofit.curve.ride import ExactPath, Ride, ride_path
 
@@ -23,15 +21,13 @@ __all__ = [
     "Curve",
     "CurveConfig",
     "ExactPath",
-    "PenKind",
     "Ride",
     "build_curve",
-    "build_pen_path",
     "check_flank_ceiling",
     "estimate_noise",
     "extract_window_summary",
-    "fillet_path",
-    "pchip_path",
+    "fit_adaptive_bspline",
     "ride_path",
     "schoenberg_bspline_path",
+    "whittaker_smoother",
 ]

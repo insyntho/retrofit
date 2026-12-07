@@ -7,7 +7,6 @@ import numpy as np
 from scipy.optimize import brentq
 from scipy.signal import lombscargle
 
-from retrofit.curve.pen import PenKind, build_pen_path
 from retrofit.types import FloatArray, TraceData
 
 
@@ -273,64 +272,6 @@ def compute_extrema_persistence(
     peaks.sort(key=lambda item: (-item["prominence"], -item["height"]))
     troughs.sort(key=lambda item: (-item["prominence"], item["height"]))
     return tuple(peaks), tuple(troughs)
-
-
-def detect_smoothness_class(
-    tau_obs: FloatArray,
-    u_obs: FloatArray,
-    noise_est: float,
-    bend: FloatArray,
-    bend_rate: FloatArray,
-) -> str:
-    """Classify empirical continuity signature (C-1 value jump, C0 kink, C1 elbow, or C-inf)."""
-    if tau_obs.size >= 4:
-        dt = np.diff(tau_obs)
-        du = np.diff(u_obs)
-        jump_thresh = max(6.0 * noise_est, 0.22)
-        for i in range(du.size):
-            if abs(float(du[i])) >= jump_thresh and float(dt[i]) <= 0.08:
-                left_flat = i == 0 or abs(float(du[i - 1])) <= 0.35 * abs(float(du[i]))
-                right_flat = i == du.size - 1 or abs(float(du[i + 1])) <= 0.35 * abs(float(du[i]))
-                if left_flat and right_flat:
-                    return "C-1"
-
-        slopes = du / np.maximum(dt, 1e-6)
-        max_jump = float(np.max(np.abs(np.diff(slopes))))
-        if (
-            max_jump >= max(8.0, 200.0 * noise_est)
-            and float(np.max(np.abs(bend))) >= 30.0
-            and float(np.max(np.abs(bend_rate))) > 500.0
-        ):
-            return "C0"
-
-    if float(np.max(np.abs(bend_rate))) >= 2500.0 and float(np.max(np.abs(bend))) < 80.0:
-        return "C1"
-    return "C-inf"
-
-
-def compute_scale_bend(
-    tau_obs: FloatArray,
-    u_obs: FloatArray,
-    tau_ref: FloatArray,
-    *,
-    n_arc: int = 128,
-) -> dict[str, FloatArray]:
-    """Compute Schoenberg B-spline curvature across 3 rounding scales mapped onto tau_ref."""
-    scales = (("fine", 2), ("medium", 1), ("coarse", 0))
-    out: dict[str, FloatArray] = {}
-    for name, ref in scales:
-        tf, uf = build_pen_path(
-            tau_obs,
-            u_obs,
-            pen=PenKind.BSPLINE,
-            degree=3,
-            refine=ref,
-            n_fine=max(256, n_arc * 2),
-        )
-        _, ds_sc, _, ts, us = resample_arc_length(tf, uf, n_arc=n_arc)
-        fren = compute_frenet(ts, us, ds_sc)
-        out[name] = np.interp(tau_ref, ts, fren["bend"])
-    return out
 
 
 def compute_spectrum(tau_obs: FloatArray, u_obs: FloatArray) -> dict[str, float]:

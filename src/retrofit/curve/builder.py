@@ -1,4 +1,15 @@
-"""Canonical Curve container, PARAMETER_GLOSSARY, build_curve, and window descriptor extraction."""
+"""Canonical Curve container, PARAMETER_GLOSSARY, build_curve, and window descriptor extraction.
+
+End-to-end string + Tracer construction for one normalized trace:
+1. Estimate observation noise ``sigma`` (exact replicate SD, or uneven-grid local polynomial MAD).
+2. Compute Talbot arc-length banking ``a`` so the arena has unit area and shortest curve length.
+3. Build ONE C^2 cubic B-spline ``(spl_x, spl_y)`` in the banked arena:
+   - ``denoise=True`` (default): Whittaker guide -> greedy vertical RDP knot order -> WLS cubic
+     B-spline refit to *all* raw dots, selecting control-point count by exact Schwarz BIC.
+   - ``denoise=False`` (stage-1 truth): direct clamped Schoenberg cubic B-spline on all dots.
+4. Ride the exact polynomial pieces once with ``ride_path`` to obtain ``speed``, ``braking``,
+   ``side_force``, cable-car ``swing``, and the 0th-derivative ``ruler`` feature strip.
+"""
 
 import math
 from dataclasses import dataclass, replace
@@ -12,18 +23,15 @@ from retrofit.curve.geometry import (
     compute_log_lens,
     compute_observation_overlay,
     compute_phase_lens,
-    compute_scale_bend,
     compute_signature,
     compute_spectrum,
-    detect_smoothness_class,
     resample_arc_length,
     talbot_aspect,
 )
 from retrofit.curve.pen import (
-    PenKind,
-    build_pen_path,
     check_flank_ceiling,
     estimate_noise,
+    fit_adaptive_bspline,
     schoenberg_bspline_path,
     whittaker_smoother,
 )
@@ -51,16 +59,14 @@ PARAMETER_GLOSSARY: dict[str, str] = {
     "bend": "Signed geometric curvature kappa = d(heading)/ds.",
     "inflection": "Normalized time where bend crosses zero cleanly between sustained lobes.",
     "bend-rate": "Spatial derivative d(bend)/ds measuring how abruptly corners tighten.",
-    "smoothness": "Empirical continuity class: C-1 (jump), C0 (kink), C1 (elbow), or C-inf.",
-    "ride": "Grid-free Tracer ride on the exact B-spline; breadcrumbs from Gustafsson steps.",
+    "ride": "Grid-free Tracer ride on the exact cubic B-spline; breadcrumbs from Gustafsson steps.",
     "speed": "Tracer speed (cruise units); brakes before bends sharper than the arena unit.",
     "ride-time": "Tracer clock: elapsed time integral of ds / speed.",
     "braking": "Front view (train): tangential load d(speed^2 / 2)/ds, fraction of grip.",
     "side-force": "Front view (train): lateral load speed^2 * bend, fraction of grip (sway ~ it).",
     "swing": "Bottom view (cable car): hanging cabin angle, grip units (lean plus wobble).",
-    "ruler": "0th-derivative orthogonal Total-Least-Squares straight-ruler deviation along s.",
-    "heat": "Breadcrumb density the step controller asks for; mean 1 over the ride. Segments: "
-    "features where a straight ruler fails to fit the curve (0th-derivative TLS ruler).",
+    "ruler": "0th-derivative orthogonal Total-Least-Squares straight-ruler deviation along s "
+    "and the feature segments where it exceeds the unit-arena 45-degree arch cut.",
     "phase": "Phase portrait trajectory (height, slope) eliminating explicit time.",
     "phase-area": "Signed loop area enclosed in phase space (zero for 1-state autonomous ODEs).",
     "log-curve": "Log-space trajectory (time, ln(height)) straightening exponentials.",
@@ -70,7 +76,6 @@ PARAMETER_GLOSSARY: dict[str, str] = {
     "skew": "Depth-3 Chen iterated integrals and normalized bulge center location.",
     "peak": "Local maxima along height ranked by topological prominence.",
     "prominence": "0D persistent homology vertical separation between extremum and merging saddle.",
-    "scale-bend": "Curvature Scale Space across fine, medium, and coarse B-spline rounding.",
     "spectrum": "Lomb-Scargle periodogram power and cycle count on irregular timestamps.",
     "sample": "Raw observation anchors, residuals, unmeasured gaps, and replicate corridors.",
     "residual": "Signed vertical difference observed_height - curve_height at measured dots.",
@@ -82,11 +87,8 @@ PARAMETER_GLOSSARY: dict[str, str] = {
 
 @dataclass(frozen=True, slots=True)
 class CurveConfig:
-    """Configuration controlling the path builder (the Tracer has no free constants)."""
+    """Configuration controlling the string builder (zero free physics or threshold constants)."""
 
-    pen: PenKind = PenKind.BSPLINE
-    bspline_degree: int = 3
-    bspline_refine: int = 0
     denoise: bool = True
     n_fine: int = 512
     n_arc: int = 128
@@ -97,10 +99,10 @@ class Curve:
     """Complete shape-first path representation of a normalized time-series trace."""
 
     trace: TraceData
-    pen: PenKind
     config: CurveConfig
     ceiling_violation: float
     banking: float
+    control_count: int
 
     # Length & arc parameterization
     length: float
@@ -120,12 +122,11 @@ class Curve:
     bend: FloatArray
     bend_rate: FloatArray
     inflections: tuple[float, ...]
-    smoothness: str
 
-    # Tracer ride (breadcrumbs; None when the path is only C1 and has no continuous bend)
-    ride: Ride | None
+    # Exact Tracer ride (breadcrumbs on the cubic B-spline)
+    ride: Ride
 
-    # Phase, log, signature, topology, scale-space, spectrum
+    # Phase, log, signature, topology, spectrum
     phase_area: float
     log_curve: FloatArray
     log_rate: FloatArray
@@ -133,7 +134,6 @@ class Curve:
     signature: dict[str, float]
     peaks: tuple[dict[str, float], ...]
     troughs: tuple[dict[str, float], ...]
-    scale_bend: dict[str, FloatArray]
     spectrum: dict[str, float]
 
     # Observation overlay
@@ -156,12 +156,13 @@ class Curve:
     def to_dict(self, *, include_series: bool = False) -> dict[str, Any]:
         """Serialize Curve metadata, full-curve descriptors, and optional dense series."""
         out: dict[str, Any] = {
-            "pen": str(self.pen),
             "ceiling-violation": round(self.ceiling_violation, 6),
             "banking": round(self.banking, 6),
+            "control-count": self.control_count,
             "summary": self.summary_dict(),
         }
         if include_series:
+            rd = self.ride
             out["series"] = {
                 "time": [round(float(x), 5) for x in self.time],
                 "height": [round(float(x), 5) for x in self.height],
@@ -174,10 +175,7 @@ class Curve:
                 "gap": [round(float(x), 5) for x in self.gap],
                 "corridor-low": [round(float(x), 5) for x in self.corridor_low],
                 "corridor-high": [round(float(x), 5) for x in self.corridor_high],
-            }
-            if self.ride is not None:
-                rd = self.ride
-                out["series"]["ride"] = {
+                "ride": {
                     "time": [round(float(x), 5) for x in rd.time],
                     "height": [round(float(x), 5) for x in rd.height],
                     "speed": [round(float(x), 4) for x in rd.speed],
@@ -185,39 +183,57 @@ class Curve:
                     "side-force": [round(float(x), 4) for x in rd.side_force],
                     "swing": [round(float(x), 4) for x in rd.swing],
                     "ride-time": [round(float(x), 4) for x in rd.ride_time],
-                    "heat": [round(float(x), 4) for x in rd.heat],
                     "ruler": [round(float(x), 5) for x in rd.ruler],
-                }
+                },
+            }
         return out
 
 
 def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve:
     """Build a complete shape-first geometric Curve object from a TraceData table."""
     cfg = config if config is not None else CurveConfig()
+
+    # Step 1: Data-driven observation noise estimate (exact replicate SD or local polynomial MAD).
     noise = estimate_noise(trace.tau, trace.u_mean, replicate_var=trace.replicate_var)
 
+    # Step 2: Banked frame + single C^2 cubic B-spline string.
     if cfg.denoise:
         y_raw_2d = np.atleast_2d(np.asarray(trace.y_raw, dtype=np.float64).T).T
-        counts = np.maximum(1, np.sum(np.isfinite(y_raw_2d), axis=1))
-        u_ctrl, _ = whittaker_smoother(trace.tau, trace.u_mean, noise, counts=counts)
+        counts = np.maximum(1.0, np.sum(np.isfinite(y_raw_2d), axis=1).astype(np.float64))
+        u_guide, _ = whittaker_smoother(trace.tau, trace.u_mean, noise, counts=counts)
+        banking = talbot_aspect(trace.tau, u_guide)
+        kx, ky = 1.0 / math.sqrt(banking), math.sqrt(banking)
+        spl_x, spl_y, tau_ctrl, u_ctrl = fit_adaptive_bspline(
+            trace.tau,
+            trace.u_mean,
+            noise,
+            kx=kx,
+            ky=ky,
+            counts=counts,
+            y_guide=u_guide,
+        )
     else:
-        u_ctrl = trace.u_mean
+        banking = talbot_aspect(trace.tau, trace.u_mean)
+        kx, ky = 1.0 / math.sqrt(banking), math.sqrt(banking)
+        tau_ctrl, u_ctrl = trace.tau, trace.u_mean
+        spl_x, spl_y = schoenberg_bspline_path(
+            tau_ctrl * kx,
+            u_ctrl * ky,
+            degree=3,
+            n_fine=cfg.n_fine,
+            return_splines=True,
+        )
 
-    # Geometry lives in the arc-length banked frame (same area, shortest denoised line); time and
-    # height are reported back in the normalized frame so windows keep their meaning.
-    banking = talbot_aspect(trace.tau, u_ctrl)
-    kx, ky = 1.0 / math.sqrt(banking), math.sqrt(banking)
-    bx, by = trace.tau * kx, u_ctrl * ky
+    # Step 3: Evaluate that same spline once on a dense parameter grid for arc-length lenses.
+    qf = np.linspace(0.0, 1.0, cfg.n_fine, dtype=np.float64)
+    x_fine = np.asarray(spl_x(qf), dtype=np.float64)
+    x_fine[0] = float(tau_ctrl[0] * kx)
+    x_fine[-1] = float(tau_ctrl[-1] * kx)
+    y_fine = np.maximum(np.asarray(spl_y(qf), dtype=np.float64), 0.0)
+    if not np.all(np.diff(x_fine) > 0.0):
+        raise ValueError("Cubic B-spline produced non-monotonic time coordinate")
 
-    x_fine, y_fine = build_pen_path(
-        bx,
-        by,
-        pen=cfg.pen,
-        degree=cfg.bspline_degree,
-        refine=cfg.bspline_refine,
-        n_fine=cfg.n_fine,
-    )
-    ceiling_viol = check_flank_ceiling(trace.tau, u_ctrl, x_fine / kx, y_fine / ky)
+    ceiling_viol = check_flank_ceiling(trace.tau, trace.u_mean, x_fine / kx, y_fine / ky)
     length, ds, distance, x_s, y_s = resample_arc_length(x_fine, y_fine, n_arc=cfg.n_arc)
     tau_s, u_s = x_s / kx, y_s / ky
     progress = distance / length
@@ -226,40 +242,24 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
     # Slope is reported as d(height)/d(time) in the normalized frame: dy/dx = a * du/dtau.
     fren["slope"] = fren["slope"] / banking
     fren["inflections"] = tuple(float(v) / kx for v in fren["inflections"])
-    ride = None
-    if cfg.pen == PenKind.BSPLINE and cfg.bspline_degree >= 3:
-        spl_x, spl_y = schoenberg_bspline_path(
-            bx,
-            by,
-            degree=cfg.bspline_degree,
-            refine=cfg.bspline_refine,
-            n_fine=cfg.n_fine,
-            return_splines=True,
-        )
-        if int(spl_x.k) >= 3:
-            raw = ride_path(ExactPath(spl_x, spl_y))
-            ride = replace(raw, time=raw.time / kx, height=raw.height / ky)
+
+    # Step 4: Ride the exact polynomial pieces once with the physical Tracer.
+    raw_ride = ride_path(ExactPath(spl_x, spl_y))
+    ride = replace(raw_ride, time=raw_ride.time / kx, height=raw_ride.height / ky)
+
     log_data = compute_log_lens(tau_s, u_s, fren["slope"])
     sig = compute_signature(tau_s, u_s)
     phase_area = compute_phase_lens(u_s, fren["slope"])
     peaks, troughs = compute_extrema_persistence(tau_s, u_s)
-    smoothness = detect_smoothness_class(
-        trace.tau,
-        trace.u_mean,
-        noise,
-        fren["bend"],
-        fren["bend_rate"],
-    )
-    scale_bend = compute_scale_bend(bx, by, x_s, n_arc=cfg.n_arc)
     spectrum = compute_spectrum(trace.tau, trace.u_mean)
     overlay = compute_observation_overlay(trace, tau_s, u_s, distance)
 
     return Curve(
         trace=trace,
-        pen=cfg.pen,
         config=cfg,
         ceiling_violation=float(ceiling_viol),
         banking=banking,
+        control_count=int(tau_ctrl.size),
         length=length,
         ds=ds,
         distance=distance,
@@ -275,7 +275,6 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
         bend=fren["bend"],
         bend_rate=fren["bend_rate"],
         inflections=fren["inflections"],
-        smoothness=smoothness,
         ride=ride,
         phase_area=phase_area,
         log_curve=log_data["log_curve"],
@@ -284,7 +283,6 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
         signature=sig,
         peaks=peaks,
         troughs=troughs,
-        scale_bend=scale_bend,
         spectrum=spectrum,
         noise=noise,
         sample_time=overlay["sample_time"],
@@ -301,7 +299,7 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
 
 
 def extract_window_summary(curve: Curve, time_start: float, time_end: float) -> dict[str, Any]:
-    """Compute all 17 curve-definition summary parameters on [time_start, time_end]."""
+    """Compute geometric and Tracer summary descriptors on ``[time_start, time_end]``."""
     t0 = float(min(time_start, time_end))
     t1 = float(max(time_start, time_end))
     mask = (curve.time >= t0 - 1e-9) & (curve.time <= t1 + 1e-9)
@@ -405,7 +403,6 @@ def extract_window_summary(curve: Curve, time_start: float, time_end: float) -> 
         },
         "bend-rate": {
             "max": round(float(np.max(np.abs(brw))), 4),
-            "smoothness": curve.smoothness,
         },
         **ride_blocks,
         "phase": {
@@ -426,11 +423,6 @@ def extract_window_summary(curve: Curve, time_start: float, time_end: float) -> 
             "peak-count": len(peaks),
             "trough-count": len(troughs),
         },
-        "scale-bend": {
-            "fine": round(float(np.max(np.abs(curve.scale_bend["fine"][i0 : i1 + 1]))), 4),
-            "medium": round(float(np.max(np.abs(curve.scale_bend["medium"][i0 : i1 + 1]))), 4),
-            "coarse": round(float(np.max(np.abs(curve.scale_bend["coarse"][i0 : i1 + 1]))), 4),
-        },
         "spectrum": {
             "power": round(float(curve.spectrum["power"]), 4),
             "cycles": round(float(curve.spectrum["cycles"]), 4),
@@ -445,10 +437,8 @@ def extract_window_summary(curve: Curve, time_start: float, time_end: float) -> 
     }
 
 
-def _ride_window_blocks(ride: Ride | None, t0: float, t1: float) -> dict[str, Any]:
-    """Tracer readings over the breadcrumbs whose time lies in [t0, t1] (empty without a ride)."""
-    if ride is None:
-        return {}
+def _ride_window_blocks(ride: Ride, t0: float, t1: float) -> dict[str, Any]:
+    """Tracer readings over the breadcrumbs whose time lies in ``[t0, t1]``."""
     idx = np.flatnonzero((ride.time >= t0 - 1e-9) & (ride.time <= t1 + 1e-9))
     if idx.size == 0:
         idx = np.array([int(np.argmin(np.abs(ride.time - 0.5 * (t0 + t1))))])
@@ -457,7 +447,6 @@ def _ride_window_blocks(ride: Ride | None, t0: float, t1: float) -> dict[str, An
     bkw = ride.braking[idx]
     sfw = ride.side_force[idx]
     swg = ride.swing[idx]
-    htw = ride.heat[idx]
     rlw = ride.ruler[idx]
     return {
         "speed": {
@@ -480,10 +469,6 @@ def _ride_window_blocks(ride: Ride | None, t0: float, t1: float) -> dict[str, An
         "ruler": {
             "peak": round(float(np.max(rlw)), 5),
             "peak-time": round(float(tw[int(np.argmax(rlw))]), 5),
-        },
-        "heat": {
-            "peak": round(float(np.max(htw)), 4),
-            "peak-time": round(float(tw[int(np.argmax(htw))]), 5),
             "ride-time": round(float(ride.ride_time[idx[-1]] - ride.ride_time[idx[0]]), 4),
             "segments": [
                 [round(max(a, t0), 5), round(min(b, t1), 5)]

@@ -46,33 +46,25 @@ Before any geometry, the plot gets an aspect ratio. The source is Talbot, Gerth 
 
 ## 3. The string (the path)
 
-**What it is:** a parametric cubic B-spline (x(q), y(q)), q ∈ [0, 1], in the banked frame. It is built by `schoenberg_bspline_path` (`src/retrofit/curve/pen.py`).
+**What it is:** one parametric $C^2$ cubic B-spline $(x(q), y(q))$, $q \in [0, 1]$, in the banked frame, built in [`src/retrofit/curve/pen.py`](../src/retrofit/curve/pen.py).
 
-**We never work on the dots themselves.** Everything downstream - banking, the ride, the readings, the ruler strip, the noise test - is computed on this string, i.e. on the path the builder constructs from the dots. The dots enter only as the string's control data and through the noise estimate σ̂. Even the `truth` version of the accuracy eval is a string: the same builder run on 128 dense samples of the true curve, not the analytic curve.
+**We never work on the dots themselves.** Everything downstream — banking, the ride, the readings, the ruler strip, the noise test — is computed on this string. The dots enter only as data to fit the string and through the noise estimate $\hat\sigma$. Even the `truth` version of the accuracy eval is a string: `schoenberg_bspline_path` run on 128 dense samples of the true curve (`denoise = False`).
 
-**Construction, exactly:**
+**Construction, step by step (`denoise = True`, default):**
 
-0. **Denoising** (`denoise = True` by default): the dot heights pass through the noise-aware Whittaker smoother (§7.3) before the string is built, and the banking is computed from the denoised dots too. The raw dots are kept in the trace for the noise estimate and for the reported residuals.
-1. **No midpoint refinement by default** (`bspline_refine = 0`; the option inserts the midpoint between every pair of neighbouring dots). Refinement put a small curvature ripple at every dot, which the Tracer read as spurious features.
-2. **Control points = those points.** The spline does **not** pass through the dots. It follows their polygon, like a Bézier curve follows its handles.
-3. **Parameter q** = chord length along the control polygon, normalized to [0, 1].
-4. **Knots:** clamped, with the interior knots at the Greville points (each knot is the average of k consecutive chord parameters).
-5. **Degree** k = 3.
+1. **Linear smoothing guide (`whittaker_smoother`):** smooth the dot heights with the noise-aware cubic-roughness Whittaker/Wahba smoother (§7.3) so single-dot noise spikes don't hijack knot ordering. Banking is computed from this guide via `talbot_aspect`.
+2. **Greedy vertical Ramer–Douglas–Peucker (RDP) knot order:** starting from the two endpoints, insert interior timestamps one by one by largest vertical deviation from the current piecewise-linear chord, yielding nested vertex sets $V_2 \subset V_3 \subset \dots \subset V_n$ with zero free constants. Redundant/close noisy dots fall to the end of the order.
+3. **Weighted least-squares cubic B-spline fit to *all* raw observations (`fit_adaptive_bspline`):** for each $V_m$, build chord-length Greville knots in the banked frame and fit the vertical B-spline control points to *every* raw measurement via WLS (full column rank by Schoenberg–Whitney since every knot timestamp is an observed timestamp).
+4. **Zero-constant model selection (Schwarz BIC):** choose $m^*$ minimizing exact Schwarz BIC, $\text{RSS}_w / \hat\sigma^2 + m \ln n$ (Schwarz 1978, *Ann. Statist.* 6:461; GeDS spirit, [Kaishev et al. 2015](https://openaccess.city.ac.uk/id/eprint/12418/1/Kaishev%20et%20al.%20%282015%29%20GeDS.pdf)). When $\hat\sigma = 0$ (exact noiseless data), pick the smallest $m$ that fits to machine precision.
+5. **Exact cubic elevation:** if $m^* = 2$ (straight line) or $m^* = 3$ (quadratic Bézier), degree-elevate identically to 4 cubic control points so `ExactPath` always rides a $C^2$ cubic spline with zero approximation error.
 
-This is the Schoenberg **variation-diminishing** spline construction (each coefficient is a data value at a Greville point). See [Gonska, Woźnicka & Zeilfelder](https://www.math.ubbcluj.ro/~mathjour/fulltext/2010-1/gonska-woznicka-zeilfelder.pdf) for the operator and its linear-reproduction property. On B-spline curves following their control polygon via the convex-hull property, see [Kaishev et al. 2015](https://openaccess.city.ac.uk/id/eprint/12418/1/Kaishev%20et%20al.%20%282015%29%20GeDS.pdf).
+**Why this replaced placing a Schoenberg control point at every dot:**
+- Placing a Schoenberg control point at every dot shrank clean curves inward (`RMSE ≈ 0.013–0.025`) and gave 20–25 noisy dots 20–25 degrees of freedom to wiggle — causing noisy 20–25 dot curves to score *worse* than 10–14 dots.
+- Selecting ~4–7 geometric knots by RDP + Schwarz BIC while fitting those control points to *all* raw dots averages noise down as dot count grows, straightens out noisy flat/linear stretches, and preserves sharp knees.
+- **No invented wiggles and strictly increasing time:** every curve stays inside the convex hull of its fitted control polygon (`ceiling_violation <= 0`) and never runs backwards in time.
+- **Exact geometry (`ExactPath` in `src/retrofit/curve/ride.py`):** every knot span is an exact cubic polynomial; heading, bend, bend-rate, bend extrema (degree $4k - 6$), and $|\text{bend}| = 1$ speed-cap switches (degree $6k - 6$) are evaluated analytically.
 
-**Why this string:**
-
-- **No invented wiggles.** It stays inside the convex hull of the dots and doesn't add peaks the dots don't show. An interpolating spline through 6 noisy dots would overshoot.
-- **It never runs backwards in time**, because the control times are strictly increasing.
-- **It's exact.** On every knot span each coordinate is a cubic polynomial. Heading, bend and the bend's rate of change come straight from those polynomials, so nothing is ever sampled on a grid.
-- **Exact-geometry helper** (`ExactPath` in `src/retrofit/curve/ride.py`): it evaluates any piece at any q. It also finds as exact polynomial roots:
-  - every bend extremum (degree 4k − 6 per piece);
-  - every point where |bend| crosses a level (degree 6k − 6 per piece).
-
-**The "straightened string":** pull the string from the right end until it's straight. Position along it is **arc length** s (distance travelled). Every strip in this document lives on that axis.
-
-**Known weakness:** with refinement on, the spline puts a small curvature ripple at every dot, which was suspected of inventing small corners. It is off by default now; turning it off halved the number of segments. The remaining weakness is the one shared by every stage below: the string is a fair summary of 6-25 dots, and nothing downstream can recover information the dots never carried.
+**The "straightened string":** pull the string from the right end until it's straight. Position along it is **arc length** $s$ (distance travelled). Every strip in this document lives on that axis.
 
 ## 4. The trajectory (the ride)
 
@@ -174,12 +166,10 @@ The drawn curve lies in the X–Y plane (x = time, y = height). Each "car" is th
 | `braking`, `side_force` | a_T and a_N, as fractions of grip (train) |
 | `swing` | cable-car cabin angle |
 | `ride_time` | the Tracer's clock, ∫ ds / v |
-| `heat` | breadcrumb density (§7.1) |
-| `hot` / `hot_segments()` / `hot_windows()` | the hot strip (§7.2) as arc-length or time intervals |
+| `ruler` | 0th-derivative orthogonal TLS ruler deviation along arc length $s$ (§7.3) |
+| `hot` / `hot_segments()` / `hot_windows()` | the ruler strip (§7.3) as arc-length or time intervals |
 
-Fillet and PCHIP pens (C¹ only, no continuous bend) get no ride.
-
-## 7. The heat-map idea (the owner's) and how it's implemented
+## 7. The feature strip (the owner's idea) and how it's implemented
 
 **The idea, in the owner's words, roughly:** the heat map is *not* a 2-D image. After the ride, pull the string straight from the right end. The heat is then a **1-D strip** along it:
 
@@ -215,7 +205,7 @@ Fillet and PCHIP pens (C¹ only, no continuous bend) get no ride.
 
 - **Idea:** a feature is an episode that a single straight line cannot explain within the noise (with back-to-back opposite lobes of an S kept together across their shared inflection). In English a bend is "not straight"; the calculus translation is **not** pointwise |κ| > 1.
 - **0th derivative = zero derivatives taken:** differentiate 0 times and look at positions (x, y) themselves. Lay a straight ruler (a chord) over a stretch and measure the physical gap between the curve and the ruler. Inside a ±2σ̂ tunnel it is straight; wherever it bulges outside, it is a feature, whether that is a razor-sharp `Pulse` spike or a gentle `Sqrt` arch spanning the whole plot. Noise enters as σ, not σ/h (slope) or σ/h² (bend).
-- **Implementation** (`ride.py`, `ruler_profile_on_grid`): orthogonal Total-Least-Squares (Pearson 1901) RMS residual of straight rulers pushed in from each end (monotone), plus a local hinge ruler. R(s) = max(min(e_left, e_right), e_hinge). The cut is the exact TLS residual of a symmetric 45° arch across the arena diagonal (κ = (π/4)/√2, residual κW²/(12√5), the second Legendre polynomial norm). Positive runs are mapped back to path parameter q on the exact path, and a breadcrumb lands on every edge.
+- **Implementation** (`ride.py`, `ruler_profile_on_grid`): orthogonal Total-Least-Squares (Pearson 1901) RMS residual of exact prefix/suffix straight rulers pushed in from each end (`[0, s]` and `[s, L]`, monotone, directly in physical arena length units with no short-span blow-up), plus a centered hinge ruler of Chebyshev foot $W = L/6$. $R(s) = \max(\min(e_{\text{left}}(s), e_{\text{right}}(s)), e_{\text{hinge}}(s))$. The cut is the exact TLS residual of a symmetric 45° arch across the arena diagonal ($\kappa = (\pi/4)/\sqrt{2}$, residual $\kappa W^2 / (12\sqrt{5})$, the second Legendre polynomial norm). Positive runs are mapped back to path parameter $q$ on the exact path, and a breadcrumb lands on every edge.
 - **The ruler foot W = L/6** follows Chebyshev alternation without free constants: a straight line has m = 2 parameters, so m + 1 = 3 alternation spans (L/3) and half-span foot W = L/6. (A shorter foot W = L/24 was tried and reverted: clamping `span = min(s, W)` divided the effective end-ruler threshold by 16×, saturating 91% of true curves and 87% of noisy straight lines hot.)
 - **Denoising before riding** (`pen.py`, `whittaker_smoother`): noise-aware cubic-roughness linear smoother, minimizing Σ((û − u)/σ)² + (2/π⁴)∫û″² (Whittaker 1923; Reinsch 1967; Wahba 1978 JRSS-B 40:364). The second-difference operator annihilates affine functions, so S(a + bτ) = a + bτ exactly: straight lines stay straight, and applying the same linear S to data and null simulations preserves exact exchangeability.
 - **Noise estimate** (`pen.py`, `estimate_noise`): leave-one-out local polynomial pseudo-residuals (Gasser, Sroka & Jennen-Steinmetz, *Biometrika* 1986, 73:625), choosing 3-point quadratic vs 2-point linear from timestamp leverage ‖w‖² only (never from heights), MAD-scaled to σ.
@@ -282,19 +272,18 @@ Ruler strip (v3, W = L/6), full Colab run (1100 curves × 5 versions, 1999 sims,
 3. **The noise test's statistic.** Solved for now: the 0th-derivative multiscale ruler (positions only, noise ~σ) replaced pointwise bend (~σ/h²), and it is studentized against the pooled null rows. A segment-level total-turn statistic (∫κ ds, noise ~σ/h) is still a reasonable alternative to compare against.
 4. **The "linear" recipes aren't a pure null.** Addressed in the eval: pure rising/falling lines and delayed ramps are now scored separately (delayed ramps have a real hinge, so their hit rate is a power measurement, not a false alarm).
 5. **σ̂ quality.** The estimator runs low at higher noise (around 0.02 on 4.5% data), which causes false features. It was rewritten as a leverage-chosen local polynomial pseudo-residual MAD estimator; the floor is gone but the high-noise behaviour still deserves a check.
-6. **Midpoint refinement:** dropped by default (`bspline_refine = 0`) after it added a ripple at every dot. The option is still there.
-7. **Smoothness classifier:** `detect_smoothness_class` still has hardcoded thresholds tuned for the old 1×1 frame.
-8. **Data sparsity is a ceiling.** In one case the true knee sat between 0.5 and 0.77 on the time axis, with zero dots between 0.37 and 1. No definition can find it, and the score should probably not punish that.
+6. **Midpoint refinement, C¹ pens, `heat`, `scale_bend`, and `detect_smoothness_class`:** removed completely as fossils (`savant` cleanup, 2026-12-07).
+7. **Data sparsity is a ceiling.** In one case the true knee sat between 0.5 and 0.77 on the time axis, with zero dots between 0.37 and 1. No definition can find it, and the score should probably not punish that.
 
 ## 10. Code map
 
 | Piece | Where |
 |---|---|
 | normalization, replicates | `src/retrofit/io/contract.py` (`build_trace`) |
-| noise estimate, string (pens) | `src/retrofit/curve/pen.py` |
-| banking | `src/retrofit/curve/geometry.py` (`talbot_aspect`) |
-| exact geometry, ride, cars, heat, ruler | `src/retrofit/curve/ride.py` (`ExactPath`, `ride_path`, `Ride`) |
-| wiring it together | `src/retrofit/curve/builder.py` (`build_curve`) |
-| noise test (batched torch) | `src/retrofit/curve/significance.py` (`corner_test_many`, `erl_envelope_torch`) |
+| noise estimate, Whittaker guide, adaptive RDP + Schwarz BIC cubic B-spline | `src/retrofit/curve/pen.py` (`estimate_noise`, `whittaker_smoother`, `fit_adaptive_bspline`) |
+| banking, arc-length lenses | `src/retrofit/curve/geometry.py` (`talbot_aspect`) |
+| exact geometry, ride, cars, ruler strip | `src/retrofit/curve/ride.py` (`ExactPath`, `ride_path`, `Ride`, `ruler_profile_on_grid`) |
+| wiring it together (single spline build) | `src/retrofit/curve/builder.py` (`build_curve`) |
+| noise test (batched torch ERL) | `src/retrofit/curve/significance.py` (`corner_test_many`, `erl_envelope_torch`) |
 | accuracy evaluation | `src/retrofit/eval/ride_accuracy.py`, `notebooks/ride_accuracy_colab.ipynb` |
 | decision log | `docs/training_design_notes.md` |

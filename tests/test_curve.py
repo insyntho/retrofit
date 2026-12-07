@@ -9,7 +9,6 @@ from retrofit.curve import (
     PARAMETER_GLOSSARY,
     CurveConfig,
     ExactPath,
-    PenKind,
     Ride,
     build_curve,
     estimate_noise,
@@ -39,16 +38,12 @@ def test_theoph_subject1_path_builders_and_serialization() -> None:
     noise_est = estimate_noise(trace.tau, trace.u_mean, replicate_var=trace.replicate_var)
     assert 0.005 <= noise_est <= 0.04
 
-    for pen in (PenKind.BSPLINE, PenKind.FILLET, PenKind.PCHIP):
-        curve = build_curve(trace, config=CurveConfig(pen=pen))
+    for denoise in (True, False):
+        curve = build_curve(trace, config=CurveConfig(denoise=denoise))
         assert np.all(np.diff(curve.time) > 0.0)
         assert curve.ceiling_violation <= 1e-6
-        # Only the C2 B-spline has a continuous bend to ride; the C1 pens get no ride.
-        if pen == PenKind.BSPLINE:
-            assert curve.ride is not None
-            assert np.all(np.isfinite(curve.ride.swing))
-        else:
-            assert curve.ride is None
+        assert np.all(np.isfinite(curve.ride.swing))
+        assert np.all(np.isfinite(curve.ride.ruler))
 
         summary = curve.summary_dict()
         full_dict = curve.to_dict(include_series=True)
@@ -77,10 +72,7 @@ def test_tracer_physics_invariants() -> None:
         # Never faster than the corner limit v^2 <= 1/|bend|.
         assert np.all(ride.speed**2 * np.abs(ride.bend) <= 1.0 + 1e-6)
         assert np.all(np.isfinite(ride.swing))
-        # Heat is a density along the straightened string: positive, length-mean 1.
-        assert np.all(ride.heat > 0.0)
-        mean = np.trapezoid(ride.heat, ride.distance) / ride.distance[-1]
-        assert abs(mean - 1.0) < 1e-9
+        assert np.all(ride.ruler >= 0.0)
 
     # Units cancel: the same experiment in hours/mg vs seconds/ug gives the same ride.
     # Normalization leaves rounding-level differences, so the adaptive steps may differ by a
@@ -220,7 +212,30 @@ def test_hot_segments_are_ruler_features() -> None:
     # A gentle arch whose maximum banked |bend| is below 1 is still detected by the ruler.
     y_gentle = 0.1 + 0.8 * t_sig + 0.10 * np.sin(math.pi * t_sig)
     gentle_curve = build_curve(build_trace(t_sig, y_gentle), config=CurveConfig(denoise=False))
-    assert gentle_curve.ride is not None
     assert float(np.max(np.abs(gentle_curve.ride.bend))) < 1.0
     assert gentle_curve.ride.hot_segments()
+
+
+def test_adaptive_bspline_parsimony_and_unit_invariance() -> None:
+    """Adaptive RDP + Schwarz BIC drops redundant noisy dots, preserves lines, and is unit-free."""
+    t = np.linspace(0.0, 10.0, 24)
+    line = build_curve(build_trace(t, 0.4 + 0.25 * t, output_name="line"))
+    assert line.control_count == 4
+    assert line.ride.hot_segments() == ()
+    assert float(np.max(np.abs(line.ride.bend))) < 1e-12
+
+    rng = np.random.default_rng(7)
+    y_noisy = np.maximum(5.0 * np.exp(-0.35 * t) + rng.normal(0.0, 0.12, size=t.size), 1e-3)
+    c_a = build_curve(build_trace(t, y_noisy, output_name="h"))
+    c_b = build_curve(build_trace(t * 3600.0, y_noisy * 1000.0, output_name="s"))
+    assert c_a.control_count < t.size
+    assert c_a.control_count == c_b.control_count
+    assert abs(c_a.banking - c_b.banking) < 1e-12
+    wa, wb = c_a.ride.hot_windows(), c_b.ride.hot_windows()
+    assert len(wa) == len(wb)
+    for (a0, a1), (b0, b1) in zip(wa, wb, strict=True):
+        assert math.isclose(a0, b0, abs_tol=1e-11)
+        assert math.isclose(a1, b1, abs_tol=1e-11)
+    assert c_a.ceiling_violation <= 1e-6
+
 

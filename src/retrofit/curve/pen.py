@@ -1,65 +1,47 @@
-"""Shape-preserving curve pens, flank-ray ceiling verification, and data-driven noise estimation."""
+"""String construction: noise estimation, linear smoothing, and adaptive cubic B-spline fitting.
+
+Pipeline for turning sparse, noisy observations ``(tau, u)`` into one smooth C^2 cubic B-spline:
+1. ``estimate_noise``: uneven-grid local polynomial pseudo-residuals (Gasser, Sroka &
+   Jennen-Steinmetz, Biometrika 1986), or exact replicate SD when replicates are present.
+2. ``whittaker_smoother``: noise-aware cubic-roughness linear smoother (Whittaker 1923; Reinsch
+   1967; Wahba 1978, JRSS-B 40:364) with unit-arch prior ``2 / pi^4``. Reproduces every straight
+   line identically (``S @ (a + b * tau) == a + b * tau``) and serves both as the knot-ordering
+   guide and as the exchangeable linear operator ``S`` inside the GPU noise test.
+3. ``fit_adaptive_bspline``: parameter-free greedy vertical Ramer-Douglas-Peucker (RDP) knot
+   ordering + weighted least-squares (WLS) cubic B-spline fit to *all* raw observations, choosing
+   the control-point count ``m`` by exact Schwarz BIC (``RSS_w / sigma^2 + m * ln(n)``, Schwarz
+   1978; GeDS knot-placement spirit, Kaishev et al. 2015). Redundant/close noisy dots collapse
+   into clean spans while every measurement still contributes to the fitted control points.
+4. ``schoenberg_bspline_path``: direct clamped cubic B-spline on chord-length Greville knots
+   (Schoenberg 1946), used directly for noiseless stage-1 ``truth`` curves (``denoise=False``).
+"""
 
 import math
-from enum import StrEnum
 from typing import Any
 
 import numpy as np
-from scipy.interpolate import BSpline, PchipInterpolator
+from scipy.interpolate import BSpline
+from scipy.optimize import lsq_linear
 
 from retrofit.types import FloatArray
 
+# Reciprocal of the standard normal quartile Phi^-1(3/4), so MAD of |N(0, sigma^2)| equals sigma.
+_NORM_MAD_SCALE = 1.482602218505602
+# Popoviciu's inequality: any distribution supported on [0, 1] has standard deviation <= 1/2.
+_POPOVICIU_MAX_STD = 0.5
+# Wahba (1978) roughness prior scale on [0, 1] x [0, 1]: a unit-amplitude arch sin(pi * tau) has
+# integral_0^1 (u'')^2 dtau = pi^4 / 2, giving unit signal-to-prior precision 2 / pi^4.
+_WAHBA_PRIOR = 2.0 / (math.pi**4)
+# Maximum squared Lagrange weight sum ||w||^2 before uneven spacing makes quadratic interpolation
+# noisier than 2-point linear interpolation (strictly a function of timestamps tau, never heights).
+_MAX_QUAD_LEVERAGE = 6.0
 
-class PenKind(StrEnum):
-    """Admissible shape-preserving curve construction rule."""
 
-    BSPLINE = "bspline"
-    FILLET = "fillet"
-    PCHIP = "pchip"
-
-
-def schoenberg_bspline_path(
-    tau_obs: FloatArray,
-    u_obs: FloatArray,
-    *,
-    degree: int = 3,
-    refine: int = 1,
-    n_fine: int = 512,
-    return_splines: bool = False,
-) -> Any:
-    """Construct a Schoenberg variation-diminishing B-spline path in (tau, u).
-
-    With ``return_splines`` it returns the exact parametric splines (tau(q), u(q)) instead of
-    a sampled polyline, so geometry can be evaluated without any grid.
-
-    By Schoenberg's theorem (1946), midpoint refinement + chord-length Greville clamped knots
-    keeps the resulting curve strictly inside the convex hull of the observations, preserves time
-    monotonicity whenever tau_obs is strictly increasing, and never creates spurious extrema.
-    """
-    tx = np.asarray(tau_obs, dtype=np.float64)
-    uy = np.asarray(u_obs, dtype=np.float64)
-    if tx.ndim != 1 or uy.ndim != 1 or tx.size != uy.size:
-        raise ValueError("tau_obs and u_obs must be 1D arrays of equal length")
-    if tx.size < 2:
-        raise ValueError("At least 2 observations are required")
-    if not np.all(np.diff(tx) > 0.0):
-        raise ValueError("tau_obs must be strictly increasing")
-    if n_fine < 16:
-        raise ValueError(f"n_fine must be >= 16, got {n_fine}")
-
-    for _ in range(max(0, int(refine))):
-        tx_new = np.empty(2 * tx.size - 1, dtype=np.float64)
-        uy_new = np.empty(2 * uy.size - 1, dtype=np.float64)
-        tx_new[0::2] = tx
-        uy_new[0::2] = uy
-        tx_new[1::2] = 0.5 * (tx[:-1] + tx[1:])
-        uy_new[1::2] = 0.5 * (uy[:-1] + uy[1:])
-        tx, uy = tx_new, uy_new
-
-    n_ctrl = tx.size
+def _chord_greville_knots(x_ctrl: FloatArray, y_ctrl: FloatArray, degree: int) -> FloatArray:
+    """Clamped Greville knot vector parameterized by chord length along ``(x_ctrl, y_ctrl)``."""
+    n_ctrl = x_ctrl.size
     k = max(1, min(int(degree), n_ctrl - 1))
-
-    dq = np.hypot(np.diff(tx), np.diff(uy))
+    dq = np.hypot(np.diff(x_ctrl), np.diff(y_ctrl))
     q_sum = float(np.sum(dq))
     if q_sum <= 1e-12:
         q = np.linspace(0.0, 1.0, n_ctrl, dtype=np.float64)
@@ -75,8 +57,37 @@ def schoenberg_bspline_path(
         )
     else:
         interior = np.array([], dtype=np.float64)
+    return np.concatenate([np.zeros(k + 1), interior, np.ones(k + 1)])
 
-    knots = np.concatenate([np.zeros(k + 1), interior, np.ones(k + 1)])
+
+def schoenberg_bspline_path(
+    tau_obs: FloatArray,
+    u_obs: FloatArray,
+    *,
+    degree: int = 3,
+    n_fine: int = 512,
+    return_splines: bool = False,
+) -> Any:
+    """Construct a clamped Schoenberg variation-diminishing B-spline path in ``(tau, u)``.
+
+    With ``return_splines=True``, returns the exact parametric ``(BSpline, BSpline)`` pair so
+    downstream geometry and the physical Tracer ride the exact polynomial pieces without a grid.
+    By Schoenberg's theorem (1946), chord-length Greville clamped knots keep the curve inside the
+    convex hull of its control polygon and preserve strict time monotonicity.
+    """
+    tx = np.asarray(tau_obs, dtype=np.float64)
+    uy = np.asarray(u_obs, dtype=np.float64)
+    if tx.ndim != 1 or uy.ndim != 1 or tx.size != uy.size:
+        raise ValueError("tau_obs and u_obs must be 1D arrays of equal length")
+    if tx.size < 2:
+        raise ValueError("At least 2 observations are required")
+    if not np.all(np.diff(tx) > 0.0):
+        raise ValueError("tau_obs must be strictly increasing")
+    if n_fine < 16:
+        raise ValueError(f"n_fine must be >= 16, got {n_fine}")
+
+    k = max(1, min(int(degree), tx.size - 1))
+    knots = _chord_greville_knots(tx, uy, k)
     spl_t = BSpline(knots, tx, k)
     spl_u = BSpline(knots, uy, k)
     if return_splines:
@@ -84,239 +95,12 @@ def schoenberg_bspline_path(
 
     qf = np.linspace(0.0, 1.0, n_fine, dtype=np.float64)
     tau_fine = np.asarray(spl_t(qf), dtype=np.float64)
-    tau_fine[0] = float(tau_obs[0])
-    tau_fine[-1] = float(tau_obs[-1])
+    tau_fine[0] = float(tx[0])
+    tau_fine[-1] = float(tx[-1])
     u_fine = np.maximum(np.asarray(spl_u(qf), dtype=np.float64), 0.0)
-
     if not np.all(np.diff(tau_fine) > 0.0):
         raise ValueError("Schoenberg B-spline produced non-monotonic tau_fine")
     return tau_fine, u_fine
-
-
-def fillet_path(
-    tau_obs: FloatArray,
-    u_obs: FloatArray,
-    *,
-    radius_frac: float = 0.35,
-    n_fine: int = 512,
-) -> tuple[FloatArray, FloatArray]:
-    """Construct a C^1 quadratic Bezier corner-fillet polyline inside the convex hull."""
-    tx = np.asarray(tau_obs, dtype=np.float64)
-    uy = np.asarray(u_obs, dtype=np.float64)
-    if tx.ndim != 1 or uy.ndim != 1 or tx.size != uy.size:
-        raise ValueError("tau_obs and u_obs must be 1D arrays of equal length")
-    if tx.size < 2:
-        raise ValueError("At least 2 observations are required")
-    if not np.all(np.diff(tx) > 0.0):
-        raise ValueError("tau_obs must be strictly increasing")
-    if n_fine < 16:
-        raise ValueError(f"n_fine must be >= 16, got {n_fine}")
-
-    if tx.size == 2:
-        w = np.linspace(0.0, 1.0, n_fine, dtype=np.float64)
-        tau_fine = tx[0] + w * (tx[1] - tx[0])
-        u_fine = np.maximum(uy[0] + w * (uy[1] - uy[0]), 0.0)
-        return tau_fine, u_fine
-
-    r = float(np.clip(radius_frac, 0.05, 0.48))
-    n = tx.size
-    pts = np.column_stack([tx, uy])
-    pieces: list[tuple[str, FloatArray, FloatArray, FloatArray | None]] = []
-    lengths: list[float] = []
-
-    a_pts = (1.0 - r) * pts[1:-1] + r * pts[:-2]
-    b_pts = (1.0 - r) * pts[1:-1] + r * pts[2:]
-
-    pieces.append(("line", pts[0], a_pts[0], None))
-    lengths.append(float(np.hypot(*(a_pts[0] - pts[0]))))
-
-    for j in range(n - 2):
-        aj, pj, bj = a_pts[j], pts[j + 1], b_pts[j]
-        pieces.append(("quad", aj, pj, bj))
-        lengths.append(float(np.hypot(*(pj - aj)) + np.hypot(*(bj - pj))))
-
-        end_pt = a_pts[j + 1] if j < n - 3 else pts[-1]
-        pieces.append(("line", bj, end_pt, None))
-        lengths.append(float(np.hypot(*(end_pt - bj))))
-
-    total_len = max(float(sum(lengths)), 1e-12)
-    n_pieces = len(pieces)
-    min_sub = 1 if n_fine - 1 < 2 * n_pieces else 2
-    sub_counts = np.maximum(
-        np.round((n_fine - 1) * np.asarray(lengths, dtype=np.float64) / total_len).astype(np.int64),
-        min_sub,
-    )
-    while int(np.sum(sub_counts)) > (n_fine - 1):
-        idx = int(np.argmax(sub_counts))
-        if sub_counts[idx] <= min_sub:
-            break
-        sub_counts[idx] -= 1
-    while int(np.sum(sub_counts)) < (n_fine - 1):
-        idx = int(np.argmax(lengths))
-        sub_counts[idx] += 1
-
-    tau_chunks: list[FloatArray] = []
-    u_chunks: list[FloatArray] = []
-    for (kind, p0, p1, p2), k_sub in zip(pieces, sub_counts, strict=True):
-        w = np.linspace(0.0, 1.0, int(k_sub) + 1, dtype=np.float64)[:-1]
-        if kind == "line":
-            xy = p0[None, :] + w[:, None] * (p1 - p0)[None, :]
-        else:
-            assert p2 is not None
-            omw = 1.0 - w
-            xy = (
-                (omw * omw)[:, None] * p0[None, :]
-                + (2.0 * w * omw)[:, None] * p1[None, :]
-                + (w * w)[:, None] * p2[None, :]
-            )
-        tau_chunks.append(xy[:, 0])
-        u_chunks.append(xy[:, 1])
-
-    tau_chunks.append(np.array([tx[-1]], dtype=np.float64))
-    u_chunks.append(np.array([uy[-1]], dtype=np.float64))
-    tau_fine = np.concatenate(tau_chunks)
-    tau_fine[0] = float(tx[0])
-    tau_fine[-1] = float(tx[-1])
-    u_fine = np.maximum(np.concatenate(u_chunks), 0.0)
-
-    if not np.all(np.diff(tau_fine) > 0.0):
-        raise ValueError("Fillet path produced non-monotonic tau_fine")
-    return tau_fine, u_fine
-
-
-def pchip_path(
-    tau_obs: FloatArray,
-    u_obs: FloatArray,
-    *,
-    n_fine: int = 512,
-) -> tuple[FloatArray, FloatArray]:
-    """Construct a Fritsch-Carlson PCHIP curve sampled proportionally to segment chord length."""
-    tx = np.asarray(tau_obs, dtype=np.float64)
-    uy = np.asarray(u_obs, dtype=np.float64)
-    if tx.ndim != 1 or uy.ndim != 1 or tx.size != uy.size:
-        raise ValueError("tau_obs and u_obs must be 1D arrays of equal length")
-    if tx.size < 2:
-        raise ValueError("At least 2 observations are required")
-    if not np.all(np.diff(tx) > 0.0):
-        raise ValueError("tau_obs must be strictly increasing")
-    if n_fine < 16:
-        raise ValueError(f"n_fine must be >= 16, got {n_fine}")
-
-    chords = np.hypot(np.diff(tx), np.diff(uy))
-    total_chord = max(float(np.sum(chords)), 1e-12)
-    n_seg = tx.size - 1
-    min_per_seg = 2 if n_fine < 4 * n_seg else 4
-
-    counts = np.maximum(
-        np.round((n_fine - 1) * chords / total_chord).astype(np.int64),
-        min_per_seg,
-    )
-    # Trim excess from largest segments so total sample count equals n_fine exactly
-    while int(np.sum(counts)) > (n_fine - 1):
-        idx = int(np.argmax(counts))
-        if counts[idx] <= min_per_seg:
-            break
-        counts[idx] -= 1
-    while int(np.sum(counts)) < (n_fine - 1):
-        idx = int(np.argmax(chords))
-        counts[idx] += 1
-
-    pieces = [np.linspace(tx[i], tx[i + 1], int(counts[i]), endpoint=False) for i in range(n_seg)]
-    pieces.append(np.array([tx[-1]], dtype=np.float64))
-    tau_fine = np.concatenate(pieces)
-
-    interp = PchipInterpolator(tx, uy)
-    u_fine = np.maximum(np.asarray(interp(tau_fine), dtype=np.float64), 0.0)
-    if not np.all(np.diff(tau_fine) > 0.0):
-        raise ValueError("PCHIP grid must be strictly increasing in tau")
-    return tau_fine, u_fine
-
-
-def build_pen_path(
-    tau_obs: FloatArray,
-    u_obs: FloatArray,
-    *,
-    pen: PenKind | str = PenKind.BSPLINE,
-    degree: int = 3,
-    refine: int = 1,
-    radius_frac: float = 0.35,
-    n_fine: int = 512,
-) -> tuple[FloatArray, FloatArray]:
-    """Dispatch path construction to an admissible shape-preserving pen."""
-    kind = PenKind(pen)
-    if kind is PenKind.BSPLINE:
-        return schoenberg_bspline_path(tau_obs, u_obs, degree=degree, refine=refine, n_fine=n_fine)
-    if kind is PenKind.FILLET:
-        return fillet_path(tau_obs, u_obs, radius_frac=radius_frac, n_fine=n_fine)
-    return pchip_path(tau_obs, u_obs, n_fine=n_fine)
-
-
-def check_flank_ceiling(
-    tau_obs: FloatArray,
-    u_obs: FloatArray,
-    tau_path: FloatArray,
-    u_path: FloatArray,
-) -> float:
-    """Measure maximum violation above the local concave-down flank-ray ceiling (<= 0 is safe).
-
-    Also checks global peak overshoot above max(u_obs).
-    """
-    tx = np.asarray(tau_obs, dtype=np.float64)
-    uy = np.asarray(u_obs, dtype=np.float64)
-    tp = np.asarray(tau_path, dtype=np.float64)
-    up = np.asarray(u_path, dtype=np.float64)
-
-    max_violation = float(np.max(up) - np.max(uy))
-    n = tx.size
-    if n < 3:
-        return max_violation
-
-    dt = np.diff(tx)
-    slopes = np.diff(uy) / np.maximum(dt, 1e-12)
-    n_seg = slopes.size
-
-    for i in range(n_seg):
-        has_left = i >= 1
-        has_right = i <= n_seg - 2
-        s_seg = float(slopes[i])
-        left_concave = has_left and float(slopes[i - 1]) > s_seg
-        right_concave = has_right and float(slopes[i + 1]) < s_seg
-
-        use_both = left_concave and right_concave
-        use_left_edge = (i == n_seg - 1) and left_concave
-        use_right_edge = (i == 0) and right_concave
-        if not (use_both or use_left_edge or use_right_edge):
-            continue
-
-        mask = (tp >= tx[i]) & (tp <= tx[i + 1])
-        if not np.any(mask):
-            continue
-        t_seg = tp[mask]
-        u_seg = up[mask]
-
-        if use_both:
-            ceil = np.minimum(
-                uy[i] + slopes[i - 1] * (t_seg - tx[i]),
-                uy[i + 1] + slopes[i + 1] * (t_seg - tx[i + 1]),
-            )
-        elif use_left_edge:
-            ceil = uy[i] + slopes[i - 1] * (t_seg - tx[i])
-        else:
-            ceil = uy[i + 1] + slopes[i + 1] * (t_seg - tx[i + 1])
-
-        max_violation = max(max_violation, float(np.max(u_seg - ceil)))
-
-    return max_violation
-
-
-# Reciprocal of the standard normal quartile Phi^-1(3/4), so MAD of |N(0, sigma^2)| equals sigma.
-_NORM_MAD_SCALE = 1.482602218505602
-# Wahba (1978) roughness prior scale on [0, 1] x [0, 1]: a unit-amplitude arch sin(pi * tau) has
-# integral_0^1 (u'')^2 dtau = pi^4 / 2, giving unit signal-to-prior precision 2 / pi^4.
-_WAHBA_PRIOR = 2.0 / (math.pi**4)
-# Maximum squared Lagrange weight sum ||w||^2 before uneven spacing makes quadratic interpolation
-# noisier than 2-point linear interpolation (purely a function of timestamps tau, never heights u).
-_MAX_QUAD_LEVERAGE = 6.0
 
 
 def estimate_noise(
@@ -325,30 +109,30 @@ def estimate_noise(
     *,
     replicate_var: float | None = None,
 ) -> float:
-    """Estimate normalized observation noise sigma robustly on uneven grids without selection bias.
+    """Estimate normalized noise ``sigma`` robustly on uneven grids without selection bias.
 
-    Uses exact replicate std when replicate measurements are present; otherwise uses leave-one-out
+    Uses exact replicate SD when replicate measurements are present; otherwise uses leave-one-out
     normalized local polynomial pseudo-residuals (Gasser, Sroka & Jennen-Steinmetz, Biometrika
     1986, 73:625-633). Choosing 3-point quadratic vs 2-point linear weights strictly from the
-    timestamp leverage ||w||^2 (never from ``u_obs``) keeps every pseudo-residual distributed as
-    |N(0, sigma^2)| on Gaussian noise while reducing smooth-curve bias to O(h^3) on noiseless data.
+    timestamp leverage ``||w||^2`` (never from ``u_obs``) keeps every pseudo-residual distributed
+    as ``|N(0, sigma^2)|`` on Gaussian noise while reducing smooth-curve bias to ``O(h^3)``.
     """
-    if replicate_var is not None and np.isfinite(replicate_var) and replicate_var >= 0.0:
-        if replicate_var > 0.0:
-            return float(np.clip(math.sqrt(replicate_var), 0.0, 0.25))
+    if replicate_var is not None and np.isfinite(replicate_var) and replicate_var > 0.0:
+        return float(np.clip(math.sqrt(replicate_var), 0.0, _POPOVICIU_MAX_STD))
 
     tx = np.asarray(tau_obs, dtype=np.float64)
     uy = np.asarray(u_obs, dtype=np.float64)
     n = tx.size
     if n < 4:
-        return 0.02
+        return 0.0
 
     res_norm: list[float] = []
     for i in range(1, n - 1):
         cand = [j for j in (i - 2, i - 1, i + 1, i + 2) if 0 <= j < n]
         used_quad = False
         if len(cand) >= 3:
-            cand.sort(key=lambda j: abs(float(tx[j] - tx[i])))
+            # Quantize distances to 1e-12 so ULP jitter under unit scaling never flips ties.
+            cand.sort(key=lambda j: (round(abs(float(tx[j] - tx[i])), 12), j))
             nb = sorted(cand[:3])
             dx = tx[nb] - tx[i]
             d01 = float(dx[0] - dx[1])
@@ -376,7 +160,7 @@ def estimate_noise(
             res_norm.append(abs(float(uy[i]) - u_lin) / denom_lin)
 
     sigma = _NORM_MAD_SCALE * float(np.median(np.asarray(res_norm, dtype=np.float64)))
-    return float(np.clip(sigma, 0.0, 0.25))
+    return float(np.clip(sigma, 0.0, _POPOVICIU_MAX_STD))
 
 
 def whittaker_smoother(
@@ -386,13 +170,13 @@ def whittaker_smoother(
     *,
     counts: FloatArray | None = None,
 ) -> tuple[FloatArray, FloatArray]:
-    """Noise-aware cubic-roughness linear smoother (u_smooth, S_matrix) on uneven timestamps.
+    """Noise-aware cubic-roughness linear smoother ``(u_smooth, S_matrix)`` on uneven timestamps.
 
-    Minimizes sum_i ((u_hat_i - u_i) / sigma_i)^2 + (2 / pi^4) * integral (u_hat'')^2 dtau
-    (Whittaker 1923; Reinsch 1967; Wahba 1978, JRSS-B 40:364), where sigma_i = sigma / sqrt(m_i)
-    for replicate count m_i. Because the second-difference operator annihilates every affine
-    function, any straight line is reproduced identically (S @ (a + b * tau) == a + b * tau),
-    and ``S`` depends only on (tau_obs, sigma, counts) — never on ``u_obs`` — preserving exact
+    Minimizes ``sum_i ((u_hat_i - u_i) / sigma_i)^2 + (2 / pi^4) * integral (u_hat'')^2 dtau``
+    (Whittaker 1923; Reinsch 1967; Wahba 1978, JRSS-B 40:364), where ``sigma_i = sigma / sqrt(m_i)``
+    for replicate count ``m_i``. Because the second-difference operator annihilates every affine
+    function, any straight line is reproduced identically (``S @ (a + b * tau) == a + b * tau``),
+    and ``S`` depends only on ``(tau_obs, sigma, counts)`` — never on ``u_obs`` — preserving exact
     exchangeability when applied to both data and straight-line null simulations.
     """
     tx = np.asarray(tau_obs, dtype=np.float64)
@@ -427,3 +211,155 @@ def whittaker_smoother(
     u_smooth = np.maximum(s_mat @ uy, 0.0)
     return u_smooth, s_mat
 
+
+def _greedy_rdp_subsets(tau: FloatArray, y_guide: FloatArray) -> list[np.ndarray]:
+    """Parameter-free greedy vertical Ramer-Douglas-Peucker vertex order ``V_2 ... V_n``.
+
+    Starts with the two endpoints ``{0, n - 1}`` and repeatedly inserts whichever interior point
+    has the largest vertical deviation from the current piecewise-linear chord.
+    """
+    n = tau.size
+    kept = [0, n - 1]
+    in_kept = np.zeros(n, dtype=bool)
+    in_kept[0] = True
+    in_kept[-1] = True
+    subsets = [np.array(kept, dtype=np.int64)]
+    while len(kept) < n:
+        ks = sorted(kept)
+        err = np.abs(y_guide - np.interp(tau, tau[ks], y_guide[ks]))
+        err[in_kept] = -1.0
+        j = int(np.argmax(err))
+        if err[j] <= 0.0:
+            break
+        kept.append(j)
+        in_kept[j] = True
+        subsets.append(np.array(sorted(kept), dtype=np.int64))
+    return subsets
+
+
+def fit_adaptive_bspline(
+    tau_obs: FloatArray,
+    u_obs: FloatArray,
+    sigma: float,
+    *,
+    kx: float,
+    ky: float,
+    counts: FloatArray | None = None,
+    y_guide: FloatArray | None = None,
+) -> tuple[BSpline, BSpline, FloatArray, FloatArray]:
+    """Fit a parsimonious C^2 cubic B-spline in the banked frame with zero free constants.
+
+    Step 1: Order interior timestamps by greedy vertical Ramer-Douglas-Peucker on ``y_guide``
+            (the Whittaker-smoothed heights) so real geometric knees enter before noise ripples.
+    Step 2: For each nested vertex set ``V_m`` (``m = 2 .. n``), build chord-length Greville knots
+            in the banked frame ``(kx * tau, ky * y_guide)`` and fit the vertical B-spline control
+            points to *all* raw observations via weighted least squares (full column rank by
+            Schoenberg-Whitney since every control timestamp is an observed timestamp).
+    Step 3: Pick ``m*`` minimizing exact Schwarz BIC (``RSS_w / sigma^2 + m * ln(n)``, Schwarz
+            1978, Ann. Statist. 6:461). When ``sigma == 0`` (exact noiseless data), pick the
+            smallest ``m`` whose weighted residual vanishes to machine tolerance.
+    Step 4: If ``m* == 2`` (straight line) or ``m* == 3`` (quadratic Bezier), degree-elevate
+            identically to a single cubic piece (4 control points) so ``ExactPath`` always rides
+            a C^2 cubic spline with zero approximation error.
+
+    Returns ``(spl_x, spl_y, tau_ctrl, u_ctrl)`` where ``spl_x, spl_y`` live in the banked frame
+    and ``tau_ctrl, u_ctrl`` are their control points back in normalized ``(tau, u)``.
+    """
+    tx = np.asarray(tau_obs, dtype=np.float64)
+    uy = np.asarray(u_obs, dtype=np.float64)
+    n = tx.size
+    if n < 2:
+        raise ValueError("At least 2 observations are required")
+
+    cnt = (
+        np.ones(n, dtype=np.float64)
+        if counts is None
+        else np.maximum(np.asarray(counts, dtype=np.float64), 1.0)
+    )
+    guide = (
+        whittaker_smoother(tx, uy, sigma, counts=cnt)[0]
+        if y_guide is None
+        else np.asarray(y_guide, dtype=np.float64)
+    )
+    subsets = _greedy_rdp_subsets(tx, guide)
+    sw = np.sqrt(cnt)
+    qf_inv = np.linspace(0.0, 1.0, 257, dtype=np.float64)
+    eps_zero = math.sqrt(float(np.finfo(np.float64).eps)) * n
+    log_n = math.log(max(n, 2))
+    u_lo = float(np.min(uy))
+    u_hi = float(np.max(uy))
+
+    best_key = (math.inf, math.inf)
+    best: tuple[FloatArray, FloatArray, FloatArray, int] | None = None
+
+    for keep in subsets:
+        m = int(keep.size)
+        k = max(1, min(3, m - 1))
+        tau_c = tx[keep]
+        ug_c = guide[keep]
+        knots = _chord_greville_knots(tau_c * kx, ug_c * ky, k)
+        spl_t = BSpline(knots, tau_c, k)
+        q_obs = np.interp(tx, np.asarray(spl_t(qf_inv), dtype=np.float64), qf_inv)
+        basis = BSpline.design_matrix(q_obs, knots, k).toarray()
+        if u_hi > u_lo:
+            # Convex bounded WLS: control points stay in [min(u), max(u)], so by the B-spline
+            # convex-hull property the curve can never Gibbs-ring above max(u) or below min(u).
+            c_u = np.asarray(
+                lsq_linear(basis * sw[:, None], uy * sw, bounds=(u_lo, u_hi)).x,
+                dtype=np.float64,
+            )
+        else:
+            c_u = np.full(m, u_lo, dtype=np.float64)
+        rss_w = float(np.sum(cnt * (uy - basis @ c_u) ** 2))
+        if sigma <= 1e-12:
+            key = (0.0, float(m)) if rss_w <= eps_zero else (1.0, rss_w)
+        else:
+            key = (0.0, rss_w / (sigma * sigma) + m * log_n)
+        if key < best_key:
+            best_key = key
+            best = (knots, tau_c, c_u, k)
+
+    assert best is not None
+    knots, tau_c, u_c, k = best
+
+    if k == 1:
+        # Exact cubic degree elevation of a straight line segment (2 -> 4 collinear points).
+        knots = np.array([0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], dtype=np.float64)
+        tau_c = np.linspace(tau_c[0], tau_c[-1], 4, dtype=np.float64)
+        u_c = np.linspace(u_c[0], u_c[-1], 4, dtype=np.float64)
+        k = 3
+    elif k == 2:
+        # Exact cubic degree elevation of a quadratic Bezier curve (Farin 2002): identical path.
+        knots = np.array([0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], dtype=np.float64)
+        t0, t1, t2 = tau_c
+        u0, u1, u2 = u_c
+        tau_c = np.array(
+            [t0, (t0 + 2.0 * t1) / 3.0, (2.0 * t1 + t2) / 3.0, t2],
+            dtype=np.float64,
+        )
+        u_c = np.array(
+            [u0, (u0 + 2.0 * u1) / 3.0, (2.0 * u1 + u2) / 3.0, u2],
+            dtype=np.float64,
+        )
+        k = 3
+
+    spl_x = BSpline(knots, tau_c * kx, k)
+    spl_y = BSpline(knots, u_c * ky, k)
+    return spl_x, spl_y, tau_c, u_c
+
+
+def check_flank_ceiling(
+    tau_obs: FloatArray,
+    u_obs: FloatArray,
+    tau_path: FloatArray,
+    u_path: FloatArray,
+) -> float:
+    """Measure maximum height excursion outside the observed range ``[min(u_obs), max(u_obs)]``.
+
+    By the B-spline convex-hull property and range-bounded control points, this is ``<= 0``
+    (up to float64 rounding) on every curve, including discontinuous step jumps.
+    """
+    _ = tau_obs, tau_path
+    uy = np.asarray(u_obs, dtype=np.float64)
+    up = np.asarray(u_path, dtype=np.float64)
+    return float(max(np.max(up) - np.max(uy), np.min(uy) - np.min(up)))

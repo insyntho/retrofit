@@ -1,12 +1,12 @@
-"""Grid-free physical Tracer: ride the continuous path with adaptive Gustafsson step control.
+"""Grid-free physical Tracer: ride the continuous cubic B-spline with adaptive Gustafsson steps.
 
-The path is the builder's exact B-spline (tau(q), u(q)) in the normalized arena, so position,
-heading, bend and the bend's rate are evaluated exactly at any parameter value. Nothing is
-sampled on a fixed grid. The Tracer rides it with an embedded Runge-Kutta pair and the
-explicit Gustafsson step-size controller; the steps it accepts are the breadcrumbs, and their
-density is the heat (short steps where the ride changes fast, long steps on calm road). The hot
-strip is the corners: where |bend| > 1, grip caps the speed below cruise. Its edges are the
-exact |bend| = 1 crossings (polynomial roots), which the ride lands on like knots.
+The path is the builder's exact C^2 cubic B-spline ``(x(q), y(q))`` in the Talbot-banked arena,
+so position, heading, bend and d(bend)/dq are evaluated analytically at any parameter ``q``.
+The Tracer rides it with an embedded Bogacki-Shampine 3(2) pair and explicit Gustafsson step
+control; accepted steps are the breadcrumbs. The hot strip marks stretches where a straight ruler
+cannot explain the curve (0th-derivative orthogonal Total-Least-Squares deviation above the
+unit-arena 45-degree arch cut); its edges are added to the ride's breakpoints so a breadcrumb
+lands on every feature edge.
 
 Physics (docs/training_design_notes.md sections 5-6):
 
@@ -152,36 +152,26 @@ def ruler_profile_on_grid(
         lam_min = np.where(lam_min > eps_tol * (trace_cov + mx * mx + my * my), lam_min, 0.0)
         return np.sqrt(lam_min)
 
+    # Chebyshev alternation: a line has m = 2 parameters -> 3 spans (L / 3), foot W_foot = L / 6.
+    # Evaluate end-peeling and hinge TLS residuals directly in physical arena units so short
+    # endpoint stretches (< W_foot) can never blow up via 1 / span^2 and latch the whole strip.
     w_foot = max(6, round(m / _CHEBYSHEV_FOOT_DIV))
-    w_min = max(4, round(m / 32.0))
     w_foot_len = w_foot * h
     idx = np.arange(m, dtype=np.int64)
     zeros = np.zeros(m, dtype=np.int64)
     full = np.full(m, m, dtype=np.int64)
 
-    end_l = np.maximum(idx + 1, w_min)
-    span_l = np.minimum(end_l * h, w_foot_len)
-    k_left = np.maximum.accumulate(_LEGENDRE_P2_DIV * _tls(zeros, end_l) / (span_l * span_l))
-
-    start_r = np.minimum(idx, m - w_min)
-    span_r = np.minimum((m - start_r) * h, w_foot_len)
-    k_right = np.maximum.accumulate(
-        (_LEGENDRE_P2_DIV * _tls(start_r, full) / (span_r * span_r))[::-1]
-    )[::-1]
+    e_left = np.maximum.accumulate(_tls(zeros, idx + 1))
+    e_right = np.maximum.accumulate(_tls(idx, full)[::-1])[::-1]
 
     half = max(2, w_foot // 2)
-    k_hinge = np.zeros(m, dtype=np.float64)
+    e_hinge = np.zeros(m, dtype=np.float64)
     if m > 2 * half:
         interior = np.arange(half, m - half, dtype=np.int64)
-        h_span = (2 * half) * h
-        k_hinge[interior] = (
-            _LEGENDRE_P2_DIV * _tls(interior - half, interior + half) / (h_span * h_span)
-        )
+        e_hinge[interior] = _tls(interior - half, interior + half)
 
-    # Report prof in arena length units (scaled to W_foot) alongside exact arch cut.
-    scale_len = (w_foot_len * w_foot_len) / _LEGENDRE_P2_DIV
-    prof = np.maximum(np.minimum(k_left, k_right), k_hinge) * scale_len
-    cut = _ARCH_BEND * scale_len
+    prof = np.maximum(np.minimum(e_left, e_right), e_hinge)
+    cut = _ARCH_BEND * (w_foot_len * w_foot_len) / _LEGENDRE_P2_DIV
     return prof, cut, w_foot_len
 
 
@@ -399,7 +389,6 @@ class _Steps:
     y: FloatArray
     slope_in: FloatArray
     slope_out: FloatArray
-    step_err: FloatArray
     events: FloatArray
     modes: tuple[tuple[int, ...], ...]
     rejected: int
@@ -514,7 +503,7 @@ def _ride_adaptive(
     h = _start_step(f, mode, x0, y, k1, span, rtol, atol)
 
     # s_in[k]: slope arriving at crumb k; s_out[k]: slope leaving it (one-sided at restarts).
-    xs, ys, s_in, s_out, errs, events = [x0], [y.copy()], [k1.copy()], [k1.copy()], [], []
+    xs, ys, s_in, s_out, events = [x0], [y.copy()], [k1.copy()], [k1.copy()], []
     step_modes: list[Mode] = []
     x = x0
     rejected = 0
@@ -567,7 +556,6 @@ def _ride_adaptive(
                 s_in.append(kd.copy())
                 # A landing step was cut on purpose: keep the controller's own step size.
                 h = h if shortened else h_next
-                errs.append(err)
                 just_rejected = False
                 if restart:
                     k1 = f(x, y, mode)
@@ -581,11 +569,11 @@ def _ride_adaptive(
                 just_rejected = True
                 h = max(h_next, tiny)
     x_arr, y_arr = np.asarray(xs), np.asarray(ys)
-    sin_arr, sout_arr, h_arr = np.asarray(s_in), np.asarray(s_out), np.asarray(errs)
+    sin_arr, sout_arr = np.asarray(s_in), np.asarray(s_out)
     modes = tuple(step_modes)
     if d < 0.0:
         # Store ascending: the slope that arrived at a crumb is the one leaving it to the right.
-        x_arr, y_arr, h_arr = x_arr[::-1], y_arr[::-1], h_arr[::-1]
+        x_arr, y_arr = x_arr[::-1], y_arr[::-1]
         sin_arr, sout_arr = sout_arr[::-1], sin_arr[::-1]
         modes = modes[::-1]
     return _Steps(
@@ -593,7 +581,6 @@ def _ride_adaptive(
         y=y_arr,
         slope_in=sin_arr,
         slope_out=sout_arr,
-        step_err=h_arr,
         events=np.sort(np.asarray(events)),
         modes=modes,
         rejected=rejected,
@@ -616,7 +603,6 @@ class Ride:
     side_force: FloatArray
     swing: FloatArray
     ride_time: FloatArray
-    heat: FloatArray
     ruler: FloatArray
     hot: tuple[tuple[float, float], ...]
     rejected_steps: int
@@ -814,21 +800,6 @@ def ride_path(
         cols[i] = (tau, u, theta, kappa, v, a_t, a_n, m)
 
     distance = fwd.y[:, 0]
-    ds = np.diff(distance)
-    weight = np.cbrt(fwd.step_err)
-    if n >= 2 and float(np.sum(ds)) > 0.0:
-        num = np.zeros(n)
-        den = np.zeros(n)
-        num[:-1] += weight
-        num[1:] += weight
-        den[:-1] += ds
-        den[1:] += ds
-        density = num / np.maximum(den, np.finfo(float).tiny)
-        total = float(np.trapezoid(density, distance))
-        heat = density * float(distance[-1]) / total if total > 0.0 else np.ones(n)
-    else:
-        heat = np.ones(n)
-
     ruler = (
         np.interp(fwd.x, q_mid_ruler, prof_ruler)
         if q_mid_ruler.size > 1
@@ -859,7 +830,6 @@ def ride_path(
         side_force=cols[:, 6],
         swing=fwd.y[:, 3],
         ride_time=fwd.y[:, 2],
-        heat=heat,
         ruler=ruler,
         hot=tuple(hot),
         rejected_steps=back.rejected + fwd.rejected,

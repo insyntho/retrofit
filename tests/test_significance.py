@@ -1,14 +1,13 @@
-"""Feature significance: batched pipeline equals the app, PyTorch ERL matches GET exactly."""
+"""Feature significance: linear Whittaker invariance, batched Torch ERL, and end-to-end tests."""
 
 import numpy as np
 import torch
 
-from retrofit.curve import CurveConfig, build_curve
-from retrofit.curve.geometry import talbot_aspect
-from retrofit.curve.pen import whittaker_smoother
+from retrofit.curve import build_curve
+from retrofit.curve.pen import schoenberg_bspline_path, whittaker_smoother
 from retrofit.curve.significance import (
-    _talbot_batched,
-    batched_bends,
+    _deboor,
+    _schoenberg_knots,
     corner_test_curve,
     corner_test_many,
     erl_envelope,
@@ -22,28 +21,22 @@ _C = np.array([0.74, 2.84, 6.57, 10.50, 9.66, 8.58, 8.36, 7.47, 6.89, 5.94, 3.28
 
 
 def test_batched_pipeline_matches_the_app() -> None:
-    """Banking, |bend|, and linear Whittaker smoother match build_curve + ExactPath."""
+    """Linear Whittaker preserves affine lines and batched Torch de Boor matches SciPy BSpline."""
     tau = np.linspace(0.0, 1.0, 14)
     line = 0.25 + 0.65 * tau
     u_sm, s_mat = whittaker_smoother(tau, line, sigma=0.04)
     assert np.allclose(u_sm, line, atol=1e-13)
     assert np.allclose(s_mat @ line, line, atol=1e-13)
 
-    for refine in (0, 1):
-        curve = build_curve(
-            build_trace(_T, _C, output_name="c"),
-            config=CurveConfig(bspline_refine=refine, denoise=False),
-        )
-        tr, ride = curve.trace, curve.ride
-        assert ride is not None
-        x = torch.as_tensor(tr.tau, dtype=torch.float64)
-        y = torch.as_tensor(np.stack([tr.u_mean, tr.u_mean[::-1]]), dtype=torch.float64)
-        a = _talbot_batched(x, y).numpy()
-        assert abs(a[0] / talbot_aspect(tr.tau, tr.u_mean) - 1.0) < 1e-12
-        assert abs(a[1] / talbot_aspect(tr.tau, tr.u_mean[::-1]) - 1.0) < 1e-12
-        bend = batched_bends(tr.tau, tr.u_mean, ride.time, degree=3, refine=refine, device=_CPU)
-        k_app = np.abs(ride.bend)
-        assert float(np.max(np.abs(bend[0].numpy() - k_app) / np.maximum(1.0, k_app))) < 1e-9
+    tr = build_trace(_T, _C, output_name="c")
+    spl_x, spl_y = schoenberg_bspline_path(tr.tau, tr.u_mean, degree=3, return_splines=True)
+    bx = torch.as_tensor(tr.tau[None, :], dtype=torch.float64, device=_CPU)
+    by = torch.as_tensor(tr.u_mean[None, :], dtype=torch.float64, device=_CPU)
+    knots = _schoenberg_knots(bx, by, 3)
+    qf = np.linspace(0.0, 1.0, 129)
+    qf_t = torch.as_tensor(qf[None, :], dtype=torch.float64, device=_CPU)
+    assert np.allclose(_deboor(knots, bx, 3, qf_t)[0].numpy(), spl_x(qf), atol=1e-12)
+    assert np.allclose(_deboor(knots, by, 3, qf_t)[0].numpy(), spl_y(qf), atol=1e-12)
 
 
 def test_erl_envelope_has_intrinsic_graphical_interpretation() -> None:
@@ -78,7 +71,6 @@ def test_corner_test_on_clean_and_straight_data() -> None:
     test = corner_test_curve(peak, alphas=(0.05,), n_sim=199, seed=0, device=_CPU)
     assert test.p_value <= 0.05
     assert test.segments[0.05]
-    assert peak.ride is not None
     for a, b in test.segments[0.05]:
         assert any(h0 <= a and b <= h1 for h0, h1 in peak.ride.hot_segments())
 
@@ -88,15 +80,12 @@ def test_corner_test_on_clean_and_straight_data() -> None:
     assert test_line.segments[0.05] == ()
 
     # Multi-curve batched path gives identical p-values and windows.
-    assert line.ride is not None
     many = corner_test_many(
         [
             {
                 "trace": peak.trace,
                 "ride": peak.ride,
                 "sigma": peak.noise,
-                "degree": peak.config.bspline_degree,
-                "refine": peak.config.bspline_refine,
                 "denoise": peak.config.denoise,
                 "banking": peak.banking,
                 "seed": 0,
@@ -105,8 +94,6 @@ def test_corner_test_on_clean_and_straight_data() -> None:
                 "trace": line.trace,
                 "ride": line.ride,
                 "sigma": line.noise,
-                "degree": line.config.bspline_degree,
-                "refine": line.config.bspline_refine,
                 "denoise": line.config.denoise,
                 "banking": line.banking,
                 "seed": 0,

@@ -1,16 +1,15 @@
-"""Accuracy of the Tracer's hot strip against ground truth (training-design stages 1-3).
+"""Accuracy of the Tracer's ruler strip against ground truth (training-design stages 1-3).
 
 For each case: draw a true curve from the generator's recipes, then ride
 
-* ``truth``: the true curve itself (dense truth samples through the builder),
-* ``clean``: 5-25 dots sampled from it, rebuilt with the app's builder, no noise (stage 2),
+* ``truth``: the true curve itself (dense samples through the cubic builder, ``denoise=False``),
+* ``clean``: 6-25 dots sampled from it, rebuilt with the app's adaptive cubic B-spline (stage 2),
 * ``noise-<f>``: the same dots with observation noise f of the amplitude (stage 3),
 
-and compare each ride with the truth ride (hot strip, readings, banking) and with the
-recipe's true feature boxes (coverage, landmark hits, precision). The hot strip is the corners
-(|bend| > 1). Each version's corners are also run through the noise test
-(``retrofit.curve.significance``, global ERL envelope against a straight-line null) at several
-levels alpha, and the surviving strip is compared with the truth's corners the same way.
+and compare each ride with the truth ride (ruler strip, readings, banking) and with the
+recipe's true feature boxes (coverage, landmark hits, precision). Each version's ruler strip
+is also run through the noise test (``retrofit.curve.significance``, global ERL envelope against
+a straight-line null) at several levels alpha, and the surviving strip is compared with truth.
 Everything is in normalized time tau, so the comparisons don't depend on units.
 
 Heavy: meant to run on Colab via ``notebooks/ride_accuracy_colab.ipynb``.
@@ -39,15 +38,12 @@ N_DOTS = (max(5, _MIN_POINTS), 25)
 # Stage 3 noise: the generator's own noise range (GeneratorConfig.noise_range) ends and middle.
 _NR = GeneratorConfig().noise_range
 NOISE_LEVELS = tuple(round(v, 12) for v in (_NR[0], 0.5 * (_NR[0] + _NR[1]), _NR[1]))
-# Dense truth samples fed to the builder to stand in for the exact true curve (the
-# generator's own truth resolution). The truth is built without midpoint refinement: on dense
-# samples refinement only adds a curvature ripple at the sample spacing (a midpoint between
-# every pair), which the Tracer then reads as dozens of spurious hot segments.
+# Dense truth samples fed directly to the cubic B-spline builder (no denoising or knot pruning).
 N_TRUTH = GeneratorConfig().n_truth
-TRUTH_CONFIG = CurveConfig(bspline_refine=0, denoise=False)
+TRUTH_CONFIG = CurveConfig(denoise=False)
 # Comparison grid on normalized time.
 _GRID = np.linspace(0.0, 1.0, 1001)
-READINGS = ("speed", "braking", "side_force", "swing", "ruler", "heat")
+READINGS = ("speed", "braking", "side_force", "swing", "ruler")
 _STYLES = (
     SamplingStyle.UNIFORM_JITTER,
     SamplingStyle.FRONT_LOADED,
@@ -69,8 +65,6 @@ def _ride_of(t: np.ndarray, y: np.ndarray, config: CurveConfig) -> dict[str, Any
     t0 = time.perf_counter()
     curve = build_curve(build_trace(t, y, output_name="Y"), config=config)
     ride = curve.ride
-    if ride is None:
-        raise RuntimeError("no ride on the default B-spline path")
     out: dict[str, Any] = {
         "seconds": time.perf_counter() - t0,
         "banking": curve.banking,
@@ -83,16 +77,12 @@ def _ride_of(t: np.ndarray, y: np.ndarray, config: CurveConfig) -> dict[str, Any
             "trace": curve.trace,
             "ride": ride,
             "sigma": curve.noise,
-            "degree": config.bspline_degree,
-            "refine": config.bspline_refine,
             "denoise": config.denoise,
             "banking": curve.banking,
         },
     }
     for name in READINGS:
         vals = getattr(ride, name)
-        if name == "heat":
-            vals = np.log(vals)
         out[name] = np.interp(_GRID, ride.time, vals)
     return out
 
