@@ -1,0 +1,246 @@
+"""Intrinsic arc-length geometry, dynamical lenses, and observation overlay."""
+
+import math
+from typing import Any
+
+import numpy as np
+from scipy.optimize import brentq
+from scipy.signal import lombscargle
+
+from lib.types import FloatArray, TraceData
+
+
+def talbot_aspect(x: FloatArray, y: FloatArray) -> float:
+    """Arc-length banking: the aspect a (height/width) that makes the polyline shortest.
+
+    Talbot, Gerth & Hanrahan, "Arc Length-Based Aspect Ratio Selection", IEEE InfoVis 2011,
+    sec. 3.2, eq. 1: squeeze the plot by diag(1/sqrt(a), sqrt(a)) (area unchanged) and choose
+    a minimizing sum_i ||(dx_i / sqrt(a), sqrt(a) dy_i)||, searched in b = log a.
+    """
+    dx = np.abs(np.diff(np.asarray(x, dtype=np.float64)))
+    dy = np.abs(np.diff(np.asarray(y, dtype=np.float64)))
+    sx, sy = float(np.sum(dx)), float(np.sum(dy))
+    if sx <= 0.0 or sy <= 0.0:
+        return 1.0
+    dx2, dy2 = dx * dx, dy * dy
+
+    def slope(b: float) -> float:
+        lo, hi = dx2 * math.exp(-b), dy2 * math.exp(b)
+        length = np.sqrt(lo + hi)
+        keep = length > 0.0
+        return float(np.sum((hi[keep] - lo[keep]) / (2.0 * length[keep])))
+
+    b0 = math.log(sy / sx)
+    lo_b, hi_b = b0 - 1.0, b0 + 1.0
+    while slope(lo_b) > 0.0:
+        lo_b -= 1.0
+    while slope(hi_b) < 0.0:
+        hi_b += 1.0
+    return math.exp(brentq(slope, lo_b, hi_b, xtol=1e-14, rtol=4.0 * np.finfo(float).eps))
+
+
+def resample_arc_length(
+    tau_fine: FloatArray,
+    u_fine: FloatArray,
+    *,
+    n_arc: int = 128,
+) -> tuple[float, float, FloatArray, FloatArray, FloatArray]:
+    """Reparameterize a continuous path uniformly by arc length s in [0, L]."""
+    ds_fine = np.hypot(np.diff(tau_fine), np.diff(u_fine))
+    s_fine = np.concatenate([[0.0], np.cumsum(ds_fine)])
+    length = max(float(s_fine[-1]), 1e-9)
+
+    distance = np.linspace(0.0, length, n_arc, dtype=np.float64)
+    ds = float(distance[1] - distance[0])
+    tau_s = np.interp(distance, s_fine, tau_fine)
+    u_s = np.interp(distance, s_fine, u_fine)
+    tau_s[0] = float(tau_fine[0])
+    tau_s[-1] = float(tau_fine[-1])
+
+    for i in range(1, tau_s.size):
+        if tau_s[i] <= tau_s[i - 1]:
+            tau_s[i] = min(1.0, tau_s[i - 1] + 1e-9)
+
+    return length, ds, distance, tau_s, u_s
+
+
+def find_inflections(
+    tau: FloatArray,
+    bend: FloatArray,
+    *,
+    min_side_bend: float = 0.5,
+) -> tuple[float, ...]:
+    """Return significant inflection times where curvature changes sign across sustained lobes."""
+    clean = np.where(np.abs(bend) < 0.15, 0.0, bend)
+    win = max(4, round(0.04 * clean.size))
+    crossings: list[float] = []
+    for i in range(clean.size - 1):
+        if clean[i] * clean[i + 1] < 0.0:
+            left_mag = float(np.max(np.abs(clean[max(0, i - win) : i + 1])))
+            right_mag = float(np.max(np.abs(clean[i + 1 : min(clean.size, i + win + 2)])))
+            if left_mag >= min_side_bend and right_mag >= min_side_bend:
+                frac = abs(float(clean[i])) / (abs(float(clean[i])) + abs(float(clean[i + 1])))
+                crossings.append(float(tau[i] + frac * (tau[i + 1] - tau[i])))
+    return tuple(crossings)
+
+
+def compute_frenet(tau_s: FloatArray, u_s: FloatArray, ds: float) -> dict[str, Any]:
+    """Compute unit tangent, slope, heading, signed bend (kappa), and inflections."""
+    dtau_ds = np.gradient(tau_s, ds, edge_order=2)
+    du_ds = np.gradient(u_s, ds, edge_order=2)
+    norm_t = np.maximum(np.hypot(dtau_ds, du_ds), 1e-12)
+
+    tx = dtau_ds / norm_t
+    ty = du_ds / norm_t
+    slope = ty / np.maximum(tx, 1e-4)
+    heading = np.unwrap(np.arctan2(ty, tx))
+    bend = np.gradient(heading, ds, edge_order=2)
+    inflections = find_inflections(tau_s, bend)
+
+    return {
+        "tx": tx,
+        "ty": ty,
+        "slope": slope,
+        "heading": heading,
+        "bend": bend,
+        "inflections": inflections,
+    }
+
+
+def compute_log_lens(
+    u_s: FloatArray,
+    slope: FloatArray,
+) -> dict[str, FloatArray]:
+    """Compute log-space trajectory ln(u) and specific relative rate slope / u."""
+    u_safe = np.maximum(u_s, 1e-4)
+    return {
+        "log_curve": np.log(u_safe),
+        "log_rate": slope / u_safe,
+    }
+
+
+def compute_signature(x: FloatArray, y: FloatArray) -> dict[str, float]:
+    """Compute Chen iterated-integral signature up to depth 3 using thing-hyphen keys."""
+    if x.size < 2:
+        return {
+            "shift-x": 0.0,
+            "shift-y": 0.0,
+            "levy-area": 0.0,
+            "bulge": 0.0,
+            "skew-112": 0.0,
+            "skew-121": 0.0,
+            "skew-211": 0.0,
+            "bulge-center": 0.5,
+        }
+
+    dx = np.diff(x)
+    dy = np.diff(y)
+    xm = 0.5 * (x[:-1] + x[1:]) - x[0]
+    ym = 0.5 * (y[:-1] + y[1:]) - y[0]
+
+    shift_x = float(x[-1] - x[0])
+    shift_y = float(y[-1] - y[0])
+
+    s2_xy = float(np.sum(xm * dy))
+    s2_yx = float(np.sum(ym * dx))
+    levy_area = 0.5 * (s2_xy - s2_yx)
+
+    if abs(shift_x) > 1e-12:
+        y_chord = y[0] + (shift_y / shift_x) * (x - x[0])
+        bulge = float(np.trapezoid(y - y_chord, x))
+        if abs(bulge) > 1e-12:
+            bulge_center = float(
+                np.clip(
+                    np.trapezoid(((x - x[0]) / shift_x) * (y - y_chord), x) / bulge,
+                    0.0,
+                    1.0,
+                )
+            )
+        else:
+            bulge_center = 0.5
+    else:
+        bulge = 0.0
+        bulge_center = 0.5
+
+    ix = np.concatenate([[0.0], np.cumsum(dx)])
+    iy = np.concatenate([[0.0], np.cumsum(dy)])
+    ixy = np.concatenate([[0.0], np.cumsum(0.5 * (ix[:-1] + ix[1:]) * dy)])
+    iyx = np.concatenate([[0.0], np.cumsum(0.5 * (iy[:-1] + iy[1:]) * dx)])
+
+    skew_112 = float(np.sum(0.5 * (xm * xm) * dy))
+    skew_121 = float(np.sum(0.5 * (ixy[:-1] + ixy[1:]) * dx))
+    skew_211 = float(np.sum(0.5 * (iyx[:-1] + iyx[1:]) * dx))
+
+    return {
+        "shift-x": shift_x,
+        "shift-y": shift_y,
+        "levy-area": levy_area,
+        "bulge": bulge,
+        "skew-112": skew_112,
+        "skew-121": skew_121,
+        "skew-211": skew_211,
+        "bulge-center": bulge_center,
+    }
+
+
+def compute_phase_lens(u_s: FloatArray, slope: FloatArray) -> float:
+    """Compute signed enclosed area of the phase portrait (u, du/dtau)."""
+    return float(compute_signature(u_s, slope)["levy-area"])
+
+
+def compute_spectrum(tau_obs: FloatArray, u_obs: FloatArray) -> dict[str, float]:
+    """Compute Lomb-Scargle periodogram directly on irregular timestamps."""
+    if tau_obs.size < 6 or float(np.ptp(u_obs)) < 1e-8:
+        return {"power": 0.0, "cycles": 0.0}
+
+    max_cycles = max(2.0, min(8.0, 0.45 * float(tau_obs.size)))
+    freqs = np.linspace(1.0, max_cycles, 256, dtype=np.float64)
+    ang = 2.0 * np.pi * freqs
+    u_centered = u_obs - float(np.mean(u_obs))
+    power_arr = lombscargle(tau_obs, u_centered, ang, normalize=True)
+    best_idx = int(np.argmax(power_arr))
+    return {
+        "power": float(np.clip(power_arr[best_idx], 0.0, 1.0)),
+        "cycles": float(freqs[best_idx]),
+    }
+
+
+def compute_observation_overlay(
+    trace: TraceData,
+    tau_s: FloatArray,
+    u_s: FloatArray,
+    distance: FloatArray,
+) -> dict[str, Any]:
+    """Build observation overlay: progress, signed residuals, gaps, and replicate corridors."""
+    length = max(float(distance[-1]), 1e-9)
+    progress = distance / length
+
+    sample_time = trace.tau
+    sample_height = trace.u_mean
+    sample_progress = np.interp(sample_time, tau_s, progress)
+    path_at_obs = np.interp(sample_time, tau_s, u_s)
+    residual = sample_height - path_at_obs
+
+    idx_left = np.clip(
+        np.searchsorted(sample_time, tau_s, side="right") - 1,
+        0,
+        sample_time.size - 2,
+    )
+    gap = sample_time[idx_left + 1] - sample_time[idx_left]
+
+    u_reps = trace.scale.to_u(trace.y_raw)
+    corridor_low = np.nanmin(u_reps, axis=1)
+    corridor_high = np.nanmax(u_reps, axis=1)
+
+    return {
+        "sample_time": sample_time,
+        "sample_height": sample_height,
+        "sample_progress": sample_progress,
+        "residual": residual,
+        "max_residual": float(np.max(np.abs(residual))),
+        "rmse": float(np.sqrt(np.mean(residual * residual))),
+        "gap": gap,
+        "max_gap": float(np.max(np.diff(sample_time))),
+        "corridor_low": corridor_low,
+        "corridor_high": corridor_high,
+    }
