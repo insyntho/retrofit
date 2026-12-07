@@ -166,15 +166,11 @@ def _mm_uptake_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
     return [_arr(first, rise * 1.2, rise * f, k) for f in (1.0, 2.0) for k in (0.05, 0.3, 1.0)]
 
 
-# --- Logistic and Gompertz (signed amplitude covers the inverted variants) ---------------
+# --- Logistic (signed amplitude covers the inverted variant) ----------------------------
 
 
 def _logistic(x: FloatArray, p: FloatArray) -> FloatArray:
     return p[0] + p[1] / (1.0 + np.exp(-p[2] * (x - p[3])))
-
-
-def _gompertz(x: FloatArray, p: FloatArray) -> FloatArray:
-    return p[0] + p[1] * np.exp(-np.exp(-p[2] * (x - p[3])))
 
 
 def _sigmoid_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
@@ -305,15 +301,6 @@ FAMILIES: dict[ShapeType, tuple[Form, ...]] = {
         Form(
             "logistic",
             _logistic,
-            _arr(-5.0, -10.0, 0.5, -1.5),
-            _arr(5.0, 10.0, 300.0, 2.5),
-            _sigmoid_starts,
-        ),
-    ),
-    ShapeType.GOMPERTZ: (
-        Form(
-            "gompertz",
-            _gompertz,
             _arr(-5.0, -10.0, 0.5, -1.5),
             _arr(5.0, 10.0, 300.0, 2.5),
             _sigmoid_starts,

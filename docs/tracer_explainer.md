@@ -216,7 +216,7 @@ Fillet and PCHIP pens (C¹ only, no continuous bend) get no ride.
 - **Idea:** a feature is an episode that a single straight line cannot explain within the noise (with back-to-back opposite lobes of an S kept together across their shared inflection). In English a bend is "not straight"; the calculus translation is **not** pointwise |κ| > 1.
 - **0th derivative = zero derivatives taken:** differentiate 0 times and look at positions (x, y) themselves. Lay a straight ruler (a chord) over a stretch and measure the physical gap between the curve and the ruler. Inside a ±2σ̂ tunnel it is straight; wherever it bulges outside, it is a feature, whether that is a razor-sharp `Pulse` spike or a gentle `Sqrt` arch spanning the whole plot. Noise enters as σ, not σ/h (slope) or σ/h² (bend).
 - **Implementation** (`ride.py`, `ruler_profile_on_grid`): orthogonal Total-Least-Squares (Pearson 1901) RMS residual of straight rulers pushed in from each end (monotone), plus a local hinge ruler. R(s) = max(min(e_left, e_right), e_hinge). The cut is the exact TLS residual of a symmetric 45° arch across the arena diagonal (κ = (π/4)/√2, residual κW²/(12√5), the second Legendre polynomial norm). Positive runs are mapped back to path parameter q on the exact path, and a breadcrumb lands on every edge.
-- **The ruler foot W = L/24** is the one scale in the definition, chosen by measurement, not by Chebyshev: a long ruler averages noise away but smears a feature over its whole flank, a short one resolves it while the TLS estimate gets noisier (κ noise ~ σ/W²). On 2 seeds × 50 cases, L/24 beat L/6 on every nonlinear type (4.5% noise disagreement 0.26 → 0.09 median), at the cost of more false strip on pure straight lines (0.62 → 0.87); L/6 is the Chebyshev upper bound (a line has m = 2 parameters, m + 1 = 3 alternation spans), not an optimum.
+- **The ruler foot W = L/6** follows Chebyshev alternation without free constants: a straight line has m = 2 parameters, so m + 1 = 3 alternation spans (L/3) and half-span foot W = L/6. (A shorter foot W = L/24 was tried and reverted: clamping `span = min(s, W)` divided the effective end-ruler threshold by 16×, saturating 91% of true curves and 87% of noisy straight lines hot.)
 - **Denoising before riding** (`pen.py`, `whittaker_smoother`): noise-aware cubic-roughness linear smoother, minimizing Σ((û − u)/σ)² + (2/π⁴)∫û″² (Whittaker 1923; Reinsch 1967; Wahba 1978 JRSS-B 40:364). The second-difference operator annihilates affine functions, so S(a + bτ) = a + bτ exactly: straight lines stay straight, and applying the same linear S to data and null simulations preserves exact exchangeability.
 - **Noise estimate** (`pen.py`, `estimate_noise`): leave-one-out local polynomial pseudo-residuals (Gasser, Sroka & Jennen-Steinmetz, *Biometrika* 1986, 73:625), choosing 3-point quadratic vs 2-point linear from timestamp leverage ‖w‖² only (never from heights), MAD-scaled to σ.
 
@@ -230,12 +230,11 @@ Fillet and PCHIP pens (C¹ only, no continuous bend) get no ride.
 - **The test:** a one-sided global **extreme-rank-length (ERL) envelope** (Myllymäki & Mrkvička, *GET: Global Envelopes in R*, [arXiv:1911.06583](https://arxiv.org/abs/1911.06583), app. A.2, eqs. 7–10), on the **studentized multiscale 0th-derivative ruler statistic** (spans L/6, L/3, 2L/3, L; studentized by the pooled RMS over all n_sim + 1 rows, which is permutation-invariant, so exchangeability is exact in finite samples).
   - **Which features survive:** at level α, a feature survives where the curve sticks out above the envelope somewhere inside it.
   - **Interpretation:** the data leaves the envelope somewhere **iff** the global test rejects (their Definition 2.1). So "where it leaves" is a legitimate answer to "where is it real".
-- **Compute:** the whole pipeline is re-implemented batched in torch float64 (`significance.py`): Talbot banking, Schoenberg knots, de Boor, a fixed-step safeguarded Newton–bisection per breadcrumb (no CPU↔GPU sync inside loops), and a GPU argsort for the ERL ranking. It matches the app to 1e-12. Curves are grouped by dot count and 32 curves x (n_sim + 1) rows run at once. Measured on 8 CPU cores: 165 curves x 199 simulations in 5 s (~30 ms per curve; ~0.3 s at 1999). The L4 does float64 at 1/64 of float32, so an A100 is much faster, but this is already minutes, not hours.
-- **Result on the 33-case dry run** (3 curves per type, seed 8888, 199 sims, α = 0.05 medians):
-  - **It keeps real features.** Box coverage on the truth ride is **0.84** (was 0.33 for corners); landmark hits 1.00.
-  - **More dots now help instead of hurting.** Strip disagreement at 4.5% noise: 6–9 dots 0.36, 20–25 dots **0.00**.
-  - **Straight lines stay clean.** Pure rising/falling lines: 0% false alarms clean, 50% at 4.5% noise; delayed ramps (a real hinge): 100% caught.
-  - **Still the weak spot:** at 4.5% noise the tested strip disagrees with the truth on 0.27 of the length, and the speed reading correlates at only 0.50.
+- **Compute:** the whole pipeline is re-implemented batched in torch float64 (`significance.py`): Talbot banking, Schoenberg knots, de Boor, a fixed-step safeguarded Newton–bisection per breadcrumb (no CPU↔GPU sync inside loops), and a GPU argsort for the ERL ranking. It matches the app to 1e-12. Curves are grouped by dot count and batched `(batch_size x (n_sim + 1))` on GPU. An A100 has native FP64 Tensor Cores (~20× faster than L4 in float64).
+- **Result on the full Colab run** (1100 curves × 5 versions, 1999 sims, W = L/6, α = 0.05 medians):
+  - **It keeps real features:** nonlinear box coverage **0.81** (was 0.33 for corners), landmark hits **1.00**, precision **0.78–0.81**.
+  - **Agreement jumped across the board:** clean disagreement `0.22 → 0.07` (`IoU = 0.90`), 0.5% `0.25 → 0.12`, 2.5% `0.31 → 0.21`; `logistic` `0.50 → 0.19`, `hill` `0.56 → 0.10`, `damped-wave` `0.68 → 0.08`.
+  - **Straight lines vs delayed ramps:** at 2.5% noise, pure rising/falling lines drop from 74% raw strip to **0.00 median disagreement** (10% false alarms at α = 0.05), while delayed ramps (which have a real hinge) are **93–100% caught**.
 
 ## 8. Scorecard so far
 
@@ -249,25 +248,24 @@ First full Colab runs (1100 curves), corner strip:
 | swing correlation with truth | 0.99 | 0.98 | 0.95 | 0.93 |
 | speed correlation with truth | 0.82 | 0.59 | 0.40 | 0.33 |
 
-Ruler strip (v3), 150-ride dry run (seed 8888, 3 curves per type, 199 sims, medians):
+Ruler strip (v3, W = L/6), full Colab run (1100 curves × 5 versions, 1999 sims, medians):
 
 | | clean dots | 0.5% noise | 2.5% noise | 4.5% noise |
 |---|---|---|---|---|
-| raw ruler strip ≠ truth | **0.03** | 0.09 | 0.09 | 0.10 |
-| tested strip (α = 0.05) ≠ truth | 0.03 | 0.09 | 0.09 | **0.12** |
-| hot IoU vs truth | 0.97 | 0.91 | 0.91 | 0.90 |
-| truth-box coverage (nonlinear) | 0.90 | 0.95 | 0.96 | 0.96 |
-| swing correlation with truth | 0.99 | 0.97 | 0.94 | 0.94 |
-| speed correlation with truth | 0.82 | 0.67 | 0.37 | **0.34** |
-
-Before the ruler foot went from L/6 to L/24 the same run gave raw disagreement 0.05 / 0.15 / 0.24 / 0.20 and IoU 0.93 / 0.80 / 0.76 / 0.80.
+| raw ruler strip ≠ truth | **0.07** | 0.14 | 0.22 | 0.26 |
+| tested strip (α = 0.05) ≠ truth | **0.07** | **0.12** | **0.21** | **0.28** |
+| hot IoU vs truth | **0.90** | 0.82 | 0.74 | 0.72 |
+| truth-box coverage (nonlinear) | 0.72 | 0.80 | 0.87 | 0.88 |
+| ruler correlation with truth | **0.93** | 0.87 | 0.71 | 0.60 |
+| swing correlation with truth | **0.98** | 0.96 | 0.94 | 0.93 |
+| speed correlation with truth | 0.76 | 0.59 | 0.45 | **0.42** |
 
 **Caveats:**
 
-- **Coverage of the generator's boxes:** even on the *true* curve, |bend| > 1 corners cover only **33%** of the generator's true feature boxes; the ruler strip covers **84%**. Those boxes are crude: they cover the whole curve in half the recipes.
-- **The ruler strip is deliberately wide:** it frames a whole feature episode (a full S-transition, an entire arch), with a median hot fraction of ~0.7 even on true curves. Precision against the generator's boxes is ~0.85, coverage is not the problem.
-- **What "≠ truth" means:** the share of the time axis where the version and the truth disagree about hot/not hot. A definition that never marks anything would score a perfect 0 here.
-- **The v3 row is a 33-case dry run**, not the full 1100-case Colab run yet; treat its numbers as a preview.
+- **Coverage of the generator's boxes:** even on the *true* curve, |bend| > 1 corners cover only **33%** of the generator's true feature boxes; the ruler strip covers **81%**. Those single-curve boxes cover the whole curve in half the recipes, so lift-normalized metrics are also reported.
+- **The ruler strip is deliberately wide:** it frames a whole feature episode (a full S-transition, an entire arch), with a median hot fraction of ~0.70 on true curves.
+- **What "≠ truth" means:** the share of the time axis where the version and the truth disagree about hot/not hot. A definition that marks everything or nothing can game this on one subset, which is why pure straight lines and lift metrics are tracked separately.
+- **Gompertz has since been removed** (10 canonical shape types going forward).
 
 ## 9. Open questions (what we'd love opinions on)
 

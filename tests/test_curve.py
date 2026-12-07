@@ -187,7 +187,7 @@ def test_talbot_banking_matches_paper_cases() -> None:
 
 
 def test_hot_segments_are_ruler_features() -> None:
-    """Hot = 0th-derivative TLS ruler features: breadcrumb-exact edges, no sigmoid hole, gentle arches."""
+    """Hot = 0th-derivative TLS ruler features: exact edges, no sigmoid hole, gentle arches."""
     ride = _ride(_T_OBS, _C_OBS)
     segs = ride.hot_segments()
     assert segs
@@ -207,7 +207,7 @@ def test_hot_segments_are_ruler_features() -> None:
     assert line_ride.hot_segments() == ()
     assert float(np.max(line_ride.ruler)) < 1e-12
 
-    # A sigmoid's flat plateaus are trimmed while its inflection point (kappa = 0) stays inside one box.
+    # A sigmoid's flat plateaus trim while its inflection (kappa = 0) stays inside one box.
     t_sig = np.linspace(0.0, 1.0, 64)
     y_sig = 1.0 / (1.0 + np.exp(-16.0 * (t_sig - 0.5)))
     sig_curve = build_curve(build_trace(t_sig, y_sig), config=CurveConfig(denoise=False))

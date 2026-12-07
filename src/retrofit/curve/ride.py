@@ -57,16 +57,13 @@ _CABIN_DAMPING = 1.0 / math.sqrt(2.0)
 _CABIN_OMEGA = 1.0
 # Corner cap where grip forces speed below cruise: v^2 <= grip / |bend| drops under cruise^2.
 _CORNER_BEND = _GRIP / (_CRUISE * _CRUISE)
-# Ruler geometry:
-# - Chebyshev alternation (a straight line has m = 2 parameters -> m + 1 = 3 spans) bounds the
-#   ruler foot from above by L / 6 (half a span).
+# Ruler geometry (no free constants):
+# - A straight line has m = 2 parameters -> m + 1 = 3 Chebyshev alternation spans (L / 3),
+#   giving minimum ruler foot W_foot = L / 6 (half an alternation span).
 # - Across the 45-degree diagonal sqrt(2) of the unit-area arena, a symmetric 45-degree (pi/4)
 #   arch has curvature kappa_arch = (pi / 4) / sqrt(2); its exact orthogonal RMS line-fit
 #   residual (2nd Legendre polynomial P_2 norm) over span W is kappa_arch * W^2 / (12 * sqrt(5)).
-# - The foot is L / 24, the measured optimum on 2 seeds x 50 cases (training_design_notes.md
-#   section 11): a long ruler averages noise away but smears a feature over its whole flank,
-#   a short one resolves it while the TLS estimate gets noisier (kappa noise ~ sigma / W^2).
-_RULER_FOOT_DIV = 24.0
+_CHEBYSHEV_FOOT_DIV = 6.0
 _ARCH_BEND = (math.pi / 4.0) / math.sqrt(2.0)
 _LEGENDRE_P2_DIV = 12.0 * math.sqrt(5.0)
 _RULER_BINS = 256
@@ -155,7 +152,7 @@ def ruler_profile_on_grid(
         lam_min = np.where(lam_min > eps_tol * (trace_cov + mx * mx + my * my), lam_min, 0.0)
         return np.sqrt(lam_min)
 
-    w_foot = max(6, round(m / _RULER_FOOT_DIV))
+    w_foot = max(6, round(m / _CHEBYSHEV_FOOT_DIV))
     w_min = max(4, round(m / 32.0))
     w_foot_len = w_foot * h
     idx = np.arange(m, dtype=np.int64)

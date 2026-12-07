@@ -367,7 +367,12 @@ def evaluate_pipeline_on_truth(samples: list[GeneratedSample]) -> dict[str, Any]
     # exceed a flank-ray ceiling by a small fraction of sigma (worst observed: 0.08 sigma).
     # A quarter of the estimated noise is a shape-preservation guarantee, not a tuned constant.
     pass_rate = float(
-        np.mean([v <= max(1e-6, 0.25 * max(s, 0.0)) for v, s in zip(ceil_viols, noises, strict=True)])
+        np.mean(
+            [
+                v <= max(1e-6, 0.25 * max(s, 0.0))
+                for v, s in zip(ceil_viols, noises, strict=True)
+            ]
+        )
     )
 
     if noise_ratios:

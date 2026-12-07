@@ -1,4 +1,4 @@
-"""Nonlinear saturation and cooperative Objects: MichaelisMenten, Logistic, Gompertz, Hill."""
+"""Nonlinear saturation and cooperative Objects: MichaelisMenten, Logistic, Hill."""
 
 import numpy as np
 from scipy.special import wrightomega
@@ -198,63 +198,6 @@ class Logistic(Object):
         )
 
 
-class Gompertz(Object):
-    """Asymmetric S-shaped growth with inflection at 1/e of plateau (-> Y; r * Y * ln(K / Y))."""
-
-    name = "Gompertz"
-
-    def sample_synthetic(self, rng: np.random.Generator, t: FloatArray) -> FloatArray:
-        dt = t - t[0]
-        span = max(float(t[-1] - t[0]), 1e-6)
-        k_cap = float(rng.uniform(0.8, 2.0))
-        y0_frac = float(rng.uniform(0.01, 0.12))
-        t_inflect = float(rng.uniform(0.20, 0.65)) * span
-        r = np.log(-np.log(y0_frac)) / t_inflect
-        return k_cap * np.power(y0_frac, np.exp(-r * dt))
-
-    def build_ode(self, trace: TraceData, scan: ScanResult) -> ObjectBuild:
-        t0 = trace.scale.t0
-        t_span = max(trace.scale.t_span, 1e-6)
-        y_scale = trace.scale.y_scale
-        y_sym = sanitize_symbol(trace.output_name)
-        y_mean = trace.scale.to_y(trace.u_mean)
-
-        y0_init = float(np.clip(y_mean[0], 1e-3 * y_scale, 0.9 * y_scale))
-        k_init = max(float(np.max(y_mean)) * 1.03, y0_init * 1.2)
-        max_slope = max(float(np.max(np.diff(y_mean) / np.diff(trace.t))), 1e-2 * y_scale / t_span)
-        r_init = float(np.clip(np.e * max_slope / k_init, 0.5 / t_span, 20.0 / t_span))
-        eps = 1e-8 * y_scale
-
-        def rhs(_t: float, s: FloatArray, th: FloatArray) -> FloatArray:
-            y_pos = max(float(s[0]), eps)
-            return np.array([th[1] * y_pos * np.log(max(th[2] / y_pos, 1e-9))], dtype=np.float64)
-
-        ode = ODEModel(
-            state_names=(y_sym,),
-            param_names=("y0", "r", "K"),
-            t0=t0,
-            rhs=rhs,
-            initial_state=lambda th: np.array([th[0]], dtype=np.float64),
-            fast_eval=lambda t_q, th: th[2] * np.power(th[0] / th[2], np.exp(-th[1] * (t_q - t0))),
-        )
-
-        def to_antimony(th: FloatArray) -> str:
-            return format_antimony_model(
-                "gompertz_growth",
-                [(y_sym, float(th[0]))],
-                [f"-> {y_sym}; r * {y_sym} * ln(K / {y_sym})"],
-                [("r", float(th[1])), ("K", float(th[2]))],
-            )
-
-        return ObjectBuild(
-            ode=ode,
-            theta0=np.array([y0_init, r_init, k_init], dtype=np.float64),
-            lower=np.array([1e-4 * y_scale, 0.05 / t_span, 0.2 * y_scale]),
-            upper=np.array([2.0 * y_scale, 40.0 / t_span, 5.0 * y_scale]),
-            to_antimony=to_antimony,
-        )
-
-
 class Hill(Object):
     """Cooperative auto-activating switch + linear turnover."""
 
@@ -377,4 +320,4 @@ class Hill(Object):
         )
 
 
-__all__ = ["Gompertz", "Hill", "Logistic", "MichaelisMenten"]
+__all__ = ["Hill", "Logistic", "MichaelisMenten"]

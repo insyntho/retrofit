@@ -519,7 +519,7 @@ def _surviving_segments(
     dict[float, tuple[tuple[float, float], ...]],
     dict[float, tuple[tuple[float, float], ...]],
 ]:
-    """Keep each hot segment ``[a, b]`` intact where ``observed > upper[alpha]`` inside ``[a, b]``."""
+    """Keep each hot segment ``[a, b]`` where ``observed > upper[alpha]`` inside ``[a, b]``."""
     total_len = max(float(ride.distance[-1]), 1e-12)
     s_bins = s_prop * total_len
     hot_segs = ride.hot_segments()

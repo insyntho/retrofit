@@ -18,7 +18,6 @@ class ShapeType(StrEnum):
     BIEXPONENTIAL = "biexponential"
     MICHAELIS_MENTEN = "michaelis-menten"
     LOGISTIC = "logistic"
-    GOMPERTZ = "gompertz"
     HILL = "hill"
     SQRT = "sqrt"
     LOG = "log"
