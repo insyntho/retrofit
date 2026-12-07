@@ -43,7 +43,15 @@ N_TRUTH = GeneratorConfig().n_truth
 TRUTH_CONFIG = CurveConfig(denoise=False)
 # Comparison grid on normalized time.
 _GRID = np.linspace(0.0, 1.0, 1001)
-READINGS = ("speed", "braking", "side_force", "swing", "ruler")
+READINGS = (
+    "coaster_speed",
+    "coaster_tan",
+    "coaster_norm",
+    "swing_x",
+    "swing_y",
+    "swing",
+    "ruler",
+)
 _STYLES = (
     SamplingStyle.UNIFORM_JITTER,
     SamplingStyle.FRONT_LOADED,

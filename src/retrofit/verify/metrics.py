@@ -14,12 +14,19 @@ def compute_aicc(
     y_scale: float,
     noise_var_y: float,
 ) -> float:
-    """Compute small-sample AICc with a numerical noise floor to preserve Occam's razor."""
+    """Compute small-sample AICc with a numerical noise floor to preserve Occam's razor.
+
+    Returns ``inf`` when ``n_obs - (n_params + 1) - 1 <= 0`` (Hurvich & Tsai correction
+    denominator is non-positive, so AICc is undefined).
+    """
+    k = n_params + 1
+    denom = n_obs - k - 1
+    if denom <= 0:
+        return float("inf")
     var_floor = max(noise_var_y * 0.1, (1e-3 * y_scale) ** 2)
     eff_mse = max(rss / max(n_obs, 1), var_floor)
-    k = n_params + 1
     aic = n_obs * float(np.log(eff_mse)) + 2.0 * k
-    penalty = (2.0 * k * (k + 1.0)) / max(n_obs - k - 1, 1)
+    penalty = (2.0 * k * (k + 1.0)) / denom
     return float(aic + penalty)
 
 
@@ -28,8 +35,13 @@ def compute_akaike_weights(aicc_values: Sequence[float]) -> FloatArray:
     if not aicc_values:
         return np.array([], dtype=np.float64)
     arr = np.asarray(aicc_values, dtype=np.float64)
-    deltas = arr - float(np.min(arr))
-    raw = np.exp(-0.5 * np.clip(deltas, 0.0, 100.0))
+    finite = np.isfinite(arr)
+    if not np.any(finite):
+        return np.ones_like(arr) / arr.size
+    min_val = float(np.min(arr[finite]))
+    raw = np.zeros_like(arr)
+    deltas = arr[finite] - min_val
+    raw[finite] = np.exp(-0.5 * np.clip(deltas, 0.0, 100.0))
     total = float(np.sum(raw))
     return raw / total if total > 0.0 else np.ones_like(raw) / raw.size
 
@@ -87,19 +99,31 @@ def check_sloppy_params(
 
 
 def compute_next_sample_t(candidates: Sequence[CandidateFit]) -> tuple[float | None, str]:
-    """Recommend next sampling timestamp t* maximizing Akaike-weighted divergence."""
+    """Recommend next sampling timestamp t* maximizing weighted trajectory divergence."""
     if len(candidates) < 2:
         return None, "Single candidate; no competing structure to separate"
 
-    min_aicc = candidates[0].aicc
-    plausible = [c for c in candidates if (c.aicc - min_aicc) <= 10.0 and c.nrmse <= 0.14][:4]
+    has_undef = any(not np.isfinite(c.aicc) and c.akaike_weight > 0.0 for c in candidates)
+    if has_undef:
+        plausible = [c for c in candidates if c.akaike_weight > 0.0 and c.nrmse <= 0.14][:4]
+        w_arr = np.asarray([c.akaike_weight for c in plausible], dtype=np.float64)
+        w_sum = float(np.sum(w_arr))
+        weights = w_arr / w_sum if w_sum > 0.0 else np.ones_like(w_arr) / max(w_arr.size, 1)
+    else:
+        min_aicc = candidates[0].aicc
+        plausible = [
+            c
+            for c in candidates
+            if np.isfinite(c.aicc) and (c.aicc - min_aicc) <= 10.0 and c.nrmse <= 0.14
+        ][:4]
+        weights = compute_akaike_weights([c.aicc for c in plausible])
+
     if len(plausible) < 2:
         return (
             None,
             f"{candidates[0].object_name} strongly separated (no runner-up within ΔAICc ≤ 10)",
         )
 
-    weights = compute_akaike_weights([c.aicc for c in plausible])
     y_mat = np.stack([c.y_sim for c in plausible], axis=0)
     y_mean = np.sum(weights[:, None] * y_mat, axis=0)
     divergence = np.sum(weights[:, None] * (y_mat - y_mean[None, :]) ** 2, axis=0)
@@ -112,7 +136,9 @@ def compute_next_sample_t(candidates: Sequence[CandidateFit]) -> tuple[float | N
     t_star = float(t_sim[best_idx])
     lead = plausible[0].object_name
     runner = plausible[1].object_name
-    if (plausible[1].aicc - plausible[0].aicc) <= 2.0:
+    if has_undef:
+        reason = f"Underdetermined between {lead} and {runner} (too few dots for AICc)"
+    elif (plausible[1].aicc - plausible[0].aicc) <= 2.0:
         reason = f"Resolves close tie between {lead} and {runner}"
     else:
         reason = f"Max divergence between {lead} and {runner}"

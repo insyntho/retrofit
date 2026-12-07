@@ -5,7 +5,7 @@ import math
 import numpy as np
 import torch
 
-from retrofit.curve.ride import FREE, _ride_adaptive
+from retrofit.curve.ride import _ride_adaptive
 from retrofit.eval.ride_accuracy import (
     N_DOTS,
     add_corner_tests,
@@ -19,13 +19,11 @@ from retrofit.eval.ride_accuracy import (
 def test_dense_output_matches_exact_solution() -> None:
     """Between breadcrumbs the Hermite dense output follows the true solution (y' = cos x)."""
     steps = _ride_adaptive(
-        lambda x, y, mode: np.array([math.cos(x)]),
+        lambda x, y, span: np.array([math.cos(x)]),
         np.array([0.0]),
         0.0,
         6.0,
-        pick=lambda x, y: (FREE,),
-        valid=lambda x, y, mode: True,
-        project=lambda x, y, mode: y,
+        pick_span=lambda x: 0,
         breaks=np.array([1.0, 2.5]),
         rtol=1e-8,
         atol=1e-8,
@@ -35,13 +33,11 @@ def test_dense_output_matches_exact_solution() -> None:
     assert err < 1e-6
     # Running backwards gives the same function.
     back = _ride_adaptive(
-        lambda x, y, mode: np.array([math.cos(x)]),
+        lambda x, y, span: np.array([math.cos(x)]),
         np.array([math.sin(6.0)]),
         6.0,
         0.0,
-        pick=lambda x, y: (FREE,),
-        valid=lambda x, y, mode: True,
-        project=lambda x, y, mode: y,
+        pick_span=lambda x: 0,
         breaks=np.array([1.0, 2.5]),
         rtol=1e-8,
         atol=1e-8,

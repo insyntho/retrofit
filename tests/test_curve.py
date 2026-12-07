@@ -62,37 +62,57 @@ def _ride(t: np.ndarray, y: np.ndarray, tol: float = 1e-6) -> Ride:
 
 
 def test_tracer_physics_invariants() -> None:
-    """Friction circle holds, corners are braked for, flat lines are quiet, units vanish."""
+    """Rollercoaster energy & 2-axis Gondola hold, straight lines are quiet, units vanish."""
     for y in (_C_OBS, 1.0 / (1.0 + np.exp(-(_T_OBS - 5.0)))):
         ride = _ride(_T_OBS, y)
         assert np.all(np.diff(ride.param) > 0.0)
-        assert float(np.max(ride.speed)) <= 1.0 + 1e-12
-        # Braking and cornering share one grip budget.
-        assert float(np.max(np.hypot(ride.braking, ride.side_force))) <= 1.0 + 1e-6
-        # Never faster than the corner limit v^2 <= 1/|bend|.
-        assert np.all(ride.speed**2 * np.abs(ride.bend) <= 1.0 + 1e-6)
+        assert float(np.min(ride.coaster_speed)) >= 1.0 - 1e-12
+        assert float(np.max(np.abs(ride.coaster_tan))) <= 1.0 + 1e-12
+        assert np.all(np.isfinite(ride.coaster_norm))
+        assert np.all(np.isfinite(ride.swing_x))
+        assert np.all(np.isfinite(ride.swing_y))
         assert np.all(np.isfinite(ride.swing))
         assert np.all(ride.ruler >= 0.0)
 
     # Units cancel: the same experiment in hours/mg vs seconds/ug gives the same ride.
-    # Normalization leaves rounding-level differences, so the adaptive steps may differ by a
-    # crumb or two: compare the rides as functions of distance, to the stepper's tolerance.
     a = _ride(_T_OBS, _C_OBS)
     b = _ride(_T_OBS * 3600.0, _C_OBS * 1000.0)
     grid = np.linspace(0.0, float(a.distance[-1]), 400)
-    for name in ("speed", "swing", "ride_time"):
+    for name in (
+        "coaster_speed",
+        "coaster_tan",
+        "coaster_norm",
+        "swing_x",
+        "swing_y",
+        "swing",
+    ):
         fa = np.interp(grid, a.distance, getattr(a, name))
         fb = np.interp(grid, b.distance, getattr(b, name))
         assert float(np.max(np.abs(fa - fb))) < 1e-4
-    assert abs(float(a.speed.min()) - float(b.speed.min())) < 1e-9
 
-    # A straight flat line: full speed, no loads, no wobble.
+    # Rollercoaster energy physics: v_c >= 1 everywhere, slowest at crest (=1), faster in valleys.
+    assert float(np.min(a.coaster_speed)) >= 1.0 - 1e-12
+    assert float(np.max(a.coaster_speed)) > 1.2
+    assert float(np.max(np.abs(a.coaster_tan))) <= 1.0 + 1e-12
+    # 2-axis gondola detects vertical acceleration as well as horizontal.
+    assert float(np.max(np.abs(a.swing_x))) > 0.05
+    assert float(np.max(np.abs(a.swing_y))) > 0.05
+
+    # A straight flat line: coaster at 1g, zero gondola wobble.
     t = np.linspace(0.0, 10.0, 15)
     flat = _ride(t, np.full_like(t, 2.0))
-    assert np.allclose(flat.speed, 1.0)
-    assert float(np.max(np.abs(flat.side_force))) < 1e-9
-    assert float(np.max(np.abs(flat.braking))) < 1e-9
+    assert np.allclose(flat.coaster_speed, 1.0)
+    assert float(np.max(np.abs(flat.coaster_tan))) < 1e-9
+    assert np.allclose(flat.coaster_norm, 1.0)
+    assert float(np.max(np.abs(flat.swing_x))) < 1e-9
+    assert float(np.max(np.abs(flat.swing_y))) < 1e-9
     assert float(np.max(np.abs(flat.swing))) < 1e-9
+
+    # A straight sloped line: constant tangent -> zero gondola deflection on both axes.
+    sloped = _ride(t, 0.3 + 0.2 * t)
+    assert float(np.max(np.abs(sloped.swing_x))) < 1e-9
+    assert float(np.max(np.abs(sloped.swing_y))) < 1e-9
+    assert float(np.max(sloped.coaster_speed)) > 1.0
 
 
 def test_tracer_readings_do_not_depend_on_tolerance() -> None:
@@ -100,18 +120,11 @@ def test_tracer_readings_do_not_depend_on_tolerance() -> None:
     coarse = _ride(_T_OBS, _C_OBS, tol=1e-6)
     fine = _ride(_T_OBS, _C_OBS, tol=1e-8)
     assert fine.param.size > coarse.param.size
-    # The slowest point sits on an exact bend extremum; its v^2 agrees within what the coarse
-    # ride's error control guarantees (atol + rtol * v^2).
-    w_c, w_f = float(coarse.speed.min()) ** 2, float(fine.speed.min()) ** 2
-    assert abs(w_c - w_f) < coarse.atol + coarse.rtol * w_f
-    assert abs(coarse.ride_time[-1] - fine.ride_time[-1]) < 1e-3 * fine.ride_time[-1]
     grid = np.linspace(0.0, float(fine.distance[-1]), 400)
-    for name in ("speed", "swing"):
+    for name in ("coaster_speed", "coaster_tan", "swing_x", "swing_y", "swing"):
         ca = np.interp(grid, coarse.distance, getattr(coarse, name))
         fa = np.interp(grid, fine.distance, getattr(fine, name))
         assert float(np.max(np.abs(ca - fa))) < 1e-2
-    # The hot strip's edges are exact |bend| crossings, so only the distance integral moves
-    # them: they agree to the coarse ride's tolerance on the length.
     segs_c, segs_f = coarse.hot_segments(), fine.hot_segments()
     assert segs_c and len(segs_c) == len(segs_f)
     length = float(fine.distance[-1])

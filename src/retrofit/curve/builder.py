@@ -60,11 +60,20 @@ PARAMETER_GLOSSARY: dict[str, str] = {
     "inflection": "Normalized time where bend crosses zero cleanly between sustained lobes.",
     "bend-rate": "Spatial derivative d(bend)/ds measuring how abruptly corners tighten.",
     "ride": "Grid-free Tracer ride on the exact cubic B-spline; breadcrumbs from Gustafsson steps.",
-    "speed": "Tracer speed (cruise units); brakes before bends sharper than the arena unit.",
-    "ride-time": "Tracer clock: elapsed time integral of ds / speed.",
-    "braking": "Front view (train): tangential load d(speed^2 / 2)/ds, fraction of grip.",
-    "side-force": "Front view (train): lateral load speed^2 * bend, fraction of grip (sway ~ it).",
-    "swing": "Bottom view (cable car): hanging cabin angle, grip units (lean plus wobble).",
+    "coaster-speed": "Top view (roller coaster): exact energy speed sqrt(1 + 2 * (y_max - y)).",
+    "coaster-tan": "Top view (roller coaster): tangential gravity pull -sin(heading).",
+    "coaster-norm": (
+        "Top view (roller coaster): felt G-force cos(heading) + coaster_speed^2 * bend."
+    ),
+    "swing": (
+        "Bottom view (gondola): 2-axis Butterworth cabin deflection hypot(swing-x, swing-y)."
+    ),
+    "swing-x": (
+        "Bottom view (gondola): horizontal cabin deflection driven at unit speed by tangent."
+    ),
+    "swing-y": (
+        "Bottom view (gondola): vertical cabin deflection driven at unit speed by tangent."
+    ),
     "ruler": "0th-derivative orthogonal Total-Least-Squares straight-ruler deviation along s "
     "and the feature segments where it exceeds the unit-arena 45-degree arch cut.",
     "phase": "Phase portrait trajectory (height, slope) eliminating explicit time.",
@@ -178,11 +187,12 @@ class Curve:
                 "ride": {
                     "time": [round(float(x), 5) for x in rd.time],
                     "height": [round(float(x), 5) for x in rd.height],
-                    "speed": [round(float(x), 4) for x in rd.speed],
-                    "braking": [round(float(x), 4) for x in rd.braking],
-                    "side-force": [round(float(x), 4) for x in rd.side_force],
+                    "coaster-speed": [round(float(x), 4) for x in rd.coaster_speed],
+                    "coaster-tan": [round(float(x), 4) for x in rd.coaster_tan],
+                    "coaster-norm": [round(float(x), 4) for x in rd.coaster_norm],
+                    "swing-x": [round(float(x), 4) for x in rd.swing_x],
+                    "swing-y": [round(float(x), 4) for x in rd.swing_y],
                     "swing": [round(float(x), 4) for x in rd.swing],
-                    "ride-time": [round(float(x), 4) for x in rd.ride_time],
                     "ruler": [round(float(x), 5) for x in rd.ruler],
                 },
             }
@@ -443,33 +453,35 @@ def _ride_window_blocks(ride: Ride, t0: float, t1: float) -> dict[str, Any]:
     if idx.size == 0:
         idx = np.array([int(np.argmin(np.abs(ride.time - 0.5 * (t0 + t1))))])
     tw = ride.time[idx]
-    spw = ride.speed[idx]
-    bkw = ride.braking[idx]
-    sfw = ride.side_force[idx]
+    csp = ride.coaster_speed[idx]
+    ctn = ride.coaster_tan[idx]
+    cnm = ride.coaster_norm[idx]
+    swx = ride.swing_x[idx]
+    swy = ride.swing_y[idx]
     swg = ride.swing[idx]
     rlw = ride.ruler[idx]
     return {
-        "speed": {
-            "entry": round(float(spw[0]), 4),
-            "exit": round(float(spw[-1]), 4),
-            "min": round(float(np.min(spw)), 4),
-            "min-time": round(float(tw[int(np.argmin(spw))]), 5),
+        "coaster-speed": {
+            "min": round(float(np.min(csp)), 4),
+            "max": round(float(np.max(csp)), 4),
         },
-        "braking": {
-            "min": round(float(np.min(bkw)), 4),
-            "max": round(float(np.max(bkw)), 4),
+        "coaster-tan": {
+            "min": round(float(np.min(ctn)), 4),
+            "max": round(float(np.max(ctn)), 4),
         },
-        "side-force": {
-            "peak": round(float(sfw[int(np.argmax(np.abs(sfw)))]), 4),
+        "coaster-norm": {
+            "min": round(float(np.min(cnm)), 4),
+            "max": round(float(np.max(cnm)), 4),
         },
         "swing": {
             "peak": round(float(np.max(np.abs(swg))), 4),
             "peak-time": round(float(tw[int(np.argmax(np.abs(swg)))]), 5),
+            "peak-x": round(float(swx[int(np.argmax(np.abs(swx)))]), 4),
+            "peak-y": round(float(swy[int(np.argmax(np.abs(swy)))]), 4),
         },
         "ruler": {
             "peak": round(float(np.max(rlw)), 5),
             "peak-time": round(float(tw[int(np.argmax(rlw))]), 5),
-            "ride-time": round(float(ride.ride_time[idx[-1]] - ride.ride_time[idx[0]]), 4),
             "segments": [
                 [round(max(a, t0), 5), round(min(b, t1), 5)]
                 for a, b in ride.hot_windows()

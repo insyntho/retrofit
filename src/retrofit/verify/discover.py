@@ -1,5 +1,6 @@
 """End-to-end discovery pipeline connecting scanner, ObjectMoE, and Radau verification."""
 
+import math
 from collections.abc import Sequence
 from dataclasses import replace
 
@@ -18,6 +19,55 @@ from retrofit.verify.fitter import fit_and_verify_object
 from retrofit.verify.metrics import compute_akaike_weights, compute_next_sample_t
 
 _SAFETY_BASELINES = ("Linear", "Exponential")
+
+
+def _is_adequate_fit(fit: CandidateFit) -> bool:
+    """Return True when a candidate explains measurements within the OOD/noise bounds."""
+    return not (fit.nrmse > 0.14 or (fit.chi2_nu > 5.0 and fit.nrmse > 0.08))
+
+
+def _rank_candidates(items: list[CandidateFit]) -> tuple[CandidateFit, ...]:
+    """Sort candidates by (AICc, RSS), compute Akaike weights, and mark ties within ΔAICc ≤ 2."""
+    ordered = sorted(items, key=lambda item: (item.aicc, item.rss))
+    weights = compute_akaike_weights([item.aicc for item in ordered])
+    min_aicc = ordered[0].aicc
+    return tuple(
+        replace(
+            item,
+            akaike_weight=float(w),
+            indistinguishable=(
+                idx > 0
+                and math.isfinite(min_aicc)
+                and math.isfinite(item.aicc)
+                and (item.aicc - min_aicc) <= 2.0
+            ),
+        )
+        for idx, (item, w) in enumerate(zip(ordered, weights, strict=True))
+    )
+
+
+def _rank_underdetermined(items: list[CandidateFit]) -> tuple[CandidateFit, ...]:
+    """Rank adequate models when AICc is undefined for a better-fitting higher-param contender.
+
+    Assigns uniform nonzero weight across the plausible contenders (every undefined-AICc fit plus
+    every finite-AICc fit within ΔAICc ≤ 10 of the best finite fit) so none is zeroed out and
+    next-sample selection compares all of them.
+    """
+    ordered = sorted(items, key=lambda item: item.rss)
+    finite_aiccs = [item.aicc for item in ordered if math.isfinite(item.aicc)]
+    min_finite = min(finite_aiccs) if finite_aiccs else float("inf")
+    contender_mask = [
+        (not math.isfinite(item.aicc)) or (item.aicc - min_finite <= 10.0) for item in ordered
+    ]
+    n_contenders = max(sum(contender_mask), 1)
+    return tuple(
+        replace(
+            item,
+            akaike_weight=(1.0 / n_contenders if is_contender else 0.0),
+            indistinguishable=is_contender,
+        )
+        for item, is_contender in zip(ordered, contender_mask, strict=True)
+    )
 
 
 def _select_candidates(
@@ -100,31 +150,41 @@ def discover(
             next_sample_reason="No candidate ODE integrated cleanly",
         )
 
-    fitted.sort(key=lambda item: item.aicc)
-    weights = compute_akaike_weights([item.aicc for item in fitted])
-    min_aicc = fitted[0].aicc
-    ranked_fits = tuple(
-        replace(
-            item,
-            akaike_weight=float(w),
-            indistinguishable=(idx > 0 and (item.aicc - min_aicc) <= 2.0),
-        )
-        for idx, (item, w) in enumerate(zip(fitted, weights, strict=True))
-    )
-
-    best = ranked_fits[0]
-    ood = best.nrmse > 0.14 or (best.chi2_nu > 5.0 and best.nrmse > 0.08)
-    if ood:
+    adequate = [fit for fit in fitted if _is_adequate_fit(fit)]
+    if not adequate:
         return DiscoveryResult(
             status="none_found",
             scan=scan,
             box_predictions=tuple(box_predictions),
             regime_weights=regime_weights,
-            candidates=ranked_fits,
+            candidates=_rank_candidates(fitted),
             next_sample_t=None,
             next_sample_reason="No candidate matches measurements within noise floor",
         )
 
+    finite_fits = [fit for fit in adequate if math.isfinite(fit.aicc)]
+    undef_fits = [fit for fit in adequate if not math.isfinite(fit.aicc)]
+    # When too few observations leave AICc undefined for an adequate model that fits strictly
+    # better than the best finite-AICc model (or when no model has finite AICc), AICc cannot
+    # settle parsimony vs. fit: return underdetermined, keep both weighted, and suggest t*.
+    aicc_blocked = bool(undef_fits) and (
+        not finite_fits
+        or min(fit.rss for fit in undef_fits) < min(finite_fits, key=lambda f: f.aicc).rss
+    )
+    if aicc_blocked:
+        ranked_fits = _rank_underdetermined(adequate)
+        t_star, reason = compute_next_sample_t(ranked_fits)
+        return DiscoveryResult(
+            status="underdetermined",
+            scan=scan,
+            box_predictions=tuple(box_predictions),
+            regime_weights=regime_weights,
+            candidates=ranked_fits,
+            next_sample_t=t_star,
+            next_sample_reason=reason,
+        )
+
+    ranked_fits = _rank_candidates(adequate)
     t_star, reason = compute_next_sample_t(ranked_fits)
     return DiscoveryResult(
         status="ok",

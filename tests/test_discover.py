@@ -76,3 +76,59 @@ def test_discover_rejects_non_ode_v_shape_and_chaos() -> None:
     y_sq = np.array([1, 1, 9, 9, 1, 1, 9, 9, 1, 1, 9, 9, 1, 1, 9, 9], dtype=float)
     res_sq = discover(build_trace(t_sq, y_sq, output_name="Chaos"))
     assert res_sq.status == "none_found"
+
+
+def test_discover_6dot_pulse_beats_bad_linear_fit() -> None:
+    """With 6 dots, a good Pulse fit must not lose to an OOD Linear fit (33% error)."""
+    import math
+
+    from retrofit.verify.metrics import compute_aicc, compute_akaike_weights
+
+    # Hurvich & Tsai AICc is undefined when n - (p + 1) - 1 <= 0.
+    assert math.isinf(compute_aicc(rss=0.01, n_obs=6, n_params=4, y_scale=10.0, noise_var_y=0.04))
+    w = compute_akaike_weights([float("inf"), float("inf")])
+    assert np.allclose(w, [0.5, 0.5])
+
+    t = np.array([0.0, 4.0, 12.0, 28.0, 60.0, 120.0], dtype=float)
+    y = 10.0 * (0.11 / (0.11 - 0.025)) * (np.exp(-0.025 * t) - np.exp(-0.11 * t))
+    res = discover(build_trace(t, y, output_name="CO2"), objects=[Linear(), Pulse()])
+
+    assert res.status in ("ok", "underdetermined")
+    assert res.candidates[0].object_name == "Pulse"
+    assert res.candidates[0].nrmse < 0.05
+    assert all(c.object_name != "Linear" for c in res.candidates)
+
+
+def test_discover_6dot_mixed_finite_and_inf_aicc_is_underdetermined() -> None:
+    """6 dots: Linear adequate (~11% error, finite AICc) vs Pulse (~1% error, inf AICc).
+
+    Pulse must NOT get weight 0: discover() must report underdetermined, list both with
+    nonzero weight, and suggest a next sampling timestamp t* separating them.
+    """
+    import math
+
+    # Mild arch: Linear fits at ~10-12% NRMSE (adequate, finite AICc), Pulse fits <2% (inf AICc).
+    t = np.array([0.0, 10.0, 22.0, 38.0, 62.0, 100.0], dtype=float)
+    y = 10.0 * (0.04 / (0.04 - 0.015)) * (np.exp(-0.015 * t) - np.exp(-0.04 * t)) + 9.0
+    res = discover(
+        build_trace(t, y, output_name="Y"),
+        objects=[Linear(), Pulse()],
+        noise_std=0.08 * float(np.max(y)),
+    )
+
+    names = {c.object_name: c for c in res.candidates}
+    assert "Pulse" in names and "Linear" in names
+    assert math.isfinite(names["Linear"].aicc)
+    assert math.isinf(names["Pulse"].aicc)
+    assert names["Pulse"].nrmse < names["Linear"].nrmse <= 0.14
+    assert res.status == "underdetermined"
+    assert names["Pulse"].akaike_weight > 0.0
+    assert names["Linear"].akaike_weight > 0.0
+    assert res.next_sample_t is not None
+    assert trace_span_ok(t, res.next_sample_t)
+
+
+def trace_span_ok(t: np.ndarray, t_star: float) -> bool:
+    return float(t[0]) <= t_star <= float(t[-1]) * 1.25
+
+

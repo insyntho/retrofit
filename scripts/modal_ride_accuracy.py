@@ -233,7 +233,14 @@ def _print_summary(summary: dict[str, Any]) -> None:
             f"  {ver:12s} "
             + "  ".join(
                 f"{r}={med(b['overall'][r + '_corr'])}"
-                for r in ("speed", "braking", "side_force", "swing", "ruler")
+                for r in (
+                    "coaster_speed",
+                    "coaster_tan",
+                    "coaster_norm",
+                    "swing_x",
+                    "swing_y",
+                    "ruler",
+                )
             )
         )
 

@@ -1,42 +1,29 @@
-"""Grid-free physical Tracer: ride the continuous cubic B-spline with adaptive Gustafsson steps.
+"""Grid-free physical Tracer: ride the continuous cubic B-spline with Rollercoaster + Gondola.
 
 The path is the builder's exact C^2 cubic B-spline ``(x(q), y(q))`` in the Talbot-banked arena,
 so position, heading, bend and d(bend)/dq are evaluated analytically at any parameter ``q``.
-The Tracer rides it with an embedded Bogacki-Shampine 3(2) pair and explicit Gustafsson step
-control; accepted steps are the breadcrumbs. The hot strip marks stretches where a straight ruler
-cannot explain the curve (0th-derivative orthogonal Total-Least-Squares deviation above the
-unit-arena 45-degree arch cut); its edges are added to the ride's breakpoints so a breadcrumb
-lands on every feature edge.
+Two independent cars ride the string in parallel with zero free constants:
 
-Physics (docs/training_design_notes.md sections 5-6):
-
-* Units: the arena unit is the only length and speed is in cruise units, so the grip budget is
-  1 and every load is a fraction of grip.
-* Speed: friction circle, a_T^2 + a_N^2 <= 1 with a_N = v^2 kappa. A bend wider than the arena
-  unit is taken at full speed; v^2 <= 1/|kappa| on sharper ones. A backward sweep brakes
-  before bends, the forward ride accelerates out of them, and the ride takes the slower one.
-* Views (the drawn curve lies in X-Y, each view is it rotated 90 degrees in space):
-  front / train (gravity along Z) reads ``braking`` = a_T and ``side_force`` = a_N;
-  top / roller coaster adds no separate channel (cos(heading) plus mu times a_N);
-  bottom / cable car hangs a linear cabin from the carriage, with damping 1/sqrt(2) and natural
-  frequency equal to the heading rate of a one-unit bend at cruise. ``swing`` is the cabin's
-  angle (grip units), driven by the carriage's horizontal acceleration a_x.
+* **Top / Rollercoaster** (gravity along -Y, exact analytic energy conservation):
+  ``v_c^2 = 1 + 2 * (y_max - y)`` (speed 1 at the highest crest, faster in valleys), reading
+  ``coaster_speed`` = v_c, ``coaster_tan`` = -sin(heading), and
+  ``coaster_norm`` = cos(heading) + v_c^2 * bend (felt G-force: dips on crests, spikes in valleys).
+* **Bottom / Gondola** (constant unit speed v_g = 1 along arc length s):
+  2-axis linear Butterworth cabin (damping 1/sqrt(2), natural frequency 2*pi = 1 cycle per arena
+  unit) driven directly by the string tangent T(s) = (cos(heading), sin(heading)).
+  Solving ``p'' + 2*zeta*omega*p' + omega^2*(p - T) = 0`` with ``p(0) = T(0), p'(0) = 0`` gives
+  ``swing_x = -p_x'`` and ``swing_y = -p_y'``, which satisfy
+  ``phi'' + 2*zeta*omega*phi' + omega^2*(phi + a(s)) = 0`` for ``a(s) = dT/ds`` without ever
+  differentiating noisy endpoint curvature.
+* **Ruler strip**: 0th-derivative orthogonal Total-Least-Squares deviation above the unit-arena
+  45-degree arch cut; its edges are added to the integrator's breakpoints so a breadcrumb lands
+  on every feature edge.
 
 Numerics:
 
-* Bogacki-Shampine 3(2) embedded pair, coefficients as in ``scipy.integrate.RK23``.
-* Explicit Gustafsson controller (Gustafsson 1991, ACM TOMS), constants k1 = 0.367,
-  k2 = 0.268, safety 0.9, step ratio limited to [0.1, 5] (0.9 right after a rejection), and an
-  error floor of 1e-10; all as given in Fekete, Conde & Shadid, arXiv:1806.08693, sec. 3.1.
-* Error per step is the max-norm of the embedded difference scaled by
-  atol + max(|y_n|, |y_n+1|) * rtol. The tolerance sets how many breadcrumbs there are, not
-  the physics.
-* Places where the right-hand side is not smooth are landed on and the method restarts there
-  (fresh slope, fresh controller memory), so the error estimate never straddles a kink:
-  the spline's knots and bend extrema are found in advance; switches of the ride (reaching the
-  speed cap, the cap changing from cruise to a corner limit, accelerating changing to braking)
-  are located on the fly by bisection on the step (event location).
-* Between breadcrumbs each pass is read from the stepper's own cubic Hermite dense output.
+* Bogacki-Shampine 3(2) embedded pair (``scipy.integrate.RK23``) with explicit Gustafsson step
+  control (Gustafsson 1991, ACM TOMS; constants from Fekete, Conde & Shadid, arXiv:1806.08693,
+  sec. 3.1). Spline knots and ruler edges are landed on exactly so steps never straddle kinks.
 """
 
 import math
@@ -49,14 +36,11 @@ from scipy.interpolate import BSpline, PPoly
 
 from retrofit.types import FloatArray
 
-# Units: arena unit = 1, cruise = 1, so grip = cruise^2 / arena unit = 1.
-_GRIP = 1.0
+# Units: arena unit = 1, crest speed = 1, gravity = 1.
 _CRUISE = 1.0
-# Cabin: maximally flat (Butterworth) damping; natural frequency of a one-unit bend at cruise.
+# Cabin: maximally flat (Butterworth) damping; 1 cycle per arena unit (omega = 2*pi).
 _CABIN_DAMPING = 1.0 / math.sqrt(2.0)
-_CABIN_OMEGA = 1.0
-# Corner cap where grip forces speed below cruise: v^2 <= grip / |bend| drops under cruise^2.
-_CORNER_BEND = _GRIP / (_CRUISE * _CRUISE)
+_CABIN_OMEGA = 2.0 * math.pi
 # Ruler geometry (no free constants):
 # - A straight line has m = 2 parameters -> m + 1 = 3 Chebyshev alternation spans (L / 3),
 #   giving minimum ruler foot W_foot = L / 6 (half an alternation span).
@@ -115,10 +99,6 @@ def ruler_profile_on_grid(
     * ``e_hinge(s)``: orthogonal RMS residual of a local ruler of length ``W_foot`` straddling ``s``
       (catches C^0 hinges between two straight arms such as a delayed ramp);
     * ``R(s) = max(min(e_left(s), e_right(s)), e_hinge(s))``.
-
-    Every term uses 0th-derivative positions ``(x, y)`` only: zero on any straight line, ~0 on flat
-    or linear flanks, and strictly positive across full S-curve transitions (including inflections
-    where curvature passes through zero) and wide gentle arches where |bend| < 1.
     """
     m = xg.size - 1
     ds = np.hypot(np.diff(xg), np.diff(yg))
@@ -152,9 +132,6 @@ def ruler_profile_on_grid(
         lam_min = np.where(lam_min > eps_tol * (trace_cov + mx * mx + my * my), lam_min, 0.0)
         return np.sqrt(lam_min)
 
-    # Chebyshev alternation: a line has m = 2 parameters -> 3 spans (L / 3), foot W_foot = L / 6.
-    # Evaluate end-peeling and hinge TLS residuals directly in physical arena units so short
-    # endpoint stretches (< W_foot) can never blow up via 1 / span^2 and latch the whole strip.
     w_foot = max(6, round(m / _CHEBYSHEV_FOOT_DIV))
     w_foot_len = w_foot * h
     idx = np.arange(m, dtype=np.int64)
@@ -176,11 +153,7 @@ def ruler_profile_on_grid(
 
 
 class ExactPath:
-    """Exact geometry of a parametric B-spline path (tau(q), u(q)), q in [0, 1].
-
-    Each knot span is one polynomial piece. ``local`` can evaluate a named piece anywhere,
-    which gives one-sided limits at knots (a step that ends on a knot uses the piece it rode).
-    """
+    """Exact geometry of a parametric B-spline path (x(q), y(q)), q in [0, 1]."""
 
     def __init__(self, spl_tau: BSpline, spl_u: BSpline) -> None:
         self._x = spl_tau
@@ -218,6 +191,20 @@ class ExactPath:
         d = q - self._lo_list[i]
         return _horner(self._tx[i][0], d), _horner(self._ty[i][0], d)
 
+    def y_max(self) -> float:
+        """Exact global maximum of y(q) over q in [0, 1] across all polynomial pieces."""
+        best = max(self.point(0.0)[1], self.point(1.0)[1])
+        for i in range(self._n_spans):
+            width = float(self._hi[i] - self._lo[i])
+            cy0 = self._ty[i][0]
+            best = max(best, _horner(cy0, 0.0), _horner(cy0, width))
+            dy_c = self._cy[i][1]
+            if dy_c.size > 1:
+                for r in np.roots(dy_c):
+                    if abs(r.imag) <= 1e-12 * width and 0.0 < r.real < width:
+                        best = max(best, _horner(cy0, float(r.real)))
+        return float(best)
+
     def local(self, q: float, span: int | None = None) -> tuple[float, float, float, float]:
         """Return (m = ds/dq, heading, bend, d(bend)/dq) at q on piece ``span``."""
         i = self.span(q) if span is None else span
@@ -236,48 +223,8 @@ class ExactPath:
         return m, math.atan2(y1, x1), kappa, dkappa
 
     def breakpoints(self) -> FloatArray:
-        """Interior knots and every bend extremum, sorted, inside (0, 1).
-
-        d(bend)/dq jumps at the knots of a cubic spline, so each knot span is integrated
-        separately (restart at a discontinuity). Inside a span the bend's extrema are the real
-        roots of P = N' |r'|^2 - 3 N (x'x'' + y'y''), N = x'y'' - y'x'', a polynomial of degree
-        4k - 6 built exactly from the piece's coefficients. A breadcrumb lands on each one.
-        """
-        out = [float(v) for v in self.knots[1:-1]]
-        if self._deg >= 3:
-            for i in range(self._lo.size):
-                cx, cy = self._cx[i], self._cy[i]
-                x1, x2, x3 = (np.poly1d(c) for c in cx[1:4])
-                y1, y2, y3 = (np.poly1d(c) for c in cy[1:4])
-                num = x1 * y2 - y1 * x2
-                poly = (x1 * y3 - y1 * x3) * (x1 * x1 + y1 * y1) - 3 * num * (x1 * x2 + y1 * y2)
-                width = float(self._hi[i] - self._lo[i])
-                for r in np.roots(poly.coeffs) if poly.order > 0 else []:
-                    if abs(r.imag) <= 1e-12 * width and 0.0 < r.real < width:
-                        out.append(float(self._lo[i] + r.real))
-        return np.unique(np.asarray(out, dtype=np.float64))
-
-    def bend_crossings(self, level: float) -> FloatArray:
-        """Every q inside (0, 1) where |bend| = level, sorted.
-
-        Inside a span |bend| = level is N^2 = level^2 |r'|^6 with N = x'y'' - y'x'', a
-        polynomial of degree 6k - 6 built exactly from the piece's coefficients; its real
-        roots inside the span are the crossings. Knots are left to ``breakpoints``.
-        """
-        out: list[float] = []
-        if self._deg >= 2:
-            for i in range(self._lo.size):
-                cx, cy = self._cx[i], self._cy[i]
-                x1, x2 = (np.poly1d(c) for c in cx[1:3])
-                y1, y2 = (np.poly1d(c) for c in cy[1:3])
-                num = x1 * y2 - y1 * x2
-                speed2 = x1 * x1 + y1 * y1
-                poly = num * num - (level * level) * speed2 * speed2 * speed2
-                width = float(self._hi[i] - self._lo[i])
-                for r in np.roots(poly.coeffs) if poly.order > 0 else []:
-                    if abs(r.imag) <= 1e-12 * width and 0.0 < r.real < width:
-                        out.append(float(self._lo[i] + r.real))
-        return np.unique(np.asarray(out, dtype=np.float64))
+        """Interior knots sorted inside (0, 1) where the cubic spline changes polynomial piece."""
+        return np.unique(np.asarray(self.knots[1:-1], dtype=np.float64))
 
     def ruler_analysis(
         self, n_bins: int = _RULER_BINS
@@ -306,7 +253,6 @@ class ExactPath:
         if not np.any(v > 0.0):
             return q_mid, prof, cut, ()
 
-        # Extract contiguous positive runs in s, extending to 0 or L when end bins are active.
         s_runs: list[tuple[float, float]] = []
         start: float | None = 0.0 if v[0] > 0.0 else None
         for i in range(v.size - 1):
@@ -330,67 +276,12 @@ class ExactPath:
         return q_mid, prof, cut, tuple(q_intervals)
 
 
-def _cap(kappa: float, dkappa: float) -> tuple[float, float]:
-    """Corner limit on v^2 and its rate d/dq: cruise unless the bend is sharper than one unit."""
-    k = abs(kappa)
-    if k * _CRUISE * _CRUISE <= _GRIP:
-        return _CRUISE * _CRUISE, 0.0
-    return _GRIP / k, -math.copysign(1.0, kappa) * _GRIP * dkappa / (kappa * kappa)
-
-
-def _budget(w: float, kappa: float) -> float:
-    """Longitudinal grip left at v^2 = w on a bend kappa (friction circle)."""
-    a_n = w * kappa
-    return math.sqrt(max(0.0, _GRIP * _GRIP - a_n * a_n))
-
-
-# Modes of one speed pass (a hybrid system: one smooth vector field per mode).
-FREE, AT_CRUISE, AT_CORNER = 0, 1, 2
-
-
-def _pass_rate(mode: int, w: float, kappa: float, m: float, dkappa: float) -> float:
-    """d(v^2)/dx of a pass in ``mode`` (``dkappa`` = d(bend)/dx in the pass direction).
-
-    Each mode keeps its own formula across a whole step, even at stage points on the far side
-    of a switch: free = 2 * budget * ds/dx; at cruise = 0; at a corner = d(1/|bend|)/dx.
-    """
-    if mode == FREE:
-        return 2.0 * _budget(w, kappa) * m
-    if mode == AT_CRUISE:
-        return 0.0
-    return -math.copysign(1.0, kappa) * _GRIP * dkappa / (kappa * kappa)
-
-
-def _pass_valid(mode: int, w: float, kappa: float, m: float, cap: float, dcap: float) -> bool:
-    """Whether the pass may stay in ``mode``: free below the cap; on the cap while grip can
-    keep up with it (cap not rising faster than the pass can accelerate), and on the same cap."""
-    corner = abs(kappa) * _CRUISE * _CRUISE > _GRIP
-    if mode == FREE:
-        return w <= cap
-    if mode == AT_CRUISE and corner:
-        return False
-    if mode == AT_CORNER and not corner:
-        return False
-    return dcap <= 2.0 * _budget(cap, kappa) * m
-
-
-def _pass_pick(
-    w: float, kappa: float, m: float, cap: float, dcap: float, rtol: float, atol: float
-) -> int:
-    """Mode at a restart: on the cap if within the error tolerance of it and grip keeps up."""
-    if w >= cap - (atol + rtol * cap) and dcap <= 2.0 * _budget(cap, kappa) * m:
-        return AT_CORNER if abs(kappa) * _CRUISE * _CRUISE > _GRIP else AT_CRUISE
-    return FREE
-
-
 @dataclass(frozen=True, slots=True)
 class _Steps:
     x: FloatArray
     y: FloatArray
     slope_in: FloatArray
     slope_out: FloatArray
-    events: FloatArray
-    modes: tuple[tuple[int, ...], ...]
     rejected: int
     _x_list: tuple[float, ...] = ()
 
@@ -423,14 +314,12 @@ class _Steps:
         )
 
 
-
-Mode = tuple[int, ...]
-Field = Callable[[float, FloatArray, Mode], FloatArray]
+Field = Callable[[float, FloatArray, int], FloatArray]
 
 
 def _start_step(
     f: Field,
-    mode: Mode,
+    span_id: int,
     x0: float,
     y: FloatArray,
     k1: FloatArray,
@@ -438,30 +327,27 @@ def _start_step(
     rtol: float,
     atol: float,
 ) -> float:
-    """Starting step: Hairer, Norsett & Wanner I, p. 169 (as cited in arXiv:1806.08693).
-
-    ``span`` is signed (negative for a pass that runs backwards); the result is a magnitude.
-    """
+    """Starting step: Hairer, Norsett & Wanner I, p. 169 (as cited in arXiv:1806.08693)."""
     sign = math.copysign(1.0, span)
     span = abs(span)
     sc0 = atol + np.abs(y) * rtol
     d0 = float(np.max(np.abs(y) / sc0))
     d1 = float(np.max(np.abs(k1) / sc0))
     h0 = min(1e-6 if d0 < 1e-5 or d1 < 1e-5 else 0.01 * d0 / d1, span)
-    d2 = float(np.max(np.abs(f(x0 + sign * h0, y + sign * h0 * k1, mode) - k1) / sc0)) / h0
+    d2 = float(np.max(np.abs(f(x0 + sign * h0, y + sign * h0 * k1, span_id) - k1) / sc0)) / h0
     big = max(d1, d2)
     h1 = max(1e-6, h0 * 1e-3) if big <= 1e-15 else (0.01 / big) ** (1.0 / _ERR_ORDER)
     return min(100.0 * h0, h1, span)
 
 
 def _bs23(
-    f: Field, mode: Mode, x: float, y: FloatArray, ka: FloatArray, h: float, x_new: float
+    f: Field, span_id: int, x: float, y: FloatArray, ka: FloatArray, h: float, x_new: float
 ) -> tuple[FloatArray, FloatArray, FloatArray]:
-    """One Bogacki-Shampine step in one mode: (y_new, slope at the end, embedded error)."""
-    kb = f(x + _BS_C[1] * h, y + h * 0.5 * ka, mode)
-    kc = f(x + _BS_C[2] * h, y + h * 0.75 * kb, mode)
+    """One Bogacki-Shampine step on one spline piece: (y_new, slope at end, embedded error)."""
+    kb = f(x + _BS_C[1] * h, y + h * 0.5 * ka, span_id)
+    kc = f(x + _BS_C[2] * h, y + h * 0.75 * kb, span_id)
     y_new = y + h * (_BS_B[0] * ka + _BS_B[1] * kb + _BS_B[2] * kc)
-    kd = f(x_new, y_new, mode)
+    kd = f(x_new, y_new, span_id)
     err_vec = h * (_BS_E[0] * ka + _BS_E[1] * kb + _BS_E[2] * kc + _BS_E[3] * kd)
     return y_new, kd, err_vec
 
@@ -472,39 +358,24 @@ def _ride_adaptive(
     x0: float,
     x1: float,
     *,
-    pick: Callable[[float, FloatArray], Mode],
-    valid: Callable[[float, FloatArray, Mode], bool],
-    project: Callable[[float, FloatArray, Mode], FloatArray],
+    pick_span: Callable[[float], int],
     breaks: FloatArray,
     rtol: float,
     atol: float,
     max_steps: int = 200_000,
 ) -> _Steps:
-    """Integrate a hybrid system y' = f(x, y, mode) with BS3(2) and the Gustafsson controller.
-
-    Inside a step the mode is fixed, so every stage uses one smooth vector field. ``valid``
-    says whether the mode still holds at the end of a step; if not, the switch is an event,
-    bracketed to 1e-12 of the span by bisection on the step, and the step lands just past it.
-    ``breaks`` are known kinks of f, landed on exactly. At each landing ``pick`` chooses the
-    mode, ``project`` puts the state on that mode's constraint (the cap), and the method
-    restarts (fresh slope, fresh controller memory). Returns every accepted step (the
-    breadcrumbs), the slopes on each side, and the step the controller asked for at each one,
-    which landing does not shorten.
-    """
+    """Integrate smooth piecewise ODE y' = f(x, y, span) with BS3(2) + Gustafsson step control."""
     span = x1 - x0
-    d = math.copysign(1.0, span)  # direction: a pass may run from x0 down to x1
+    d = math.copysign(1.0, span)
     tiny = 1e-12 * abs(span)
     inside = [float(v) for v in breaks if min(x0, x1) + tiny < v < max(x0, x1) - tiny]
     stops = sorted(inside, key=lambda v: d * v) + [x1]
     y = np.asarray(y0, dtype=np.float64)
-    mode = pick(x0, y)
-    y = project(x0, y, mode)
-    k1 = f(x0, y, mode)
-    h = _start_step(f, mode, x0, y, k1, span, rtol, atol)
+    span_id = pick_span(x0)
+    k1 = f(x0, y, span_id)
+    h = _start_step(f, span_id, x0, y, k1, span, rtol, atol)
 
-    # s_in[k]: slope arriving at crumb k; s_out[k]: slope leaving it (one-sided at restarts).
-    xs, ys, s_in, s_out, events = [x0], [y.copy()], [k1.copy()], [k1.copy()], []
-    step_modes: list[Mode] = []
+    xs, ys, s_in, s_out = [x0], [y.copy()], [k1.copy()], [k1.copy()]
     x = x0
     rejected = 0
     for stop in stops:
@@ -516,17 +387,7 @@ def _ride_adaptive(
             landing = h >= d * (stop - x) - tiny
             x_new = stop if landing else x + d * h
             h_try = d * (x_new - x)
-            y_new, kd, err_vec = _bs23(f, mode, x, y, k1, d * h_try, x_new)
-            switched = not valid(x_new, y_new, mode)
-            if switched:
-                lo, hi = 0.0, h_try
-                while hi - lo > tiny:
-                    mid = 0.5 * (lo + hi)
-                    y_mid = _bs23(f, mode, x, y, k1, d * mid, x + d * mid)[0]
-                    lo, hi = (mid, hi) if valid(x + d * mid, y_mid, mode) else (lo, mid)
-                h_try = hi
-                x_new = x + d * h_try
-                y_new, kd, err_vec = _bs23(f, mode, x, y, k1, d * h_try, x_new)
+            y_new, kd, err_vec = _bs23(f, span_id, x, y, k1, d * h_try, x_new)
             sc = atol + np.maximum(np.abs(y), np.abs(y_new)) * rtol
             err = float(np.max(np.abs(err_vec) / sc))
             if not math.isfinite(err):
@@ -538,27 +399,18 @@ def _ride_adaptive(
                 beta = err ** (-_K1 / _ERR_ORDER) * (err_prev / err) ** (_K2 / _ERR_ORDER)
             fac_max = _FAC if just_rejected else _FAC_MAX
             h_next = h_try * min(fac_max, max(_FAC_MIN, _FAC * beta))
-            shortened = landing or switched
 
-            # A step no longer than the event resolution (one bisection bracket) is taken as is.
             if err <= 1.0 or h_try <= 2.0 * tiny:
-                step_modes.append(mode)
                 x = x_new
-                restart = switched or x == stop
-                if restart:
-                    if switched:
-                        events.append(x)
-                    mode = pick(x, y_new)
-                    y_new = project(x, y_new, mode)
                 y = y_new
                 xs.append(x)
                 ys.append(y.copy())
                 s_in.append(kd.copy())
-                # A landing step was cut on purpose: keep the controller's own step size.
-                h = h if shortened else h_next
+                h = h if landing else h_next
                 just_rejected = False
-                if restart:
-                    k1 = f(x, y, mode)
+                if x == stop:
+                    span_id = pick_span(x)
+                    k1 = f(x, y, span_id)
                     err_prev = None
                 else:
                     k1 = kd
@@ -570,19 +422,14 @@ def _ride_adaptive(
                 h = max(h_next, tiny)
     x_arr, y_arr = np.asarray(xs), np.asarray(ys)
     sin_arr, sout_arr = np.asarray(s_in), np.asarray(s_out)
-    modes = tuple(step_modes)
     if d < 0.0:
-        # Store ascending: the slope that arrived at a crumb is the one leaving it to the right.
         x_arr, y_arr = x_arr[::-1], y_arr[::-1]
         sin_arr, sout_arr = sout_arr[::-1], sin_arr[::-1]
-        modes = modes[::-1]
     return _Steps(
         x=x_arr,
         y=y_arr,
         slope_in=sin_arr,
         slope_out=sout_arr,
-        events=np.sort(np.asarray(events)),
-        modes=modes,
         rejected=rejected,
         _x_list=tuple(float(v) for v in x_arr),
     )
@@ -590,7 +437,7 @@ def _ride_adaptive(
 
 @dataclass(frozen=True, slots=True)
 class Ride:
-    """Breadcrumbs of one Tracer ride; every array is indexed by breadcrumb."""
+    """Breadcrumbs of one Tracer ride: independent Rollercoaster + Gondola + Ruler on the string."""
 
     param: FloatArray
     distance: FloatArray
@@ -598,16 +445,23 @@ class Ride:
     height: FloatArray
     heading: FloatArray
     bend: FloatArray
-    speed: FloatArray
-    braking: FloatArray
-    side_force: FloatArray
-    swing: FloatArray
-    ride_time: FloatArray
+    # Top / Rollercoaster (exact analytic energy conservation, g=1, v_top=1)
+    coaster_speed: FloatArray
+    coaster_tan: FloatArray
+    coaster_norm: FloatArray
+    # Bottom / Gondola (constant unit speed v_g=1, 2-axis Butterworth cabin omega=2*pi)
+    swing_x: FloatArray
+    swing_y: FloatArray
     ruler: FloatArray
     hot: tuple[tuple[float, float], ...]
     rejected_steps: int
     rtol: float
     atol: float
+
+    @property
+    def swing(self) -> FloatArray:
+        """Combined 2-axis gondola cabin deflection magnitude hypot(swing_x, swing_y)."""
+        return np.hypot(self.swing_x, self.swing_y)
 
     def hot_segments(self) -> tuple[tuple[float, float], ...]:
         """Stretches of the straightened string where a straight ruler fails to fit (the 0th-
@@ -632,172 +486,59 @@ def ride_path(
     rtol: float = DEFAULT_RTOL,
     atol: float = DEFAULT_ATOL,
 ) -> Ride:
-    """Ride the exact path: backward braking sweep, then the forward ride with the cabin."""
+    """Ride the exact path with two independent parallel cars: Rollercoaster and Gondola."""
     q_mid_ruler, prof_ruler, _, q_ruler_intervals = path.ruler_analysis()
     ruler_breaks = np.asarray(
         [q for pair in q_ruler_intervals for q in pair if 0.0 < q < 1.0],
         dtype=np.float64,
     )
-    breaks = np.unique(
-        np.concatenate([path.breakpoints(), path.bend_crossings(_CORNER_BEND), ruler_breaks])
-    )
+    breaks = np.unique(np.concatenate([path.breakpoints(), ruler_breaks]))
+    y_max = path.y_max()
 
-    def geo(q: float, span: int | None = None) -> tuple[float, float, float, float, float, float]:
-        """(m, heading, bend, cap, d cap/dq, d bend/dq) at q on piece ``span``."""
-        m, theta, kappa, dkappa = path.local(q, span)
-        cap, dcap = _cap(kappa, dkappa)
-        return m, theta, kappa, cap, dcap, dkappa
+    two_zeta_omega = 2.0 * _CABIN_DAMPING * _CABIN_OMEGA
+    omega2 = _CABIN_OMEGA * _CABIN_OMEGA
 
-    def project(q: float, y: FloatArray, j: int, pass_mode: int, span: int) -> FloatArray:
-        out = y.copy()
-        cap = geo(q, span)[3]
-        out[j] = cap if pass_mode != FREE else min(max(out[j], 0.0), cap)
-        return out
+    # State: [distance, px, qx, py, qy] advancing along arc length ds = m * dq at constant v_g = 1.
+    # swing_x = -qx and swing_y = -qy solve phi'' + 2*zeta*omega*phi' + omega^2*(phi + a(s)) = 0.
+    def f_gondola(q: float, y: FloatArray, span_id: int) -> FloatArray:
+        m, theta, _, _ = path.local(q, span_id)
+        tx = math.cos(theta)
+        ty = math.sin(theta)
+        px, qx, py, qy = float(y[1]), float(y[2]), float(y[3]), float(y[4])
+        return np.array(
+            [
+                m,
+                qx * m,
+                (-omega2 * (px - tx) - two_zeta_omega * qx) * m,
+                qy * m,
+                (-omega2 * (py - ty) - two_zeta_omega * qy) * m,
+            ]
+        )
 
-    def pick_pass(q: float, w: float, sign: float, span: int) -> int:
-        m, _, kappa, cap, dcap, _ = geo(q, span)
-        return _pass_pick(w, kappa, m, cap, sign * dcap, rtol, atol)
-
-    def valid_pass(q: float, w: float, sign: float, pass_mode: int, span: int) -> bool:
-        m, _, kappa, cap, dcap, _ = geo(q, span)
-        return _pass_valid(pass_mode, w, kappa, m, cap, sign * dcap)
-
-    # Backward sweep, run from q = 1 down to 0: the fastest the Tracer may go and still brake
-    # in time. Its rate per unit of backward travel is the pass rate; per unit q it is minus.
-    def f_back(q: float, y: FloatArray, mode: Mode) -> FloatArray:
-        m, _, kappa, _, _, dkappa = geo(q, mode[0])
-        return np.array([-_pass_rate(mode[1], float(y[0]), kappa, m, -dkappa)])
-
-    def pick_back(q: float, y: FloatArray) -> Mode:
-        span = path.span(q, forward=False)
-        return span, pick_pass(q, float(y[0]), -1.0, span)
-
-    back = _ride_adaptive(
-        f_back,
-        np.array([geo(1.0, path.span(1.0, forward=False))[3]]),
-        1.0,
+    _, theta0, _, _ = path.local(0.0, path.span(0.0))
+    y_init = np.array([0.0, math.cos(theta0), 0.0, math.sin(theta0), 0.0])
+    fwd = _ride_adaptive(
+        f_gondola,
+        y_init,
         0.0,
-        pick=pick_back,
-        valid=lambda q, y, md: valid_pass(q, float(y[0]), -1.0, md[1], md[0]),
-        project=lambda q, y, md: project(q, y, 0, md[1], md[0]),
+        1.0,
+        pick_span=path.span,
         breaks=breaks,
         rtol=rtol,
         atol=atol,
     )
 
-    # Where the braking pass changes mode (at an event or a restart on a break) its rate jumps.
-    # Between those points (segments, in q) its mode is fixed, and the forward ride carries the
-    # segment in its own mode and lands on every change.
-    pass_modes = [md[1] for md in back.modes]
-    changes = [i for i in range(1, len(pass_modes)) if pass_modes[i] != pass_modes[i - 1]]
-    q_events_list = [float(back.x[i]) for i in changes]
-    q_events = np.asarray(q_events_list, dtype=np.float64)
-    seg_mode = [pass_modes[0]] + [pass_modes[i] for i in changes]
-    n_seg_max = len(seg_mode) - 1
-
-    def pass_value(raw: float, pass_mode: int, cap: float) -> float:
-        """A pass pinned to the cap is worth the cap; a free pass never exceeds it."""
-        return cap if pass_mode != FREE else min(raw, cap)
-
-    def w_back(q: float, span: int, seg: int) -> float:
-        """Braking limit v^2 at q, from the backward pass's dense output."""
-        raw = back.dense(q, 0)
-        if not raw > 0.0:
-            raise RuntimeError("Tracer braking limit left the positive range")
-        return pass_value(raw, seg_mode[seg], geo(q, span)[3])
-
-    def use_forward(w_f: float, fwd_mode: int, w_b: float, back_mode: int) -> bool:
-        """The ride is the slower pass. On a tie, a free pass wins over one pinned to the cap:
-        a pinned pass would change speed with no grip left (a_T needs budget, and on a corner
-        limit the whole budget is a_N), which the friction circle forbids."""
-        if w_f != w_b:
-            return w_f < w_b
-        return fwd_mode == FREE or back_mode != FREE
-
-    def ride_state(
-        q: float, w_f_raw: float, span: int, seg: int, fwd_mode: int, use_fwd: bool
-    ) -> tuple[float, ...]:
-        """(m, heading, bend, v^2, d(v^2)/dq) of the ride on the given branch."""
-        m, theta, kappa, cap, _, dkappa = geo(q, span)
-        if use_fwd:
-            w_f = pass_value(w_f_raw, fwd_mode, cap)
-            return m, theta, kappa, w_f, _pass_rate(fwd_mode, w_f, kappa, m, dkappa)
-        w_b = w_back(q, span, seg)
-        return m, theta, kappa, w_b, -_pass_rate(seg_mode[seg], w_b, kappa, m, -dkappa)
-
-    two_zeta_omega = 2.0 * _CABIN_DAMPING * _CABIN_OMEGA
-    omega2 = _CABIN_OMEGA * _CABIN_OMEGA
-
-    def loads(
-        q: float, y: FloatArray, mode: Mode
-    ) -> tuple[float, float, float, float, float, float]:
-        """(m, heading, bend, speed, a_T, a_N); a_T = d(v^2 / 2)/ds, a_N = v^2 * bend."""
-        m, theta, kappa, w, dw = ride_state(
-            q, float(y[1]), mode[0], mode[1], mode[2], bool(mode[3])
-        )
-        w = max(w, 0.0)
-        return m, theta, kappa, math.sqrt(w), 0.5 * dw / m / _GRIP, w * kappa / _GRIP
-
-    # Forward state: [distance, v^2 forward pass, ride time, cabin angle, cabin rate].
-    # Mode: (spline piece, braking segment, forward pass mode, forward branch active).
-    def f_fwd(q: float, y: FloatArray, mode: Mode) -> FloatArray:
-        m, theta, kappa, v, a_t, a_n = loads(q, y, mode)
-        dkappa = geo(q, mode[0])[5]
-        a_x = a_t * math.cos(theta) - a_n * math.sin(theta)
-        dt = m / v
-        return np.array(
-            [
-                m,
-                _pass_rate(mode[2], float(y[1]), kappa, m, dkappa),
-                dt,
-                float(y[4]) * dt,
-                (-omega2 * (float(y[3]) + a_x) - two_zeta_omega * float(y[4])) * dt,
-            ]
-        )
-
-    def pick_fwd(q: float, y: FloatArray) -> Mode:
-        span = path.span(q)
-        seg = bisect_right(q_events_list, q)
-        if seg > n_seg_max:
-            seg = n_seg_max
-        pm = pick_pass(q, float(y[1]), 1.0, span)
-        w_f = pass_value(float(y[1]), pm, geo(q, span)[3])
-        fwd = use_forward(w_f, pm, w_back(q, span, seg), seg_mode[seg])
-        return span, seg, pm, int(fwd)
-
-    def valid_fwd(q: float, y: FloatArray, mode: Mode) -> bool:
-        span, seg, pm, _ = mode
-        if not valid_pass(q, float(y[1]), 1.0, pm, span):
-            return False
-        w_f = pass_value(float(y[1]), pm, geo(q, span)[3])
-        return bool(mode[3]) == use_forward(w_f, pm, w_back(q, span, seg), seg_mode[seg])
-
-    w0 = geo(0.0, path.span(0.0))[3]
-    y_init = np.array([0.0, w0, 0.0, 0.0, 0.0])
-    mode0 = pick_fwd(0.0, y_init)
-    _, theta0, _, _, at0, an0 = loads(0.0, y_init, mode0)
-    # The cabin starts at rest in its quasi-static lean (phi = -a_x, the steady solution).
-    y_init[3] = -(at0 * math.cos(theta0) - an0 * math.sin(theta0))
-    fwd = _ride_adaptive(
-        f_fwd,
-        y_init,
-        0.0,
-        1.0,
-        pick=pick_fwd,
-        valid=valid_fwd,
-        project=lambda q, y, md: project(q, y, 1, md[2], md[0]),
-        breaks=np.concatenate([breaks, q_events]),
-        rtol=rtol,
-        atol=atol,
-    )
-    modes = [pick_fwd(float(qq), yy) for qq, yy in zip(fwd.x, fwd.y, strict=True)]
-
     n = fwd.x.size
-    cols = np.empty((n, 8))
-    for i, (qq, yy) in enumerate(zip(fwd.x, fwd.y, strict=True)):
-        tau, u = path.point(float(qq))
-        m, theta, kappa, v, a_t, a_n = loads(float(qq), yy, modes[i])
-        cols[i] = (tau, u, theta, kappa, v, a_t, a_n, m)
+    cols = np.empty((n, 7))
+    for i, qq in enumerate(fwd.x):
+        qf = float(qq)
+        x_pt, y_pt = path.point(qf)
+        _, theta, kappa, _ = path.local(qf, path.span(qf))
+        v_c2 = _CRUISE * _CRUISE + 2.0 * max(0.0, y_max - y_pt)
+        c_speed = math.sqrt(v_c2)
+        c_tan = -math.sin(theta)
+        c_norm = math.cos(theta) + v_c2 * kappa
+        cols[i] = (x_pt, y_pt, theta, kappa, c_speed, c_tan, c_norm)
 
     distance = fwd.y[:, 0]
     ruler = (
@@ -806,7 +547,6 @@ def ride_path(
         else np.zeros(n, dtype=np.float64)
     )
 
-    # Every interior ruler crossing was added to ``breaks``, so a breadcrumb sits right on qa/qb.
     hot: list[tuple[float, float]] = []
     for qa, qb in q_ruler_intervals:
         ia = 0 if qa <= 0.0 else int(np.argmin(np.abs(fwd.x - qa)))
@@ -825,15 +565,14 @@ def ride_path(
         height=cols[:, 1],
         heading=np.unwrap(cols[:, 2]),
         bend=cols[:, 3],
-        speed=cols[:, 4],
-        braking=cols[:, 5],
-        side_force=cols[:, 6],
-        swing=fwd.y[:, 3],
-        ride_time=fwd.y[:, 2],
+        coaster_speed=cols[:, 4],
+        coaster_tan=cols[:, 5],
+        coaster_norm=cols[:, 6],
+        swing_x=-fwd.y[:, 2],
+        swing_y=-fwd.y[:, 4],
         ruler=ruler,
         hot=tuple(hot),
-        rejected_steps=back.rejected + fwd.rejected,
+        rejected_steps=fwd.rejected,
         rtol=rtol,
         atol=atol,
     )
-
