@@ -1,7 +1,7 @@
 """Core immutable data containers for Retrofit."""
 
 from dataclasses import dataclass
-from typing import overload
+from typing import Any, overload
 
 import numpy as np
 from numpy.typing import NDArray
@@ -71,107 +71,15 @@ class TraceData:
 
 
 @dataclass(frozen=True, slots=True)
-class Trajectory:
-    """Continuous smoothed trajectory, derivatives, and calibrated uncertainty bands."""
+class BoxPrediction:
+    """MoE Object prediction attached to a ruler feature window."""
 
-    tau: FloatArray
-    u: FloatArray
-    du: FloatArray
-    d2u: FloatArray
-    sigma_u: FloatArray
-    sigma_du: FloatArray
-    sigma_d2u: FloatArray
-    u_log: FloatArray
-    d2u_log: FloatArray
-    z_lin: FloatArray
-    z_log: FloatArray
-    noise_var: float
-    roughness: float
-    trace: TraceData
-
-
-@dataclass(frozen=True, slots=True)
-class Breadcrumb:
-    """Adaptive step sample dropped by the line-follower car."""
-
-    tau: float
-    u: float
-    step: float
-    error: float
-
-
-@dataclass(frozen=True, slots=True)
-class Box:
-    """Base 2D normalized bounding box on (tau, u)."""
-
-    index: int
+    window_index: int
     tau_start: float
     tau_end: float
-    u_min: float
-    u_max: float
-
-    @property
-    def width(self) -> float:
-        return self.tau_end - self.tau_start
-
-    @property
-    def height(self) -> float:
-        return self.u_max - self.u_min
-
-
-@dataclass(frozen=True, slots=True)
-class Alpha(Box):
-    """Non-overlapping episode box sliced in low-curvature gaps."""
-
-
-@dataclass(frozen=True, slots=True)
-class Theta(Box):
-    """Composite transition or periodic motif envelope providing macro context."""
-
-    alpha_index: int
-    beta_indices: tuple[int, ...]
-    is_periodic: bool = False
-    cycle_count: int = 1
-
-
-@dataclass(frozen=True, slots=True)
-class Beta(Box):
-    """Tight feature box localized directly on an angular bend or peak."""
-
-    alpha_index: int
-    theta_index: int
-    u_start: float
-    u_end: float
-    tau_peak: float
-    u_peak: float
-    theta_in: float
-    theta_out: float
-    curvature_sign: int
-    max_z_lin: float
-    max_z_log: float
-
-
-@dataclass(frozen=True, slots=True)
-class ScanResult:
-    """Complete Stage 1 geometry output from the trajectory and car scanner."""
-
-    trajectory: Trajectory
-    breadcrumbs: tuple[Breadcrumb, ...]
-    density: FloatArray
-    alpha_cuts: tuple[float, ...]
-    alphas: tuple[Alpha, ...]
-    thetas: tuple[Theta, ...]
-    betas: tuple[Beta, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class BoxPrediction:
-    """MoE Object prediction attached to an Alpha episode."""
-
-    alpha_index: int
     top_object: str
     probability: float
-    regime: str
+    status: str = "type"
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,12 +105,11 @@ class CandidateFit:
 
 @dataclass(frozen=True, slots=True)
 class DiscoveryResult:
-    """End-to-end discovery output from scan, MoE proposal, and Radau verification."""
+    """End-to-end discovery output from Curve, optional MoE proposal, and Radau verification."""
 
     status: str
-    scan: ScanResult
+    curve: Any  # Curve (avoids circular import with retrofit.curve.builder)
     box_predictions: tuple[BoxPrediction, ...]
-    regime_weights: dict[str, float]
     candidates: tuple[CandidateFit, ...]
     next_sample_t: float | None
     next_sample_reason: str

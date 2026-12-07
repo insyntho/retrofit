@@ -1,5 +1,7 @@
 """Nonlinear saturation and cooperative Objects: MichaelisMenten, Logistic, Hill."""
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 from scipy.special import wrightomega
 
@@ -11,7 +13,10 @@ from retrofit.objects.base import (
     integrate_ode,
     resolve_input_symbol,
 )
-from retrofit.types import FloatArray, ScanResult, TraceData
+from retrofit.types import FloatArray, TraceData
+
+if TYPE_CHECKING:
+    from retrofit.curve.builder import Curve
 
 
 class MichaelisMenten(Object):
@@ -33,7 +38,8 @@ class MichaelisMenten(Object):
         u_rem = k_m * wrightomega(np.log(u0 / k_m) + (u0 - v_max * dt) / k_m)
         return y0 + (u0 - u_rem)
 
-    def build_ode(self, trace: TraceData, scan: ScanResult) -> ObjectBuild:
+    def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
+        del curve
         t0 = trace.scale.t0
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale
@@ -153,7 +159,8 @@ class Logistic(Object):
         r = np.log(ratio) / t_inflect
         return k_cap / (1.0 + ratio * np.exp(-r * dt))
 
-    def build_ode(self, trace: TraceData, scan: ScanResult) -> ObjectBuild:
+    def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
+        del curve
         t0 = trace.scale.t0
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale
@@ -235,7 +242,8 @@ class Hill(Object):
         theta = np.array([y0, kb, v_max, k_half, n, d], dtype=np.float64)
         return integrate_ode(ode, t, theta)
 
-    def build_ode(self, trace: TraceData, scan: ScanResult) -> ObjectBuild:
+    def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
+        del curve
         t0 = trace.scale.t0
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale

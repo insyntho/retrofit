@@ -81,7 +81,6 @@ def train_moe_from_dataset(
     x_tr = torch.from_numpy(tr_curves).to(dev)
     c_tr = torch.from_numpy(tr_ctx).to(dev)
     y_tr = torch.from_numpy(dataset.labels[train_idx]).to(dev)
-    r_tr = torch.from_numpy(dataset.regimes[train_idx]).to(dev)
     q_tr = (
         torch.from_numpy(dataset.soft_targets[train_idx]).to(dev)
         if has_verdicts and dataset.soft_targets is not None
@@ -96,7 +95,6 @@ def train_moe_from_dataset(
     val_c = torch.from_numpy(dataset.curves[val_idx]).to(dev)
     val_ctx = torch.from_numpy(dataset.contexts[val_idx]).to(dev)
     val_lbl = torch.from_numpy(dataset.labels[val_idx]).to(dev)
-    val_reg = torch.from_numpy(dataset.regimes[val_idx]).to(dev)
     val_id = (
         torch.from_numpy(dataset.identifiable[val_idx]).to(dev)
         if has_verdicts and dataset.identifiable is not None
@@ -114,7 +112,7 @@ def train_moe_from_dataset(
         for i0 in range(0, n_tr, batch_size):
             ib = perm[i0 : i0 + batch_size]
             optimizer.zero_grad(set_to_none=True)
-            logits, regime_probs, ident_logit = model.forward_with_ident(x_tr[ib], c_tr[ib])
+            logits, ident_logit = model.forward_with_ident(x_tr[ib], c_tr[ib])
             if q_tr is not None and id_tr is not None:
                 log_p = F.log_softmax(logits, dim=-1)
                 loss_obj = -(q_tr[ib] * log_p).sum(dim=-1).mean()
@@ -122,21 +120,18 @@ def train_moe_from_dataset(
             else:
                 loss_obj = ce_loss(logits, y_tr[ib])
                 loss_ident = torch.zeros((), device=dev)
-            loss_reg = F.nll_loss(torch.log(regime_probs.clamp_min(1e-8)), r_tr[ib])
-            total_loss = loss_obj + 0.5 * loss_ident + 0.4 * loss_reg
+            total_loss = loss_obj + 0.5 * loss_ident
             total_loss.backward()
             optimizer.step()
         scheduler.step()
 
     model.eval()
     with torch.no_grad():
-        logits, regime_probs, ident_logit = model.forward_with_ident(val_c, val_ctx)
+        logits, ident_logit = model.forward_with_ident(val_c, val_ctx)
         top1 = float((logits.argmax(dim=-1) == val_lbl).float().mean().item())
         k_eval = min(3, len(dataset.object_names))
         top_k_idx = logits.topk(k_eval, dim=-1).indices
         top3 = float((top_k_idx == val_lbl.unsqueeze(1)).any(dim=1).float().mean().item())
-        regime_acc = float((regime_probs.argmax(dim=-1) == val_reg).float().mean().item())
-        entropy = float(-(regime_probs * torch.log(regime_probs + 1e-8)).sum(dim=-1).mean().item())
         ident_acc = (
             float(((torch.sigmoid(ident_logit) >= 0.5).float() == val_id).float().mean().item())
             if val_id is not None
@@ -146,10 +141,8 @@ def train_moe_from_dataset(
     metrics = {
         "top1_acc": top1,
         "top3_acc": top3,
-        "regime_acc": regime_acc,
         "n_train": float(train_idx.size),
         "n_val": float(val_idx.size),
-        "router_entropy": entropy,
         "ident_acc": ident_acc,
     }
     return model, metrics
@@ -163,7 +156,7 @@ def compute_confusion_matrix(model: ObjectMoE, dataset: SymmetricDataset) -> np.
     with torch.no_grad():
         curves = torch.from_numpy(dataset.curves).to(dev)
         contexts = torch.from_numpy(dataset.contexts).to(dev)
-        logits, _ = model(curves, contexts)
+        logits = model(curves, contexts)
         preds = logits.argmax(dim=-1).cpu().numpy()
 
     cm = np.zeros((n_cls, n_cls), dtype=np.int64)

@@ -259,7 +259,7 @@ def fit_adaptive_bspline(
             1978, Ann. Statist. 6:461). When ``sigma == 0`` (exact noiseless data), pick the
             smallest ``m`` whose weighted residual vanishes to machine tolerance.
     Step 4: If ``m* == 2`` (straight line) or ``m* == 3`` (quadratic Bezier), degree-elevate
-            identically to a single cubic piece (4 control points) so ``ExactPath`` always rides
+            identically to a single cubic piece (4 control points) so ``ride_path`` always rides
             a C^2 cubic spline with zero approximation error.
 
     Returns ``(spl_x, spl_y, tau_ctrl, u_ctrl)`` where ``spl_x, spl_y`` live in the banked frame

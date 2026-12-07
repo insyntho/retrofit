@@ -6,7 +6,7 @@ import numpy as np
 
 from retrofit.curve.builder import Curve, build_curve
 from retrofit.curve.geometry import compute_phase_lens, compute_signature
-from retrofit.types import ScanResult, TraceData
+from retrofit.types import TraceData
 
 N_SAMPLES = 64
 N_CURVE_CHANNELS = 12
@@ -99,63 +99,12 @@ def extract_curve_features(
     return channels, context
 
 
-def infer_curve_regime(
-    curve: Curve,
-    *,
-    tau_start: float = 0.0,
-    tau_end: float = 1.0,
-) -> int:
-    """Infer geometric regime index (0..3) directly from a Curve window."""
-    mask = (curve.time >= tau_start - 1e-9) & (curve.time <= tau_end + 1e-9)
-    idx = np.flatnonzero(mask)
-    if idx.size < 3:
-        u = curve.height
-        sl = curve.slope
-        rul = curve.ride.ruler
-    else:
-        u = curve.height[idx]
-        sl = curve.slope[idx]
-        r_mask = (curve.ride.time >= tau_start - 1e-9) & (curve.ride.time <= tau_end + 1e-9)
-        rul = curve.ride.ruler[r_mask] if np.any(r_mask) else curve.ride.ruler
-
-    nonzero = np.where(np.abs(sl) > 1e-2, np.sign(sl), 0.0)
-    clean = nonzero[nonzero != 0.0]
-    n_extrema = int(np.sum(np.diff(clean) != 0.0)) if clean.size >= 2 else 0
-    overshoot = float(np.max(u) - max(float(u[0]), float(u[-1])))
-    in_inflect = [t for t in curve.inflections if tau_start <= t <= tau_end]
-
-    if n_extrema >= 2:
-        return 3
-    if overshoot > 0.05 or len(in_inflect) >= 1:
-        return 2
-    if float(np.max(rul)) > 0.015:
-        return 1
-    return 0
-
-
-def _ensure_curve(source: Curve | TraceData | ScanResult) -> Curve:
-    if isinstance(source, Curve):
-        return source
-    if isinstance(source, ScanResult):
-        return build_curve(source.trace)
-    return build_curve(source)
-
-
 def extract_window_features(
-    source: Curve | TraceData | ScanResult,
+    source: Curve | TraceData,
     *,
     tau_start: float = 0.0,
     tau_end: float = 1.0,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Extract (12, 64) curve channels and (14,) context from a Curve, TraceData, or ScanResult."""
-    return extract_curve_features(_ensure_curve(source), tau_start=tau_start, tau_end=tau_end)
-
-
-def infer_geometry_regime(
-    source: Curve | TraceData | ScanResult,
-    *,
-    tau_start: float = 0.0,
-    tau_end: float = 1.0,
-) -> int:
-    """Infer geometric regime index (0..3) from a Curve, TraceData, or ScanResult."""
-    return infer_curve_regime(_ensure_curve(source), tau_start=tau_start, tau_end=tau_end)
+    """Extract (12, 64) curve channels and (14,) context from a Curve or TraceData."""
+    curve = source if isinstance(source, Curve) else build_curve(source)
+    return extract_curve_features(curve, tau_start=tau_start, tau_end=tau_end)

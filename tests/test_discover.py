@@ -25,8 +25,8 @@ def test_discover_recovers_glucose_to_co2_pulse_with_antimony() -> None:
     assert res.candidates[0].nrmse < 0.05
     assert "Glucose -> CO2" in res.candidates[0].antimony
     assert res.next_sample_reason
-    if res.next_sample_t is not None:
-        assert res.next_sample_t > trace.t[0]
+    assert res.next_sample_t is not None
+    assert trace_span_ok(t, res.next_sample_t)
 
 
 def test_discover_selects_logistic_and_flags_sloppy_mm() -> None:
@@ -62,7 +62,6 @@ def test_discover_with_trained_moe_is_fast_and_accurate() -> None:
     assert elapsed < 1.5
     assert res.status == "ok"
     assert len(res.box_predictions) >= 1
-    assert abs(sum(res.regime_weights.values()) - 1.0) < 1e-4
     assert res.candidates[0].object_name == "Logistic"
 
 

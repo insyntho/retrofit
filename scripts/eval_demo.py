@@ -41,8 +41,7 @@ def main() -> None:
         elapsed = time.perf_counter() - t0
         print(
             f"Trained {len(objects)}-Object MoE in {elapsed:.1f}s -> "
-            f"top1={metrics['top1_acc']:.1%}, top3={metrics['top3_acc']:.1%}, "
-            f"regime={metrics['regime_acc']:.1%}"
+            f"top1={metrics['top1_acc']:.1%}, top3={metrics['top3_acc']:.1%}"
         )
         if ckpt_path is not None:
             save_moe(moe, ckpt_path, metrics)
@@ -52,7 +51,7 @@ def main() -> None:
     if args.random_cases > 0:
         cases.extend(sample_random_cases(objects, n_cases=args.random_cases, seed=args.seed + 100))
 
-    outcomes = evaluate_cases(cases, objects=objects, moe=moe, top_k=5)
+    outcomes = evaluate_cases(cases, objects=objects, moe=moe)
 
     print(
         f"\n{'Case':34s} | {'Truth':15s} | {'MoE Top1':15s} | "

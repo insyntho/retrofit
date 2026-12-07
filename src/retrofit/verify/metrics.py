@@ -4,7 +4,15 @@ from collections.abc import Callable, Sequence
 
 import numpy as np
 
-from retrofit.types import CandidateFit, FloatArray
+from retrofit.types import CandidateFit, FloatArray, TraceData
+
+
+def _max_val_jump_t(trace: TraceData | None) -> float | None:
+    """Midpoint of the observed time gap with the largest absolute signal jump."""
+    if trace is None or trace.t.size < 2:
+        return None
+    k = int(np.argmax(np.abs(np.diff(trace.u_mean))))
+    return 0.5 * float(trace.t[k] + trace.t[k + 1])
 
 
 def compute_aicc(
@@ -98,9 +106,21 @@ def check_sloppy_params(
     return tuple(name for name in param_names if name in sloppy)
 
 
-def compute_next_sample_t(candidates: Sequence[CandidateFit]) -> tuple[float | None, str]:
-    """Recommend next sampling timestamp t* maximizing weighted trajectory divergence."""
+def compute_next_sample_t(
+    candidates: Sequence[CandidateFit],
+    *,
+    trace: TraceData | None = None,
+) -> tuple[float | None, str]:
+    """Recommend next sampling timestamp t*.
+
+    Uses weighted trajectory divergence whenever at least two plausible models compete, and
+    falls back to the midpoint of the largest observed value jump when a single model wins or
+    no model matches (parameter / gap refinement).
+    """
+    fallback_t = _max_val_jump_t(trace)
     if len(candidates) < 2:
+        if fallback_t is not None:
+            return fallback_t, "Largest unmeasured jump (parameter refinement)"
         return None, "Single candidate; no competing structure to separate"
 
     has_undef = any(not np.isfinite(c.aicc) and c.akaike_weight > 0.0 for c in candidates)
@@ -119,6 +139,11 @@ def compute_next_sample_t(candidates: Sequence[CandidateFit]) -> tuple[float | N
         weights = compute_akaike_weights([c.aicc for c in plausible])
 
     if len(plausible) < 2:
+        if fallback_t is not None:
+            return (
+                fallback_t,
+                f"Largest unmeasured jump ({candidates[0].object_name} already separated)",
+            )
         return (
             None,
             f"{candidates[0].object_name} strongly separated (no runner-up within ΔAICc ≤ 10)",
@@ -130,6 +155,8 @@ def compute_next_sample_t(candidates: Sequence[CandidateFit]) -> tuple[float | N
 
     t_sim = plausible[0].t_sim
     if float(np.max(divergence)) <= 1e-12:
+        if fallback_t is not None:
+            return fallback_t, "Largest unmeasured jump (top candidates overlap)"
         return None, "Top candidates produce identical trajectories"
 
     best_idx = int(np.argmax(divergence))

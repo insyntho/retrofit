@@ -3,8 +3,9 @@
 import numpy as np
 from scipy.optimize import least_squares
 
+from retrofit.curve.builder import Curve
 from retrofit.objects.base import Object, ObjectBuild, integrate_ode
-from retrofit.types import CandidateFit, FloatArray, ScanResult, TraceData
+from retrofit.types import CandidateFit, FloatArray, TraceData
 from retrofit.verify.metrics import check_sloppy_params, compute_aicc
 
 _SIM_POINTS = 120
@@ -32,15 +33,24 @@ def _eval_trial(
 def fit_and_verify_object(
     obj: Object,
     trace: TraceData,
-    scan: ScanResult,
+    curve: Curve | None = None,
+    *,
+    noise_std: float | None = None,
 ) -> CandidateFit | None:
     """Fit an Object's parameters in log-space, verify via Radau, and compute diagnostics."""
-    build = obj.build_ode(trace, scan)
+    build = obj.build_ode(trace, curve)
     t_obs = trace.t
     y_obs = trace.scale.to_y(trace.u_mean)
     y_scale = trace.scale.y_scale
-    raw_noise_var = scan.trajectory.noise_var * (y_scale * y_scale)
-    if trace.replicate_var is None:
+    if noise_std is not None:
+        raw_noise_var = float(noise_std) ** 2
+    elif curve is not None:
+        raw_noise_var = (float(curve.noise) * y_scale) ** 2
+    elif trace.replicate_var is not None:
+        raw_noise_var = float(trace.replicate_var) * (y_scale * y_scale)
+    else:
+        raw_noise_var = (0.02 * y_scale) ** 2
+    if trace.replicate_var is None and noise_std is None:
         raw_noise_var = min(raw_noise_var, (0.07 * y_scale) ** 2)
     noise_var_y = max(raw_noise_var, (1e-3 * y_scale) ** 2)
 

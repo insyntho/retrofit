@@ -1,11 +1,10 @@
-"""Two-panel discovery visualizer: Alpha/Theta/Beta scanner + Radau ODE fit & next t*."""
+"""Two-panel discovery visualizer: Curve & ruler windows + Radau ODE fit & next t*."""
 
 import matplotlib.pyplot as plt
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
 from retrofit.types import DiscoveryResult
-from retrofit.viz.plot_scan import plot_scan
 
 _FIT_COLORS = ("#1F4E79", "#D55E00", "#009E73")
 _FIT_STYLES = ("-", "--", ":")
@@ -17,7 +16,7 @@ def plot_discovery(
     title: str | None = None,
     axes: tuple[Axes, Axes] | None = None,
 ) -> tuple[Figure, tuple[Axes, Axes]]:
-    """Plot left scanner geometry and right Radau ODE fits, Antimony snippet, and next t*."""
+    """Plot left Curve geometry and right Radau ODE fits, Antimony snippet, and next t*."""
     if axes is None:
         fig, pair = plt.subplots(1, 2, figsize=(13.0, 4.4), dpi=140)
         ax_scan, ax_fit = pair[0], pair[1]
@@ -25,12 +24,37 @@ def plot_discovery(
         ax_scan, ax_fit = axes
         fig = ax_scan.figure
 
-    scan_title = f"{title} — Scanner" if title else "Trajectory & Alpha/Theta/Beta Scan"
-    plot_scan(result.scan, ax=ax_scan, title=scan_title)
+    curve = result.curve
+    trace = curve.trace
+    t_curve = trace.scale.to_t(curve.time)
+    y_curve = trace.scale.to_y(curve.height)
+    y_obs = trace.scale.to_y(trace.u_mean)
+
+    ax_scan.plot(t_curve, y_curve, color="#1F4E79", lw=2.0, label="Spline")
+    ax_scan.scatter(trace.t, y_obs, s=30, color="#111111", zorder=5, label="Samples")
+    for w_idx, (w0, w1) in enumerate(curve.ride.hot_windows()):
+        t0_w = float(trace.scale.to_t(w0))
+        t1_w = float(trace.scale.to_t(w1))
+        ax_scan.axvspan(
+            t0_w,
+            t1_w,
+            color="#F59E0B",
+            alpha=0.16,
+            label="Ruler window" if w_idx == 0 else None,
+        )
+    ax_scan.set_xlabel("Time")
+    ax_scan.set_ylabel(trace.output_name)
+    ax_scan.set_title(
+        f"{title} — Curve" if title else "Spline & Ruler Windows",
+        fontsize=10,
+        fontweight="bold",
+    )
+    ax_scan.legend(fontsize=7.3, loc="best", framealpha=0.88)
+    ax_scan.grid(alpha=0.22)
 
     if result.box_predictions:
         pred_lines = [
-            f"α{bp.alpha_index}: {bp.top_object} ({bp.probability:.0%}, {bp.regime})"
+            f"w{bp.window_index}: {bp.top_object} ({bp.probability:.0%}, {bp.status})"
             for bp in result.box_predictions
         ]
         ax_scan.text(
@@ -44,8 +68,6 @@ def plot_discovery(
             bbox={"boxstyle": "round,pad=0.28", "facecolor": "white", "alpha": 0.85, "lw": 0.8},
         )
 
-    trace = result.scan.trajectory.trace
-    y_obs = trace.scale.to_y(trace.u_mean)
     ax_fit.scatter(trace.t, y_obs, s=34, color="#111111", zorder=5, label="Samples")
 
     if result.status == "none_found" or not result.candidates:

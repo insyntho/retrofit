@@ -76,8 +76,8 @@ def _ride_of(t: np.ndarray, y: np.ndarray, config: CurveConfig) -> dict[str, Any
     out: dict[str, Any] = {
         "seconds": time.perf_counter() - t0,
         "banking": curve.banking,
-        "crumbs": int(ride.param.size),
-        "rejected": int(ride.rejected_steps),
+        "crumbs": int(ride.distance.size),
+        "rejected": 0,
         "windows": [list(w) for w in ride.hot_windows()],
         "hot": _mask(ride.hot_windows()),
         # Inputs of the noise test, run later in batched GPU chunks in the main process.

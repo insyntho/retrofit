@@ -1,4 +1,4 @@
-"""End-to-end discovery pipeline connecting scanner, ObjectMoE, and Radau verification."""
+"""End-to-end discovery pipeline connecting Curve geometry, ObjectMoE, and Radau verification."""
 
 import math
 from collections.abc import Sequence
@@ -6,10 +6,9 @@ from dataclasses import replace
 
 from retrofit.curve.builder import build_curve
 from retrofit.ml.features import extract_curve_features
-from retrofit.ml.moe import REGIME_NAMES, ObjectMoE
+from retrofit.ml.moe import ObjectMoE
 from retrofit.objects.base import Object
 from retrofit.objects.registry import default_objects
-from retrofit.scanner.scan import scan_trace
 from retrofit.types import (
     BoxPrediction,
     CandidateFit,
@@ -102,70 +101,68 @@ def discover(
     grid_size: int = 256,
     noise_std: float | None = None,
 ) -> DiscoveryResult:
-    """Run smooth trajectory scan, Curve+MoE proposal, Radau ODE fitting, and AICc ranking.
+    """Build Curve geometry, run optional MoE proposal, fit ODEs via Radau, and rank by AICc.
 
     By default (``top_k=None``), all objects in ``catalog`` are fitted on a single curve so the
     true mechanism cannot be dropped by an imperfect MoE shortlist; pass an explicit ``top_k``
     only when pruning a large catalog for speed.
     """
+    del grid_size  # Retained for API compatibility; Curve builds on canonical grids.
     catalog = tuple(objects) if objects is not None else default_objects()
     if not catalog:
         raise ValueError("objects catalog must be non-empty")
 
-    scan = scan_trace(trace, grid_size=grid_size, noise_std=noise_std)
-    regime_weights = {name: 0.0 for name in REGIME_NAMES}
+    curve_obj = build_curve(trace)
     box_predictions: list[BoxPrediction] = []
     ranked_names: list[str] | None = None
 
     if moe is not None:
-        curve_obj = build_curve(trace)
-        curve, ctx = extract_curve_features(curve_obj)
-        ranked_global, regime_weights = moe.predict_ranked(curve, ctx)
+        curve_ch, ctx = extract_curve_features(curve_obj)
+        ranked_global = moe.predict_ranked(curve_ch, ctx)
         ranked_names = [name for name, _ in ranked_global]
 
-        for alpha in scan.alphas:
-            a_curve, a_ctx = extract_curve_features(
-                curve_obj, tau_start=alpha.tau_start, tau_end=alpha.tau_end
-            )
-            a_ranked, a_regimes = moe.predict_ranked(a_curve, a_ctx)
-            top_obj, top_prob = a_ranked[0]
-            top_regime = max(a_regimes.items(), key=lambda kv: kv[1])[0]
+        windows = curve_obj.ride.hot_windows() or ((0.0, 1.0),)
+        for idx, (w0, w1) in enumerate(windows):
+            w_curve, w_ctx = extract_curve_features(curve_obj, tau_start=w0, tau_end=w1)
+            pred = moe.predict_verdict(w_curve, w_ctx)
             box_predictions.append(
                 BoxPrediction(
-                    alpha_index=alpha.index,
-                    top_object=top_obj,
-                    probability=top_prob,
-                    regime=top_regime,
+                    window_index=idx,
+                    tau_start=float(w0),
+                    tau_end=float(w1),
+                    top_object=pred.top_object,
+                    probability=pred.ranked[0][1],
+                    status=pred.status,
                 )
             )
 
     shortlist = _select_candidates(catalog, ranked_names, top_k=top_k)
     fitted: list[CandidateFit] = []
     for obj in shortlist:
-        fit = fit_and_verify_object(obj, trace, scan)
+        fit = fit_and_verify_object(obj, trace, curve_obj, noise_std=noise_std)
         if fit is not None:
             fitted.append(fit)
 
     if not fitted:
+        t_star, _ = compute_next_sample_t((), trace=trace)
         return DiscoveryResult(
             status="none_found",
-            scan=scan,
+            curve=curve_obj,
             box_predictions=tuple(box_predictions),
-            regime_weights=regime_weights,
             candidates=(),
-            next_sample_t=None,
+            next_sample_t=t_star,
             next_sample_reason="No candidate ODE integrated cleanly",
         )
 
     adequate = [fit for fit in fitted if _is_adequate_fit(fit)]
     if not adequate:
+        t_star, _ = compute_next_sample_t((), trace=trace)
         return DiscoveryResult(
             status="none_found",
-            scan=scan,
+            curve=curve_obj,
             box_predictions=tuple(box_predictions),
-            regime_weights=regime_weights,
             candidates=_rank_candidates(fitted),
-            next_sample_t=None,
+            next_sample_t=t_star,
             next_sample_reason="No candidate matches measurements within noise floor",
         )
 
@@ -180,24 +177,22 @@ def discover(
     )
     if aicc_blocked:
         ranked_fits = _rank_underdetermined(adequate)
-        t_star, reason = compute_next_sample_t(ranked_fits)
+        t_star, reason = compute_next_sample_t(ranked_fits, trace=trace)
         return DiscoveryResult(
             status="underdetermined",
-            scan=scan,
+            curve=curve_obj,
             box_predictions=tuple(box_predictions),
-            regime_weights=regime_weights,
             candidates=ranked_fits,
             next_sample_t=t_star,
             next_sample_reason=reason,
         )
 
     ranked_fits = _rank_candidates(adequate)
-    t_star, reason = compute_next_sample_t(ranked_fits)
+    t_star, reason = compute_next_sample_t(ranked_fits, trace=trace)
     return DiscoveryResult(
         status="ok",
-        scan=scan,
+        curve=curve_obj,
         box_predictions=tuple(box_predictions),
-        regime_weights=regime_weights,
         candidates=ranked_fits,
         next_sample_t=t_star,
         next_sample_reason=reason,

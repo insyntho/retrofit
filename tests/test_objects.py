@@ -2,9 +2,9 @@
 
 import numpy as np
 
+from retrofit.curve import build_curve
 from retrofit.io import build_trace
 from retrofit.objects import default_objects, integrate_ode
-from retrofit.scanner import scan_trace
 
 
 def test_all_objects_generate_valid_curves_and_antimony() -> None:
@@ -18,8 +18,8 @@ def test_all_objects_generate_valid_curves_and_antimony() -> None:
         assert float(np.max(y)) > 0.0
 
         trace = build_trace(t, y, output_name="Signal")
-        scan = scan_trace(trace, grid_size=64)
-        build = obj.build_ode(trace, scan)
+        curve = build_curve(trace)
+        build = obj.build_ode(trace, curve)
 
         assert build.theta0.size == len(build.ode.param_names)
         assert np.all(build.lower < build.upper)

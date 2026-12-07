@@ -58,11 +58,11 @@ def plot_eval_outcomes(outcomes: Sequence[EvalOutcome]) -> Figure:
 
         if res.box_predictions:
             for txt in list(ax_scan.texts):
-                if txt.get_text().startswith("α0:"):
+                if txt.get_text().startswith("w0:"):
                     txt.remove()
             truth_txt = case.true_object or "OOD"
             mark_lines = [f"Truth: {truth_txt}"] + [
-                f"α{bp.alpha_index}: {bp.top_object} ({bp.probability:.0%}, {bp.regime})"
+                f"w{bp.window_index}: {bp.top_object} ({bp.probability:.0%}, {bp.status})"
                 for bp in res.box_predictions
             ]
             ax_scan.text(

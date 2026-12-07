@@ -1,5 +1,7 @@
 """Coupled 2-state Objects: Pulse (source-to-sink cascade) and DampedWave (feedback)."""
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 
 from retrofit.antimony import format_antimony_model, sanitize_symbol
@@ -10,7 +12,10 @@ from retrofit.objects.base import (
     integrate_ode,
     resolve_input_symbol,
 )
-from retrofit.types import FloatArray, ScanResult, TraceData
+from retrofit.types import FloatArray, TraceData
+
+if TYPE_CHECKING:
+    from retrofit.curve.builder import Curve
 
 
 def _bateman_eval(dt: FloatArray, y0: float, u0: float, k1: float, k2: float) -> FloatArray:
@@ -37,7 +42,8 @@ class Pulse(Object):
         y0 = float(rng.uniform(0.0, 0.15))
         return _bateman_eval(dt, y0, u0, k1, k2)
 
-    def build_ode(self, trace: TraceData, scan: ScanResult) -> ObjectBuild:
+    def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
+        del curve
         t0 = trace.scale.t0
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale
@@ -167,16 +173,15 @@ class DampedWave(Object):
         )
         return integrate_ode(ode, t, np.array([y0, x0, r, k_cap, a, d], dtype=np.float64))
 
-    def build_ode(self, trace: TraceData, scan: ScanResult) -> ObjectBuild:
+    def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
         t0 = trace.scale.t0
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale
         y_sym = sanitize_symbol(trace.output_name)
         y_mean = trace.scale.to_y(trace.u_mean)
 
-        periodic_thetas = [th for th in scan.thetas if th.is_periodic]
-        if periodic_thetas:
-            cycles = float(max(th.cycle_count for th in periodic_thetas))
+        if curve is not None and float(curve.spectrum.get("power", 0.0)) > 0.35:
+            cycles = max(1.5, float(curve.spectrum["cycles"]))
         else:
             centered = trace.u_mean - float(np.mean(trace.u_mean))
             crossings = int(np.sum(np.diff(np.signbit(centered))))

@@ -1,11 +1,7 @@
 """Light checks of the ride-accuracy evaluation (the heavy run lives in a Colab notebook)."""
 
-import math
-
-import numpy as np
 import torch
 
-from retrofit.curve.ride import _ride_adaptive
 from retrofit.eval.ride_accuracy import (
     N_DOTS,
     add_corner_tests,
@@ -14,37 +10,6 @@ from retrofit.eval.ride_accuracy import (
     run_case,
     summarize,
 )
-
-
-def test_dense_output_matches_exact_solution() -> None:
-    """Between breadcrumbs the Hermite dense output follows the true solution (y' = cos x)."""
-    steps = _ride_adaptive(
-        lambda x, y, span: np.array([math.cos(x)]),
-        np.array([0.0]),
-        0.0,
-        6.0,
-        pick_span=lambda x: 0,
-        breaks=np.array([1.0, 2.5]),
-        rtol=1e-8,
-        atol=1e-8,
-    )
-    xs = np.linspace(0.0, 6.0, 997)
-    err = max(abs(steps.dense(float(x), 0) - math.sin(x)) for x in xs)
-    assert err < 1e-6
-    # Running backwards gives the same function.
-    back = _ride_adaptive(
-        lambda x, y, span: np.array([math.cos(x)]),
-        np.array([math.sin(6.0)]),
-        6.0,
-        0.0,
-        pick_span=lambda x: 0,
-        breaks=np.array([1.0, 2.5]),
-        rtol=1e-8,
-        atol=1e-8,
-    )
-    assert np.all(np.diff(back.x) > 0.0)
-    err_b = max(abs(back.dense(float(x), 0) - math.sin(x)) for x in xs)
-    assert err_b < 1e-6
 
 
 def test_run_case_rows_and_summary() -> None:

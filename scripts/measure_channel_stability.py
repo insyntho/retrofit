@@ -17,10 +17,8 @@ CH = [
     "slope",
     "heading",
     "bend",
-    "bend_rate",
     "log_curve",
     "log_rate",
-    "log_bend",
 ]
 RIDE_CH = [
     "coaster_speed",

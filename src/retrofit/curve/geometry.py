@@ -1,4 +1,4 @@
-"""Intrinsic arc-length geometry, Tracer kinematics, dynamical lenses, and observation overlay."""
+"""Intrinsic arc-length geometry, dynamical lenses, and observation overlay."""
 
 import math
 from typing import Any
@@ -15,12 +15,7 @@ def talbot_aspect(x: FloatArray, y: FloatArray) -> float:
 
     Talbot, Gerth & Hanrahan, "Arc Length-Based Aspect Ratio Selection", IEEE InfoVis 2011,
     sec. 3.2, eq. 1: squeeze the plot by diag(1/sqrt(a), sqrt(a)) (area unchanged) and choose
-    a minimizing sum_i ||(dx_i / sqrt(a), sqrt(a) dy_i)||, searched in b = log a as the paper
-    does. Each term sqrt(dx^2 e^-b + dy^2 e^b) is convex in b (with g = dx^2 e^-b + dy^2 e^b,
-    2 g g'' - g'^2 = g^2 + 4 dx^2 dy^2 >= 0), so the minimum is the single root of the
-    derivative, found by Brent's method on a bracket grown from the Manhattan solution
-    a = sum|dy| / sum|dx| (the paper's eq. 3). With no extent in x or in y there is nothing to
-    bank and the frame is left as it is (a = 1).
+    a minimizing sum_i ||(dx_i / sqrt(a), sqrt(a) dy_i)||, searched in b = log a.
     """
     dx = np.abs(np.diff(np.asarray(x, dtype=np.float64)))
     dy = np.abs(np.diff(np.asarray(y, dtype=np.float64)))
@@ -62,7 +57,6 @@ def resample_arc_length(
     tau_s[0] = float(tau_fine[0])
     tau_s[-1] = float(tau_fine[-1])
 
-    # Guard against numerical ties after interpolation without inventing non-monotonicity
     for i in range(1, tau_s.size):
         if tau_s[i] <= tau_s[i - 1]:
             tau_s[i] = min(1.0, tau_s[i - 1] + 1e-9)
@@ -91,55 +85,37 @@ def find_inflections(
 
 
 def compute_frenet(tau_s: FloatArray, u_s: FloatArray, ds: float) -> dict[str, Any]:
-    """Compute moving Frenet-Serret frame, slope, heading, bend (kappa), and bend-rate."""
+    """Compute unit tangent, slope, heading, signed bend (kappa), and inflections."""
     dtau_ds = np.gradient(tau_s, ds, edge_order=2)
     du_ds = np.gradient(u_s, ds, edge_order=2)
     norm_t = np.maximum(np.hypot(dtau_ds, du_ds), 1e-12)
 
     tx = dtau_ds / norm_t
     ty = du_ds / norm_t
-    nx = -ty
-    ny = tx
-
     slope = ty / np.maximum(tx, 1e-4)
     heading = np.unwrap(np.arctan2(ty, tx))
     bend = np.gradient(heading, ds, edge_order=2)
-    bend_rate = np.gradient(bend, ds, edge_order=2)
     inflections = find_inflections(tau_s, bend)
 
     return {
         "tx": tx,
         "ty": ty,
-        "nx": nx,
-        "ny": ny,
         "slope": slope,
         "heading": heading,
         "bend": bend,
-        "bend_rate": bend_rate,
         "inflections": inflections,
     }
 
 
 def compute_log_lens(
-    tau_s: FloatArray,
     u_s: FloatArray,
     slope: FloatArray,
 ) -> dict[str, FloatArray]:
-    """Compute log-space trajectory (tau, ln u), specific rate, and geometric log curvature."""
+    """Compute log-space trajectory ln(u) and specific relative rate slope / u."""
     u_safe = np.maximum(u_s, 1e-4)
-    log_curve = np.log(u_safe)
-    log_rate = slope / u_safe
-
-    dtau = np.gradient(tau_s, edge_order=2)
-    dlog = np.gradient(log_curve, edge_order=2)
-    ds_log = np.maximum(np.hypot(dtau, dlog), 1e-9)
-    theta_log = np.unwrap(np.arctan2(dlog, dtau))
-    log_bend = np.gradient(theta_log, edge_order=2) / ds_log
-
     return {
-        "log_curve": log_curve,
-        "log_rate": log_rate,
-        "log_bend": log_bend,
+        "log_curve": np.log(u_safe),
+        "log_rate": slope / u_safe,
     }
 
 
@@ -210,68 +186,6 @@ def compute_signature(x: FloatArray, y: FloatArray) -> dict[str, float]:
 def compute_phase_lens(u_s: FloatArray, slope: FloatArray) -> float:
     """Compute signed enclosed area of the phase portrait (u, du/dtau)."""
     return float(compute_signature(u_s, slope)["levy-area"])
-
-
-def compute_extrema_persistence(
-    tau_s: FloatArray,
-    u_s: FloatArray,
-) -> tuple[tuple[dict[str, float], ...], tuple[dict[str, float], ...]]:
-    """Compute 0D topological persistence (elder rule merge tree) for maxima and minima."""
-    n = u_s.size
-    if n < 3:
-        return (), ()
-
-    peaks: list[dict[str, float]] = []
-    troughs: list[dict[str, float]] = []
-    for i in range(n):
-        is_left_le = i == 0 or u_s[i] >= u_s[i - 1]
-        is_right_le = i == n - 1 or u_s[i] >= u_s[i + 1]
-        is_left_ge = i == 0 or u_s[i] <= u_s[i - 1]
-        is_right_ge = i == n - 1 or u_s[i] <= u_s[i + 1]
-
-        if (i == 0 or i == n - 1 or u_s[i] > u_s[i - 1] or u_s[i] > u_s[i + 1]) and (
-            is_left_le and is_right_le
-        ):
-            left_higher = np.flatnonzero(u_s[:i] > u_s[i])
-            right_higher = np.flatnonzero(u_s[i + 1 :] > u_s[i])
-            if left_higher.size == 0 and right_higher.size == 0:
-                prom = float(u_s[i] - np.min(u_s))
-            else:
-                left_saddle = (
-                    float(np.min(u_s[int(left_higher[-1]) : i + 1]))
-                    if left_higher.size
-                    else -math.inf
-                )
-                right_saddle = (
-                    float(np.min(u_s[i : i + 1 + int(right_higher[0])]))
-                    if right_higher.size
-                    else -math.inf
-                )
-                prom = float(u_s[i] - max(left_saddle, right_saddle))
-            peaks.append({"time": float(tau_s[i]), "height": float(u_s[i]), "prominence": prom})
-
-        if (i == 0 or i == n - 1 or u_s[i] < u_s[i - 1] or u_s[i] < u_s[i + 1]) and (
-            is_left_ge and is_right_ge
-        ):
-            left_lower = np.flatnonzero(u_s[:i] < u_s[i])
-            right_lower = np.flatnonzero(u_s[i + 1 :] < u_s[i])
-            if left_lower.size == 0 and right_lower.size == 0:
-                prom = float(np.max(u_s) - u_s[i])
-            else:
-                left_saddle = (
-                    float(np.max(u_s[int(left_lower[-1]) : i + 1])) if left_lower.size else math.inf
-                )
-                right_saddle = (
-                    float(np.max(u_s[i : i + 1 + int(right_lower[0])]))
-                    if right_lower.size
-                    else math.inf
-                )
-                prom = float(min(left_saddle, right_saddle) - u_s[i])
-            troughs.append({"time": float(tau_s[i]), "height": float(u_s[i]), "prominence": prom})
-
-    peaks.sort(key=lambda item: (-item["prominence"], -item["height"]))
-    troughs.sort(key=lambda item: (-item["prominence"], item["height"]))
-    return tuple(peaks), tuple(troughs)
 
 
 def compute_spectrum(tau_obs: FloatArray, u_obs: FloatArray) -> dict[str, float]:

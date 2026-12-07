@@ -1,10 +1,15 @@
 """Elementary pure-math dynamical Objects: Linear, Exponential, BiExponential, Sqrt, Log."""
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 
 from retrofit.antimony import format_antimony_model, sanitize_symbol
 from retrofit.objects.base import Object, ObjectBuild, ODEModel
-from retrofit.types import FloatArray, ScanResult, TraceData
+from retrofit.types import FloatArray, TraceData
+
+if TYPE_CHECKING:
+    from retrofit.curve.builder import Curve
 
 
 class Linear(Object):
@@ -23,7 +28,8 @@ class Linear(Object):
         k0 = float(rng.uniform(0.3, 0.85)) * y0 / span
         return np.maximum(y0 - k0 * dt, 0.0)
 
-    def build_ode(self, trace: TraceData, scan: ScanResult) -> ObjectBuild:
+    def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
+        del curve
         t0 = trace.scale.t0
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale
@@ -95,7 +101,8 @@ class Exponential(Object):
         y_ss = y0 + float(rng.uniform(0.8, 3.0))
         return y0 * np.exp(-k * dt) + y_ss * (1.0 - np.exp(-k * dt))
 
-    def build_ode(self, trace: TraceData, scan: ScanResult) -> ObjectBuild:
+    def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
+        del curve
         t0 = trace.scale.t0
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale
@@ -191,7 +198,7 @@ class BiExponential(Object):
             / (alpha - beta)
         )
 
-    def build_ode(self, trace: TraceData, scan: ScanResult) -> ObjectBuild:
+    def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
         t0 = trace.scale.t0
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale
@@ -199,8 +206,9 @@ class BiExponential(Object):
         y_mean = trace.scale.to_y(trace.u_mean)
         y0_init = float(np.clip(y_mean[0], 1e-3 * y_scale, 2.0 * y_scale))
 
-        if scan.betas:
-            tau_knee = max(scan.betas[0].tau_end, 0.2)
+        hot = curve.ride.hot_windows() if curve is not None else ()
+        if hot:
+            tau_knee = max(hot[0][1], 0.2)
             k1_init = float(np.clip(1.5 / (tau_knee * t_span), 0.5 / t_span, 20.0 / t_span))
         else:
             k1_init = 4.0 / t_span
@@ -269,7 +277,8 @@ class Sqrt(Object):
         k = float(rng.uniform(0.8, 6.0)) / span
         return np.sqrt((y0 + eps) ** 2 + 2.0 * k * dt) - eps
 
-    def build_ode(self, trace: TraceData, scan: ScanResult) -> ObjectBuild:
+    def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
+        del curve
         t0 = trace.scale.t0
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale
@@ -326,7 +335,8 @@ class Log(Object):
         k0 = float(rng.uniform(1.0, 12.0)) / span
         return y0 + np.log1p(alpha * k0 * np.exp(-alpha * y0) * dt) / alpha
 
-    def build_ode(self, trace: TraceData, scan: ScanResult) -> ObjectBuild:
+    def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
+        del curve
         t0 = trace.scale.t0
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale

@@ -1,4 +1,4 @@
-"""Agnostic regime-routed Mixture-of-Experts with built-in abstention (underdetermined) head."""
+"""Decoupled Object proposal network with built-in abstention (underdetermined) head."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -10,13 +10,6 @@ from torch import Tensor, nn
 
 from retrofit.ml.features import N_CONTEXT_FEATURES, N_CURVE_CHANNELS
 
-REGIME_NAMES: tuple[str, ...] = (
-    "flat_ramp",
-    "monotonic_bend",
-    "composite_pulse",
-    "multi_wave",
-)
-_N_REGIMES = len(REGIME_NAMES)
 _EMB_DIM = 64
 
 
@@ -29,7 +22,6 @@ class VerdictPrediction:
     top_object: str
     contenders: tuple[str, ...]
     ranked: list[tuple[str, float]]
-    regimes: dict[str, float]
 
 
 class _ResBlock1D(nn.Module):
@@ -105,38 +97,23 @@ class SharedCurveEncoder(nn.Module):
         return self.proj(joined)
 
 
-class RegimeRouter(nn.Module):
-    """Routes curves across 4 dynamical regimes based on trajectory and window geometry."""
-
-    def __init__(self, emb_dim: int = _EMB_DIM, context_dim: int = N_CONTEXT_FEATURES) -> None:
-        super().__init__()
-        self.net = nn.Sequential(
-            nn.Linear(emb_dim + context_dim, 32),
-            nn.GELU(),
-            nn.Linear(32, _N_REGIMES),
-        )
-
-    def forward(self, emb: Tensor, context: Tensor) -> Tensor:
-        return torch.softmax(self.net(torch.cat([emb, context], dim=-1)), dim=-1)
-
-
 class ObjectExpert(nn.Module):
-    """Dedicated lightweight expert producing regime-conditioned scores for one Object."""
+    """Dedicated lightweight expert producing a scalar logit for one Object."""
 
     def __init__(self, emb_dim: int = _EMB_DIM) -> None:
         super().__init__()
         self.net = nn.Sequential(
             nn.Linear(emb_dim, 32),
             nn.GELU(),
-            nn.Linear(32, _N_REGIMES),
+            nn.Linear(32, 1),
         )
 
     def forward(self, emb: Tensor) -> Tensor:
-        return self.net(emb)
+        return self.net(emb).squeeze(-1)
 
 
 class ObjectMoE(nn.Module):
-    """Decoupled Mixture-of-Experts with a calibrated identifiability/abstention head."""
+    """Decoupled per-Object expert head with a calibrated identifiability/abstention head."""
 
     def __init__(self, object_names: Sequence[str]) -> None:
         super().__init__()
@@ -144,7 +121,6 @@ class ObjectMoE(nn.Module):
             raise ValueError("object_names must be non-empty")
         self.object_names = tuple(object_names)
         self.encoder = SharedCurveEncoder()
-        self.router = RegimeRouter()
         self.experts = nn.ModuleList([ObjectExpert() for _ in self.object_names])
         self.ident_head = nn.Sequential(
             nn.Linear(_EMB_DIM + 2, 32),
@@ -161,23 +137,20 @@ class ObjectMoE(nn.Module):
     ) -> None:
         self.encoder.set_normalization(ch_mean, ch_std, ctx_mean, ctx_std)
 
-    def forward_with_ident(self, curve: Tensor, context: Tensor) -> tuple[Tensor, Tensor, Tensor]:
-        """Return (class_logits, regime_probs, ident_logit)."""
+    def forward_with_ident(self, curve: Tensor, context: Tensor) -> tuple[Tensor, Tensor]:
+        """Return (class_logits, ident_logit)."""
         emb = self.encoder(curve, context)
-        ctx_n = (context - self.encoder.ctx_mean) / self.encoder.ctx_std
-        regime_probs = self.router(emb, ctx_n)
-        expert_scores = torch.stack([expert(emb) for expert in self.experts], dim=1)
-        logits = torch.sum(expert_scores * regime_probs.unsqueeze(1), dim=-1)
+        logits = torch.stack([expert(emb) for expert in self.experts], dim=-1)
 
         probs = torch.softmax(logits, dim=-1)
         max_p = probs.amax(dim=-1, keepdim=True)
         entropy = -(probs * torch.log(probs.clamp_min(1e-8))).sum(dim=-1, keepdim=True)
         ident_logit = self.ident_head(torch.cat([emb, max_p, entropy], dim=-1)).squeeze(-1)
-        return logits, regime_probs, ident_logit
+        return logits, ident_logit
 
-    def forward(self, curve: Tensor, context: Tensor) -> tuple[Tensor, Tensor]:
-        logits, regime_probs, _ = self.forward_with_ident(curve, context)
-        return logits, regime_probs
+    def forward(self, curve: Tensor, context: Tensor) -> Tensor:
+        logits, _ = self.forward_with_ident(curve, context)
+        return logits
 
     def predict_verdict(
         self,
@@ -194,9 +167,8 @@ class ObjectMoE(nn.Module):
         with torch.no_grad():
             c_t = torch.from_numpy(curve).unsqueeze(0).float().to(dev)
             ctx_t = torch.from_numpy(context).unsqueeze(0).float().to(dev)
-            logits, regime_probs, ident_logit = self.forward_with_ident(c_t, ctx_t)
+            logits, ident_logit = self.forward_with_ident(c_t, ctx_t)
             probs = torch.softmax(logits, dim=-1).squeeze(0).cpu().numpy()
-            r_probs = regime_probs.squeeze(0).cpu().numpy()
             p_ident = float(torch.sigmoid(ident_logit).item())
 
         ranked = sorted(
@@ -204,7 +176,6 @@ class ObjectMoE(nn.Module):
             key=lambda pair: pair[1],
             reverse=True,
         )
-        regimes = dict(zip(REGIME_NAMES, (float(p) for p in r_probs), strict=True))
         top_obj = ranked[0][0]
 
         if p_ident >= abstain_threshold:
@@ -214,7 +185,6 @@ class ObjectMoE(nn.Module):
                 top_object=top_obj,
                 contenders=(top_obj,),
                 ranked=ranked,
-                regimes=regimes,
             )
 
         contenders: list[str] = []
@@ -230,14 +200,12 @@ class ObjectMoE(nn.Module):
             top_object=top_obj,
             contenders=tuple(contenders),
             ranked=ranked,
-            regimes=regimes,
         )
 
     def predict_ranked(
         self,
         curve: np.ndarray,
         context: np.ndarray,
-    ) -> tuple[list[tuple[str, float]], dict[str, float]]:
-        """Rank all registered Objects and return regime routing weights for one window."""
-        pred = self.predict_verdict(curve, context)
-        return pred.ranked, pred.regimes
+    ) -> list[tuple[str, float]]:
+        """Rank all registered Objects by posterior probability for one window."""
+        return self.predict_verdict(curve, context).ranked

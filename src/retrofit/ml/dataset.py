@@ -13,7 +13,7 @@ from retrofit.curve.builder import build_curve
 from retrofit.generator.types import ShapeType
 from retrofit.io.contract import build_trace
 from retrofit.labeler.label import LabeledWindow, WindowLabel, label_window, observations
-from retrofit.ml.features import extract_curve_features, infer_curve_regime
+from retrofit.ml.features import extract_curve_features
 from retrofit.objects.base import Object
 
 OBJECT_TO_SHAPE_TYPE: dict[str, ShapeType] = {
@@ -37,7 +37,6 @@ class SymmetricDataset:
     curves: np.ndarray
     contexts: np.ndarray
     labels: np.ndarray
-    regimes: np.ndarray
     object_names: tuple[str, ...]
     soft_targets: np.ndarray | None = None
     identifiable: np.ndarray | None = None
@@ -131,7 +130,6 @@ def _generate_object_chunk(
     np.ndarray,
     np.ndarray,
     np.ndarray,
-    np.ndarray,
     np.ndarray | None,
     np.ndarray | None,
     list[str] | None,
@@ -140,7 +138,6 @@ def _generate_object_chunk(
     rng = np.random.default_rng(seed_int)
     curves: list[np.ndarray] = []
     contexts: list[np.ndarray] = []
-    regimes: list[int] = []
     soft_list: list[np.ndarray] = []
     ident_list: list[float] = []
     verdict_list: list[str] = []
@@ -167,7 +164,6 @@ def _generate_object_chunk(
             trace = build_trace(t, y_noisy)
             curve_obj = build_curve(trace)
             curve, context = extract_curve_features(curve_obj)
-            regime = infer_curve_regime(curve_obj)
         except Exception:
             continue
 
@@ -185,14 +181,12 @@ def _generate_object_chunk(
 
         curves.append(curve)
         contexts.append(context)
-        regimes.append(regime)
 
     labels = np.full(samples_per_object, label_idx, dtype=np.int64)
     return (
         np.stack(curves, axis=0),
         np.stack(contexts, axis=0),
         labels,
-        np.asarray(regimes, dtype=np.int64),
         np.stack(soft_list, axis=0) if soft_list else None,
         np.asarray(ident_list, dtype=np.float32) if ident_list else None,
         verdict_list if verdict_list else None,
@@ -231,21 +225,20 @@ def generate_symmetric_dataset(
     else:
         chunks = [_generate_object_chunk(task) for task in tasks]
 
-    has_soft = all(c[4] is not None for c in chunks)
-    has_ident = all(c[5] is not None for c in chunks)
-    has_verd = all(c[6] is not None for c in chunks)
+    has_soft = all(c[3] is not None for c in chunks)
+    has_ident = all(c[4] is not None for c in chunks)
+    has_verd = all(c[5] is not None for c in chunks)
 
     return SymmetricDataset(
         curves=np.concatenate([c[0] for c in chunks], axis=0),
         contexts=np.concatenate([c[1] for c in chunks], axis=0),
         labels=np.concatenate([c[2] for c in chunks], axis=0),
-        regimes=np.concatenate([c[3] for c in chunks], axis=0),
         object_names=object_names,
-        soft_targets=np.concatenate([c[4] for c in chunks if c[4] is not None], axis=0)
+        soft_targets=np.concatenate([c[3] for c in chunks if c[3] is not None], axis=0)
         if has_soft
         else None,
-        identifiable=np.concatenate([c[5] for c in chunks if c[5] is not None], axis=0)
+        identifiable=np.concatenate([c[4] for c in chunks if c[4] is not None], axis=0)
         if has_ident
         else None,
-        verdicts=tuple(v for c in chunks if c[6] is not None for v in c[6]) if has_verd else None,
+        verdicts=tuple(v for c in chunks if c[5] is not None for v in c[5]) if has_verd else None,
     )

@@ -8,7 +8,6 @@ import numpy as np
 from retrofit.curve import (
     PARAMETER_GLOSSARY,
     CurveConfig,
-    ExactPath,
     Ride,
     build_curve,
     estimate_noise,
@@ -55,17 +54,17 @@ _T_OBS = np.array([0.00, 0.25, 0.57, 1.12, 2.02, 3.82, 5.10, 7.03, 9.05, 12.12, 
 _C_OBS = np.array([0.74, 2.84, 6.57, 10.50, 9.66, 8.58, 8.36, 7.47, 6.89, 5.94, 3.28])
 
 
-def _ride(t: np.ndarray, y: np.ndarray, tol: float = 1e-6) -> Ride:
+def _ride(t: np.ndarray, y: np.ndarray, n_bins: int = 256) -> Ride:
     trace = build_trace(t, y, output_name="trace")
-    spl = schoenberg_bspline_path(trace.tau, trace.u_mean, return_splines=True)
-    return ride_path(ExactPath(*spl), rtol=tol, atol=tol)
+    spl_x, spl_y = schoenberg_bspline_path(trace.tau, trace.u_mean, return_splines=True)
+    return ride_path(spl_x, spl_y, n_bins=n_bins)
 
 
 def test_tracer_physics_invariants() -> None:
     """Rollercoaster energy & 2-axis Gondola hold, straight lines are quiet, units vanish."""
     for y in (_C_OBS, 1.0 / (1.0 + np.exp(-(_T_OBS - 5.0)))):
         ride = _ride(_T_OBS, y)
-        assert np.all(np.diff(ride.param) > 0.0)
+        assert np.all(np.diff(ride.distance) > 0.0)
         assert float(np.min(ride.coaster_speed)) >= 1.0 - 1e-12
         assert float(np.max(np.abs(ride.coaster_tan))) <= 1.0 + 1e-12
         assert np.all(np.isfinite(ride.coaster_norm))
@@ -115,11 +114,11 @@ def test_tracer_physics_invariants() -> None:
     assert float(np.max(sloped.coaster_speed)) > 1.0
 
 
-def test_tracer_readings_do_not_depend_on_tolerance() -> None:
-    """The tolerance sets how many breadcrumbs there are, not what the ride reads."""
-    coarse = _ride(_T_OBS, _C_OBS, tol=1e-6)
-    fine = _ride(_T_OBS, _C_OBS, tol=1e-8)
-    assert fine.param.size > coarse.param.size
+def test_tracer_readings_do_not_depend_on_grid_resolution() -> None:
+    """Refining n_bins increases sample density without changing the physical ride readings."""
+    coarse = _ride(_T_OBS, _C_OBS, n_bins=256)
+    fine = _ride(_T_OBS, _C_OBS, n_bins=512)
+    assert fine.distance.size > coarse.distance.size
     grid = np.linspace(0.0, float(fine.distance[-1]), 400)
     for name in ("coaster_speed", "coaster_tan", "swing_x", "swing_y", "swing"):
         ca = np.interp(grid, coarse.distance, getattr(coarse, name))
@@ -129,12 +128,12 @@ def test_tracer_readings_do_not_depend_on_tolerance() -> None:
     assert segs_c and len(segs_c) == len(segs_f)
     length = float(fine.distance[-1])
     for (a_c, b_c), (a_f, b_f) in zip(segs_c, segs_f, strict=True):
-        assert abs(a_c - a_f) < 10.0 * coarse.rtol * length
-        assert abs(b_c - b_f) < 10.0 * coarse.rtol * length
+        assert abs(a_c - a_f) < 0.02 * length
+        assert abs(b_c - b_f) < 0.02 * length
 
 
 def test_parameter_glossary_naming_rule() -> None:
-    assert len(PARAMETER_GLOSSARY) >= 17
+    assert len(PARAMETER_GLOSSARY) >= 14
     for k in PARAMETER_GLOSSARY:
         assert "_" not in k
         assert k == k.lower()
@@ -159,7 +158,7 @@ def test_lenses_exponential_vs_pulse_and_subwindow_summary() -> None:
     y_exp = 4.0 * np.exp(-0.25 * t_exp)
     curve_exp = build_curve(build_trace(t_exp, y_exp), config=CurveConfig())
     assert abs(curve_exp.phase_area) < 0.25
-    assert float(np.median(np.abs(curve_exp.log_bend[5:-5]))) < 0.15
+    assert float(np.std(curve_exp.log_rate[5:-5])) < 0.25
 
     t_pk = np.array([0.0, 0.4, 0.8, 1.5, 2.5, 4.0, 6.0, 9.0, 13.0, 18.0, 24.0])
     y_pk = 14.0 * (np.exp(-0.12 * t_pk) - np.exp(-1.2 * t_pk)) + 0.5

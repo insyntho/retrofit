@@ -1,4 +1,4 @@
-"""Shape-first curve geometry and the physical Tracer (train, roller coaster, cable car)."""
+"""Shape-first curve representation: adaptive cubic B-spline, Rollercoaster, Gondola, and Ruler."""
 
 from retrofit.curve.builder import (
     PARAMETER_GLOSSARY,
@@ -8,26 +8,28 @@ from retrofit.curve.builder import (
     extract_window_summary,
 )
 from retrofit.curve.pen import (
-    check_flank_ceiling,
     estimate_noise,
     fit_adaptive_bspline,
     schoenberg_bspline_path,
     whittaker_smoother,
 )
-from retrofit.curve.ride import ExactPath, Ride, ride_path
+from retrofit.curve.ride import Ride, ride_path, ruler_profile_on_grid
+from retrofit.curve.significance import CornerTest, corner_test, corner_test_many
 
 __all__ = [
-    "PARAMETER_GLOSSARY",
+    "CornerTest",
     "Curve",
     "CurveConfig",
-    "ExactPath",
+    "PARAMETER_GLOSSARY",
     "Ride",
     "build_curve",
-    "check_flank_ceiling",
+    "corner_test",
+    "corner_test_many",
     "estimate_noise",
     "extract_window_summary",
     "fit_adaptive_bspline",
     "ride_path",
+    "ruler_profile_on_grid",
     "schoenberg_bspline_path",
     "whittaker_smoother",
 ]

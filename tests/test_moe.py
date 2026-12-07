@@ -28,14 +28,12 @@ def test_moe_dynamically_sizes_and_outputs_verdicts(tmp_path: Path) -> None:
     c = np.zeros((2, N_CURVE_CHANNELS, N_SAMPLES), dtype=np.float32)
     ctx = np.zeros((2, N_CONTEXT_FEATURES), dtype=np.float32)
 
-    logits3, reg3, ident3 = m3.forward_with_ident(torch.from_numpy(c), torch.from_numpy(ctx))
-    logits7, reg7 = m7(torch.from_numpy(c), torch.from_numpy(ctx))
+    logits3, ident3 = m3.forward_with_ident(torch.from_numpy(c), torch.from_numpy(ctx))
+    logits7 = m7(torch.from_numpy(c), torch.from_numpy(ctx))
 
     assert logits3.shape == (2, 3)
-    assert reg3.shape == (2, 4)
     assert ident3.shape == (2,)
     assert logits7.shape == (2, 7)
-    assert reg7.shape == (2, 4)
 
     # Abstention threshold = 1.1 forces underdetermined with >= 2 contenders.
     pred_u = m3.predict_verdict(c[0], ctx[0], abstain_threshold=1.1)
@@ -70,4 +68,3 @@ def test_symmetric_dataset_and_moe_heldout_accuracy() -> None:
     model, metrics = train_moe_from_dataset(ds, epochs=28, lr=2e-3, seed=11)
     assert len(model.experts) == len(objs)
     assert metrics["top3_acc"] >= 0.75
-    assert metrics["router_entropy"] > 0.25

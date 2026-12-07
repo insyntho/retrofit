@@ -3,12 +3,16 @@
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy.integrate import solve_ivp
 
 from retrofit.antimony import sanitize_symbol
-from retrofit.types import FloatArray, ScanResult, TraceData
+from retrofit.types import FloatArray, TraceData
+
+if TYPE_CHECKING:
+    from retrofit.curve.builder import Curve
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +50,7 @@ class Object(ABC):
         """Sample a clean positive curve y(t) with characteristic features inside [t[0], t[-1]]."""
 
     @abstractmethod
-    def build_ode(self, trace: TraceData, scan: ScanResult) -> ObjectBuild:
+    def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
         """Build ODEModel, landmark warm-start, parameter bounds, and Antimony formatter."""
 
 
