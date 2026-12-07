@@ -99,7 +99,7 @@ def _ride_of(t: np.ndarray, y: np.ndarray, config: CurveConfig) -> dict[str, Any
 
 def _box_scores(hot: np.ndarray, boxes: list[tuple[str, float, float, float | None]]) -> dict:
     """Coverage of each true box by the hot strip, landmark hits, and hot-strip precision."""
-    inside_any = np.zeros_like(hot)
+    inside_any = np.zeros(np.shape(hot), dtype=bool)
     cover, hits = [], []
     for _, b0, b1, land in boxes:
         m = (_GRID >= b0) & (_GRID <= b1)
@@ -113,11 +113,22 @@ def _box_scores(hot: np.ndarray, boxes: list[tuple[str, float, float, float | No
     # When the true boxes cover the whole curve every hot point is "inside a box", so
     # precision says nothing there and is left out.
     gaps = not bool(np.all(inside_any))
+    hot_frac = float(np.mean(hot))
+    box_share = float(np.mean(inside_any))
+    cover = float(np.mean(cover)) if cover else None
+    hit = float(np.mean(hits)) if hits else None
+    prec = float(np.sum(hot & inside_any)) / n_hot if n_hot and gaps else None
+    # Lift over a random strip of the same width: a random hot set covers a box with
+    # probability = its width, and lands on a landmark with probability hot_frac.
     return {
-        "box_coverage": float(np.mean(cover)) if cover else None,
-        "landmark_hit": float(np.mean(hits)) if hits else None,
-        "hot_precision": float(np.sum(hot & inside_any)) / n_hot if n_hot and gaps else None,
-        "hot_fraction": float(np.mean(hot)),
+        "box_coverage": cover,
+        "landmark_hit": hit,
+        "hot_precision": prec,
+        "hot_fraction": hot_frac,
+        "box_share": box_share,
+        "box_coverage_lift": (cover - hot_frac) if cover is not None else None,
+        "landmark_hit_lift": (hit - hot_frac) if hit is not None else None,
+        "hot_precision_lift": (prec - box_share) if prec is not None else None,
         "boxes_cover_all": bool(np.all(inside_any)),
     }
 
@@ -283,6 +294,8 @@ def add_corner_tests(
     for (row, truth_hot, _), test in zip(pending, tests, strict=True):
         row["test_seconds"] = per_row_sec
         row["p_value"] = test.p_value
+        row["min_strength"] = min(test.strength) if test.strength else None
+        row["strengths"] = json.dumps([round(v, 4) for v in test.strength])
         boxes = json.loads(row["boxes"]) if "boxes" in row else []
         for alpha in alphas:
             key = _alpha_key(alpha)
@@ -339,6 +352,7 @@ _SUMMARY_KEYS = (
     "seconds",
     "test_seconds",
     "p_value",
+    "min_strength",
     "sigma_hat",
 )
 
@@ -389,6 +403,9 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
                     "landmark_hit",
                     "hot_precision",
                     "hot_fraction",
+                    "box_coverage_lift",
+                    "landmark_hit_lift",
+                    "hot_precision_lift",
                 )
             },
             "by_type": {},

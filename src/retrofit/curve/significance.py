@@ -492,6 +492,22 @@ class CornerTest:
     upper: dict[float, FloatArray]
     segments: dict[float, tuple[tuple[float, float], ...]]  # distance intervals
     windows: dict[float, tuple[tuple[float, float], ...]]  # normalized time intervals
+    # Per raw hot segment: the smallest per-point null rank inside it, i.e. the smallest alpha
+    # at which it could survive. A continuous strength, not corrected for multiplicity.
+    strength: tuple[float, ...]
+
+
+def _segment_strength(
+    ride: Ride, s_prop: FloatArray, rank_share: FloatArray
+) -> tuple[float, ...]:
+    """Smallest per-point null rank inside each raw hot segment (small = strong)."""
+    total_len = max(float(ride.distance[-1]), 1e-12)
+    s_bins = s_prop * total_len
+    out: list[float] = []
+    for a, b in ride.hot_segments():
+        inside = (s_bins >= a) & (s_bins <= b)
+        out.append(float(rank_share[inside].min()) if np.any(inside) else 1.0)
+    return tuple(out)
 
 
 def _surviving_segments(
@@ -648,6 +664,10 @@ def corner_test_many(
             p_vals_np = p_vals_t.cpu().numpy()
             upper_np = {a: u.cpu().numpy() for a, u in upper_t.items()}
             s_prop_np = s_prop_t.cpu().numpy()
+            # Per-point null rank: share of null rows at least as large as the data at s.
+            rank_np = (
+                ((f_stat[:, 1:, :] >= f_stat[:, :1, :]).sum(dim=1).to(_DTYPE) + 1.0) / s_rows
+            ).cpu().numpy()
 
             for loc, orig_i in enumerate(chunk_idx):
                 it = items[orig_i]
@@ -664,6 +684,7 @@ def corner_test_many(
                     upper=up_i,
                     segments=segs_i,
                     windows=wins_i,
+                    strength=_segment_strength(ride_i, s_prop_np, rank_np[loc]),
                 )
 
     return [r for r in results if r is not None]
