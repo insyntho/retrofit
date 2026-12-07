@@ -215,7 +215,8 @@ Fillet and PCHIP pens (C¹ only, no continuous bend) get no ride.
 
 - **Idea:** a feature is an episode that a single straight line cannot explain within the noise (with back-to-back opposite lobes of an S kept together across their shared inflection). In English a bend is "not straight"; the calculus translation is **not** pointwise |κ| > 1.
 - **0th derivative = zero derivatives taken:** differentiate 0 times and look at positions (x, y) themselves. Lay a straight ruler (a chord) over a stretch and measure the physical gap between the curve and the ruler. Inside a ±2σ̂ tunnel it is straight; wherever it bulges outside, it is a feature, whether that is a razor-sharp `Pulse` spike or a gentle `Sqrt` arch spanning the whole plot. Noise enters as σ, not σ/h (slope) or σ/h² (bend).
-- **Implementation** (`ride.py`, `ruler_profile_on_grid`): orthogonal Total-Least-Squares (Pearson 1901) RMS residual of straight rulers pushed in from each end (monotone), plus a local hinge ruler of length W = L/6 (a straight line has m = 2 parameters, so m + 1 = 3 Chebyshev alternation spans). R(s) = max(min(e_left, e_right), e_hinge). The cut is the exact TLS residual of a symmetric 45° arch across the arena diagonal (κ = (π/4)/√2, residual κW²/(12√5), the second Legendre polynomial norm): no free constants. Positive runs are mapped back to path parameter q on the exact path, and a breadcrumb lands on every edge.
+- **Implementation** (`ride.py`, `ruler_profile_on_grid`): orthogonal Total-Least-Squares (Pearson 1901) RMS residual of straight rulers pushed in from each end (monotone), plus a local hinge ruler. R(s) = max(min(e_left, e_right), e_hinge). The cut is the exact TLS residual of a symmetric 45° arch across the arena diagonal (κ = (π/4)/√2, residual κW²/(12√5), the second Legendre polynomial norm). Positive runs are mapped back to path parameter q on the exact path, and a breadcrumb lands on every edge.
+- **The ruler foot W = L/24** is the one scale in the definition, chosen by measurement, not by Chebyshev: a long ruler averages noise away but smears a feature over its whole flank, a short one resolves it while the TLS estimate gets noisier (κ noise ~ σ/W²). On 2 seeds × 50 cases, L/24 beat L/6 on every nonlinear type (4.5% noise disagreement 0.26 → 0.09 median), at the cost of more false strip on pure straight lines (0.62 → 0.87); L/6 is the Chebyshev upper bound (a line has m = 2 parameters, m + 1 = 3 alternation spans), not an optimum.
 - **Denoising before riding** (`pen.py`, `whittaker_smoother`): noise-aware cubic-roughness linear smoother, minimizing Σ((û − u)/σ)² + (2/π⁴)∫û″² (Whittaker 1923; Reinsch 1967; Wahba 1978 JRSS-B 40:364). The second-difference operator annihilates affine functions, so S(a + bτ) = a + bτ exactly: straight lines stay straight, and applying the same linear S to data and null simulations preserves exact exchangeability.
 - **Noise estimate** (`pen.py`, `estimate_noise`): leave-one-out local polynomial pseudo-residuals (Gasser, Sroka & Jennen-Steinmetz, *Biometrika* 1986, 73:625), choosing 3-point quadratic vs 2-point linear from timestamp leverage ‖w‖² only (never from heights), MAD-scaled to σ.
 
@@ -248,15 +249,18 @@ First full Colab runs (1100 curves), corner strip:
 | swing correlation with truth | 0.99 | 0.98 | 0.95 | 0.93 |
 | speed correlation with truth | 0.82 | 0.59 | 0.40 | 0.33 |
 
-Ruler strip (v3), 33-case dry run (seed 8888, 3 curves per type, 199 sims, medians):
+Ruler strip (v3), 150-ride dry run (seed 8888, 3 curves per type, 199 sims, medians):
 
 | | clean dots | 0.5% noise | 2.5% noise | 4.5% noise |
 |---|---|---|---|---|
-| raw ruler strip ≠ truth | **0.05** | 0.15 | 0.24 | 0.20 |
-| tested strip (α = 0.05) ≠ truth | 0.05 | 0.12 | **0.27** | **0.27** |
-| box coverage (truth ride) | 0.84 | | | |
-| swing correlation with truth | 0.98 | 0.96 | 0.97 | 0.93 |
-| speed correlation with truth | 0.77 | 0.64 | 0.48 | **0.50** |
+| raw ruler strip ≠ truth | **0.03** | 0.09 | 0.09 | 0.10 |
+| tested strip (α = 0.05) ≠ truth | 0.03 | 0.09 | 0.09 | **0.12** |
+| hot IoU vs truth | 0.97 | 0.91 | 0.91 | 0.90 |
+| truth-box coverage (nonlinear) | 0.90 | 0.95 | 0.96 | 0.96 |
+| swing correlation with truth | 0.99 | 0.97 | 0.94 | 0.94 |
+| speed correlation with truth | 0.82 | 0.67 | 0.37 | **0.34** |
+
+Before the ruler foot went from L/6 to L/24 the same run gave raw disagreement 0.05 / 0.15 / 0.24 / 0.20 and IoU 0.93 / 0.80 / 0.76 / 0.80.
 
 **Caveats:**
 
