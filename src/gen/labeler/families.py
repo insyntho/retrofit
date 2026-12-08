@@ -63,6 +63,26 @@ def _ols_affine(basis: FloatArray, u: FloatArray) -> tuple[float, float]:
     return float(coef[0]), float(coef[1])
 
 
+def _top_starts(
+    evaluate: EvalFn,
+    candidates: list[FloatArray],
+    x: FloatArray,
+    u: FloatArray,
+    *,
+    limit: int = 4,
+) -> list[FloatArray]:
+    """Keep the ``limit`` lowest-RSS profile starts from a cheap closed-form grid."""
+    if len(candidates) <= limit:
+        return candidates
+    scored: list[tuple[float, FloatArray]] = []
+    for p0 in candidates:
+        r = evaluate(x, p0) - u
+        rss = float(np.dot(r, r)) if np.all(np.isfinite(r)) else float("inf")
+        scored.append((rss, p0))
+    scored.sort(key=lambda pair: pair[0])
+    return [p0 for _, p0 in scored[:limit]]
+
+
 # --- Plain + x: a + s * x ---------------------------------------------------------------
 
 
@@ -141,7 +161,7 @@ def _log_height_log_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
         for power in (-0.75, 0.25, 0.5, 0.75):
             a, s = _ols_affine(_g_power(x, b, power), u)
             out.append(_arr(a, s, b, power))
-    return out
+    return _top_starts(_log_height_log_x, out, x, u, limit=3)
 
 
 # --- Log-Height + x (2 components, sign +1 or -1): P exp(-ks x) + sign * N exp(-(ks+dk) x)
@@ -156,6 +176,8 @@ def _two_exp(sign: float) -> EvalFn:
 
 
 def _two_exp_starts(sign: float, ks_grid: tuple[float, ...], dk_grid: tuple[float, ...]) -> StartFn:
+    eval_fn = _two_exp(sign)
+
     def starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
         out: list[FloatArray] = []
         hi = max(float(np.max(u)), 1e-3)
@@ -169,7 +191,7 @@ def _two_exp_starts(sign: float, ks_grid: tuple[float, ...], dk_grid: tuple[floa
                 if p_amp > 40.0 * hi or n_amp > 40.0 * hi:
                     p_amp = n_amp = max(hi, 1e-3)
                 out.append(_arr(p_amp, n_amp, ks, dk))
-        return out
+        return _top_starts(eval_fn, out, x, u, limit=3)
 
     return starts
 
@@ -196,7 +218,7 @@ def _logit_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
         for m in (0.25, 0.5, 0.75):
             a, s = _ols_affine(_g_logit(x, r, m), u)
             out.append(_arr(a, s, r, m))
-    return out
+    return _top_starts(_logit_x, out, x, u, limit=3)
 
 
 # --- Logit + log x (log-logistic / skewed switch): a + s / (1 + ((m+c)/(x+c))^n) --------
@@ -221,7 +243,7 @@ def _logit_log_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
             for c in (0.0, 0.25):
                 a, s = _ols_affine(_g_log_logit(x, n, m, c), u)
                 out.append(_arr(a, s, n, m, c))
-    return out
+    return _top_starts(_logit_log_x, out, x, u, limit=3)
 
 
 _INF = 1e3
