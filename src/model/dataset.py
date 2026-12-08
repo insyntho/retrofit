@@ -1,5 +1,6 @@
 """Symmetric synthetic string-Curve dataset generator for ObjectMoE."""
 
+import math
 import multiprocessing
 import os
 from collections.abc import Sequence
@@ -102,13 +103,19 @@ def generate_symmetric_dataset(
 
     object_names = tuple(obj.name for obj in objects)
     child_seeds = np.random.SeedSequence(seed).spawn(len(objects))
-    tasks = [
-        (idx, obj, samples_per_object, int(cs.generate_state(1)[0]))
-        for idx, (obj, cs) in enumerate(zip(objects, child_seeds, strict=True))
-    ]
 
     workers = (os.cpu_count() or 1) if n_jobs < 0 else max(1, n_jobs)
-    workers = min(workers, len(objects))
+    # Split each Object's budget across workers so a large machine is actually used
+    # (one process per Object would cap parallelism at the catalog size).
+    n_chunks = max(1, int(math.ceil(workers / len(objects))))
+    tasks: list[tuple[int, Object, int, int]] = []
+    for idx, (obj, cs) in enumerate(zip(objects, child_seeds, strict=True)):
+        bounds = np.linspace(0, samples_per_object, n_chunks + 1).round().astype(int)
+        for size, sub_seed in zip(np.diff(bounds), cs.spawn(n_chunks), strict=True):
+            if int(size) > 0:
+                tasks.append((idx, obj, int(size), int(sub_seed.generate_state(1)[0])))
+
+    workers = min(workers, len(tasks))
     if workers > 1:
         ctx = multiprocessing.get_context("spawn")
         with ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:

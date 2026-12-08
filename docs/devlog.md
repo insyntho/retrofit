@@ -50,6 +50,14 @@ results. Suite: 42 passed locally.
 under-resolved by sparse pins, so the interpolating string cannot separate them. The honest
 output is the confidence set, not a forced single answer.
 
+**MoE benchmark (2026-12-09, Modal A100).** `eval/modal_moe_benchmark.py` generates 10,000
+string-Curve examples per Object (80,000 total, 68k train / 12k held-out) and trains ObjectMoE
+for 35 epochs. Held-out result: **top-1 0.9734, top-3 0.9998, macro F1 0.9734** (1,500 per
+class). Best: Pulse 0.999, BiExponential 0.992, Linear 0.991. Weakest: Log 0.935 recall,
+Exponential 0.943, Sqrt 0.972 - the confusions are exactly the nested power/log/exp families
+(Log<->Sqrt<->Exponential) and Hill<->Logistic, which is the expected identifiability boundary,
+not a new failure.
+
 ---
 
 ## 2026-12-08: Rune grammar for feature types
