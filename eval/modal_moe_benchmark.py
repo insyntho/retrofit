@@ -30,7 +30,7 @@ IMAGE = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install("numpy>=2.0", "scipy>=1.14", "torch>=2.4")
     .env(_THREAD_ENV)
-    .add_local_python_source("lib", "src")
+    .add_local_python_source("lib", "src", "eval")
 )
 
 app = modal.App("retrofit-moe-benchmark")
@@ -48,6 +48,7 @@ def train_and_evaluate(
     samples_per_object: int = 10_000,
     epochs: int = 35,
     seed: int = 0,
+    with_real: bool = True,
 ) -> dict[str, Any]:
     """Generate the balanced dataset, train ObjectMoE, and score a held-out confusion matrix."""
     import time
@@ -135,6 +136,12 @@ def train_and_evaluate(
     print(f"\ntop-1 accuracy = {accuracy:.4f}   top-3 accuracy = {top3_acc:.4f}")
     print(f"macro recall = {float(np.mean(recall)):.4f}   macro f1 = {float(np.mean(f1)):.4f}")
 
+    real_rows: list[dict[str, Any]] = []
+    if with_real:
+        print()
+        real_rows = _evaluate_real_pk(model, objects)
+        _print_real_pk(real_rows)
+
     return {
         "object_names": list(ds.object_names),
         "confusion": cm.tolist(),
@@ -149,7 +156,94 @@ def train_and_evaluate(
         "gen_seconds": float(gen_seconds),
         "train_seconds": float(train_seconds),
         "val_metrics": metrics,
+        "real_pk": real_rows,
     }
+
+
+def _evaluate_real_pk(model: Any, objects: Any) -> list[dict[str, Any]]:
+    """Stage I (MoE + Runes) then Stage II (params) on the 12 real clinical PK curves."""
+    import numpy as np
+
+    from eval.pk_data import pk_cases
+    from lib import build_trace, read_string_shape, stage1_read_shape, stage2_fit_parameters
+
+    rows: list[dict[str, Any]] = []
+    for label, t_list, y_list, expected in pk_cases():
+        t_full = np.asarray(t_list, dtype=np.float64)
+        y_full = np.asarray(y_list, dtype=np.float64)
+        idx6 = np.unique(np.linspace(0, t_full.size - 1, 6).round().astype(int))
+        for pins, sel in (("6", idx6), ("11", np.arange(t_full.size))):
+            trace = build_trace(t_full[sel], y_full[sel], output_name="Conc")
+
+            # Stage I: the learned MoE ranker plus the analytic Rune reader on the same string.
+            s1 = stage1_read_shape(trace, moe=model)
+            rune_shape = read_string_shape(s1.curve)
+
+            # Stage II: pure parameter optimization, shape Stage I hands over as a hint only.
+            s2 = stage2_fit_parameters(trace, objects=objects, curve=s1.curve)
+            names = [c.object_name for c in s2.candidates]
+            top = s2.candidates[0] if s2.candidates else None
+            exp_fit = next((c for c in s2.candidates if c.object_name == expected), None)
+
+            rows.append(
+                {
+                    "dataset": label,
+                    "pins": pins,
+                    "expected": expected,
+                    "moe_top1": s1.ranked_objects[0] if s1.ranked_objects else "-",
+                    "moe_top2": list(s1.ranked_objects[:2]),
+                    "moe_hit1": bool(s1.ranked_objects) and s1.ranked_objects[0] == expected,
+                    "moe_hit2": expected in s1.ranked_objects[:2],
+                    "rune_top1": rune_shape.primary_object,
+                    "rune_hit1": rune_shape.primary_object == expected,
+                    "s2_top1": names[0] if names else "-",
+                    "s2_top3": names[:3],
+                    "s2_hit1": bool(names) and names[0] == expected,
+                    "s2_hit3": expected in names[:3],
+                    "expected_rank": (names.index(expected) + 1) if expected in names else -1,
+                    "nrmse": float(top.nrmse) if top is not None else float("nan"),
+                    "expected_nrmse": (
+                        float(exp_fit.nrmse) if exp_fit is not None else float("nan")
+                    ),
+                    "chi2_nu": float(top.chi2_nu) if top is not None else float("nan"),
+                    "aicc": float(top.aicc) if top is not None else float("nan"),
+                    "params": (
+                        {
+                            name: round(float(v), 5)
+                            for name, v in zip(top.param_names, top.theta, strict=True)
+                        }
+                        if top is not None
+                        else {}
+                    ),
+                }
+            )
+    return rows
+
+
+def _print_real_pk(rows: list[dict[str, Any]]) -> None:
+    """Print Stage I shape hits and Stage II parameter estimates for the real PK curves."""
+    print("=== REAL PK: Stage I shape -> Stage II params ===")
+    print(
+        f"{'dataset':12s} {'pins':>4s} {'expected':13s} {'MoE top1':13s} {'Rune top1':13s} "
+        f"{'S2 top1':13s} {'rank':>4s} {'nrmse':>6s} {'exp.nrmse':>9s} params"
+    )
+    for r in rows:
+        params = " ".join(f"{k}={v:.3g}" for k, v in r["params"].items())
+        print(
+            f"{r['dataset']:12s} {r['pins']:>4s} {r['expected']:13s} {r['moe_top1']:13s} "
+            f"{r['rune_top1']:13s} {r['s2_top1']:13s} {r['expected_rank']:>4d} "
+            f"{r['nrmse']:6.3f} {r['expected_nrmse']:9.3f} {params}"
+        )
+    for pins in ("6", "11"):
+        sub = [r for r in rows if r["pins"] == pins]
+        n = max(len(sub), 1)
+        print(
+            f"pins={pins:>2s}: MoE top1 {sum(r['moe_hit1'] for r in sub)}/{n}, "
+            f"top2 {sum(r['moe_hit2'] for r in sub)}/{n} | "
+            f"Rune top1 {sum(r['rune_hit1'] for r in sub)}/{n} | "
+            f"S2 top1 {sum(r['s2_hit1'] for r in sub)}/{n}, "
+            f"top3 {sum(r['s2_hit3'] for r in sub)}/{n}"
+        )
 
 
 def _print_confusion(cm: Any, names: tuple[str, ...]) -> None:

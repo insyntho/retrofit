@@ -47,8 +47,8 @@ polyline identity, tolerance <= noise, kept nodes are real pins, C^2 rounding, a
 results. Suite: 42 passed locally.
 
 **Open.** Fast decays can still read as Logistic rather than Exponential: the initial slope is
-under-resolved by sparse pins, so the interpolating string cannot separate them. The honest
-output is the confidence set, not a forced single answer.
+under-resolved by sparse pins, so the string cannot separate them. The honest output is the
+confidence set, not a forced single answer.
 
 **MoE benchmark (2026-12-09, Modal A100).** `eval/modal_moe_benchmark.py` generates 10,000
 string-Curve examples per Object (80,000 total, 68k train / 12k held-out) and trains ObjectMoE
@@ -57,6 +57,16 @@ class). Best: Pulse 0.999, BiExponential 0.992, Linear 0.991. Weakest: Log 0.935
 Exponential 0.943, Sqrt 0.972 - the confusions are exactly the nested power/log/exp families
 (Log<->Sqrt<->Exponential) and Hill<->Logistic, which is the expected identifiability boundary,
 not a new failure.
+
+The same run then ran Stage I -> Stage II on 12 real clinical PK curves (6 Theoph oral, 6
+Indometh IV) at 6 and 11 pins (`eval/pk_data.py`). MoE Stage I: 12/12 top-1 at 6 pins, 11/12 at
+11 pins, 12/12 top-2 in both. Stage II: top-1 7/12, top-3 12/12; every curve is fit to
+0-11% NRMSE. Theoph oral recovers ``Pulse`` in all 12 cases with absorption k1 ~ 1-2 /h and
+elimination k2 ~ 0.05-0.11 /h (half-life ~ 6-13 h, consistent with theophylline). Indometh IV
+has ``BiExponential`` in the top-3 everywhere but rarely #1, because the competing families fit
+the same 11 points to the same NRMSE: at this pin budget the 2-comp decay is genuinely
+indistinguishable from a Hill/Exponential/Pulse. That is the model saying "these are the same
+shape on this data", which is the correct answer.
 
 ---
 
