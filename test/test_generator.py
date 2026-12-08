@@ -1,4 +1,4 @@
-"""Tests for src.gen rune-grammar synthetic curve & feature-box generation."""
+"""Tests for src.gen Chart + Rune synthetic curve & feature-box generation."""
 
 import json
 from pathlib import Path
@@ -9,20 +9,20 @@ import pytest
 
 from lib.curve import CurveConfig
 from src.gen import (
-    CONFERENCE_RUNES,
-    LOG_HEIGHT_LOG_X,
-    LOG_HEIGHT_X2_NEG,
-    LOGIT_X,
-    PLAIN_X,
+    LOG_LOG,
+    LOG_Y_DIFF,
+    LOG_Y_OSC,
+    LOGIT,
+    PLAIN,
+    RUNES,
     VALID_SHAPE_TYPES,
+    Chart,
     GeneratorConfig,
     InvalidReason,
-    Nucleus,
+    Rune,
     RuneGenerator,
-    RuneSpec,
     SamplingStyle,
     ShapeType,
-    XAxis,
     evaluate_pipeline_on_truth,
     export_samples_jsonl,
     generate_boxer_dataset,
@@ -42,38 +42,45 @@ def _assert_kebab_keys(obj: Any, prefix: str = "") -> None:
             _assert_kebab_keys(item, f"{prefix}[{idx}]")
 
 
-def test_rune_spec_grammar_and_aliases() -> None:
-    assert len(CONFERENCE_RUNES) == 7
-    assert len(VALID_SHAPE_TYPES) == 7
+def test_chart_and_rune_grammar_and_aliases() -> None:
+    assert len(Chart) == 5
+    assert len(RUNES) == 8
+    assert len(VALID_SHAPE_TYPES) == 8
     assert not hasattr(ShapeType, "MICHAELIS_MENTEN")
     assert not hasattr(ShapeType, "DAMPED_WAVE")
 
-    assert resolve_rune("plain") == PLAIN_X
-    assert resolve_rune("linear") == PLAIN_X
-    assert resolve_rune("power") == LOG_HEIGHT_LOG_X
-    assert resolve_rune("sqrt") == LOG_HEIGHT_LOG_X
-    assert resolve_rune("pulse") == LOG_HEIGHT_X2_NEG
-    assert resolve_rune("log-logistic") == LOGIT_X
-    assert resolve_rune("logit-log-x") == LOGIT_X
-    assert resolve_rune(ShapeType.HILL) == LOGIT_X
+    assert resolve_rune("plain") == PLAIN
+    assert resolve_rune("linear") == PLAIN
+    assert resolve_rune("power") == LOG_LOG
+    assert resolve_rune("sqrt") == LOG_LOG
+    assert resolve_rune("pulse") == LOG_Y_DIFF
+    assert resolve_rune("wave") == LOG_Y_OSC
+    assert resolve_rune("osc") == LOG_Y_OSC
+    assert resolve_rune("log-logistic") == LOGIT
+    assert resolve_rune(ShapeType.HILL) == LOGIT
+
+    # Every field of Rune(chart, m, s, osc) has a real concrete value.
+    for r in RUNES:
+        assert isinstance(r.chart, Chart)
+        assert r.m in (1, 2)
+        assert r.s in (-1, 1)
+        assert isinstance(r.osc, bool)
 
     with pytest.raises(ValueError):
-        RuneSpec(Nucleus.PLAIN, XAxis.X, components=2)
+        Rune(Chart.PLAIN, m=3)
     with pytest.raises(ValueError):
-        RuneSpec(Nucleus.LOG_HEIGHT, XAxis.X, components=1, sign=-1)
+        Rune(Chart.LOG_Y, m=1, s=0)
     with pytest.raises(ValueError):
-        RuneSpec(Nucleus.LOGIT, XAxis.LOG_X)
-    with pytest.raises(ValueError):
-        resolve_rune("damped-wave")
+        resolve_rune("michaelis-menten")
 
 
-def test_all_conference_runes_positive_and_all_negative_reasons() -> None:
+def test_all_runes_positive_and_all_negative_reasons() -> None:
     fast_cfg = GeneratorConfig(
         curve_config=CurveConfig(n_fine=256, n_arc=64),
     )
     rng = np.random.default_rng(123)
 
-    for rune in CONFERENCE_RUNES:
+    for rune in RUNES:
         gen = RuneGenerator(rune, config=fast_cfg)
         pos = gen.sample_positive(rng)
         assert pos.rune == rune
@@ -104,14 +111,14 @@ def test_all_sampling_styles_and_truth_metrics() -> None:
         curve_config=CurveConfig(n_fine=256, n_arc=64),
     )
     samples = generate_expert_dataset(
-        LOG_HEIGHT_X2_NEG,
+        LOG_Y_DIFF,
         n_positive=12,
         n_negative=12,
         seed=42,
         config=cfg,
     )
     rng_noise = np.random.default_rng(77)
-    gen_pulse = RuneGenerator(LOG_HEIGHT_X2_NEG, config=cfg)
+    gen_pulse = RuneGenerator(LOG_Y_DIFF, config=cfg)
     samples.extend(
         gen_pulse.sample_negative(rng_noise, reason=InvalidReason.PURE_NOISE) for _ in range(4)
     )
@@ -130,7 +137,7 @@ def test_boxer_dataset_jsonl_roundtrip_and_determinism(tmp_path: Path) -> None:
     )
     ds_a = generate_boxer_dataset(samples_per_type=2, seed=99, config=fast_cfg)
     ds_b = generate_boxer_dataset(samples_per_type=2, seed=99, config=fast_cfg)
-    assert len(ds_a) == 2 * len(CONFERENCE_RUNES)
+    assert len(ds_a) == 2 * len(RUNES)
     assert [s.rune for s in ds_a] == [s.rune for s in ds_b]
     assert np.allclose(ds_a[0].curve.height, ds_b[0].curve.height)
 

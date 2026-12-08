@@ -3,6 +3,7 @@
 from src.gen.labeler.families import FAMILIES, NESTED_IN, Form
 from src.gen.labeler.label import (
     LabeledWindow,
+    RuneFit,
     TypeFit,
     WindowLabel,
     aicc,
@@ -20,6 +21,7 @@ __all__ = [
     "NESTED_IN",
     "Form",
     "LabeledWindow",
+    "RuneFit",
     "TypeFit",
     "WindowLabel",
     "aicc",

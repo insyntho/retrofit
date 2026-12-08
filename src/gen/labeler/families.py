@@ -3,10 +3,11 @@
 Every rune family is fit on window-local time ``x = (tau - tau_start) / (tau_end - tau_start)``
 in ``[0, 1]`` and splits cleanly into two phases:
 
-1. **Size** (``params[:n_size]``): linear offset/amplitude ``(a, s)`` or component amplitudes
-   ``(P, N)``, solved in closed form by linear least squares given the shape.
+1. **Size** (``params[:n_size]``): linear offset/amplitude ``(a, s)``, component amplitudes
+   ``(P, N)``, or linear sin/cos wave amplitudes ``(a, A, B)``, solved in closed form by linear
+   least squares given the shape.
 2. **Shape** (``params[n_size:]``): dimensionless curve parameters (rate, power, steepness,
-   rate gap, origin shift), written so any time-shifted crop stays inside the same family.
+   rate gap, damping/frequency, origin shift), written so any crop stays inside the same family.
 """
 
 from collections.abc import Callable
@@ -16,18 +17,20 @@ import numpy as np
 
 from lib.types import FloatArray
 from src.gen.types import (
-    LOG_HEIGHT_LOG_X,
-    LOG_HEIGHT_X,
-    LOG_HEIGHT_X2_NEG,
-    LOG_HEIGHT_X2_POS,
-    LOGIT_X,
-    PLAIN_LOG_X,
-    PLAIN_X,
-    RuneSpec,
+    LOG_LOG,
+    LOG_X,
+    LOG_Y,
+    LOG_Y_DIFF,
+    LOG_Y_OSC,
+    LOG_Y_SUM,
+    LOGIT,
+    PLAIN,
+    Rune,
 )
 
 StartFn = Callable[[FloatArray, FloatArray], list[FloatArray]]
 EvalFn = Callable[[FloatArray, FloatArray], FloatArray]
+UpperFn = Callable[[int], FloatArray]
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +43,7 @@ class Form:
     upper: FloatArray
     starts: StartFn
     n_size: int = 2
+    upper_for_n: UpperFn | None = None
     expensive: bool = False
 
     @property
@@ -49,6 +53,12 @@ class Form:
     @property
     def n_shape(self) -> int:
         return self.n_params - self.n_size
+
+    def upper_for(self, n_obs: int) -> FloatArray:
+        """Parameter upper bounds for a window with ``n_obs`` observations (e.g. Nyquist cap)."""
+        if self.upper_for_n is not None:
+            return self.upper_for_n(n_obs)
+        return self.upper
 
 
 def _arr(*vals: float) -> FloatArray:
@@ -82,19 +92,19 @@ def _top_starts(
     return [p0 for _, p0 in scored[:limit]]
 
 
-# --- Plain + x: a + s * x ---------------------------------------------------------------
+# --- Plain: a + s * x -------------------------------------------------------------------
 
 
-def _plain_x(x: FloatArray, p: FloatArray) -> FloatArray:
+def _plain(x: FloatArray, p: FloatArray) -> FloatArray:
     return p[0] + p[1] * x
 
 
-def _plain_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
+def _plain_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
     a, s = _ols_affine(x, u)
     return [_arr(a, s)]
 
 
-# --- Plain + log x: a + s * ln(1 + b x) / b ---------------------------------------------
+# --- Log-X: a + s * ln(1 + b x) / b -----------------------------------------------------
 
 
 def _g_log(x: FloatArray, b: float) -> FloatArray:
@@ -103,11 +113,11 @@ def _g_log(x: FloatArray, b: float) -> FloatArray:
     return np.log1p(b * x) / b
 
 
-def _plain_log_x(x: FloatArray, p: FloatArray) -> FloatArray:
+def _log_x(x: FloatArray, p: FloatArray) -> FloatArray:
     return p[0] + p[1] * _g_log(x, max(float(p[2]), 1e-9))
 
 
-def _plain_log_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
+def _log_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
     out: list[FloatArray] = []
     for b in (1e-3, 3.0, 30.0, 300.0):
         a, s = _ols_affine(_g_log(x, b), u)
@@ -115,7 +125,7 @@ def _plain_log_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
     return out
 
 
-# --- Log-Height + x (1 component): a + s * (1 - exp(-k x)) / k --------------------------
+# --- Log-Y (m=1): a + s * (1 - exp(-k x)) / k -------------------------------------------
 
 
 def _g_exp(x: FloatArray, k: float) -> FloatArray:
@@ -124,11 +134,11 @@ def _g_exp(x: FloatArray, k: float) -> FloatArray:
     return -np.expm1(-k * x) / k
 
 
-def _log_height_x(x: FloatArray, p: FloatArray) -> FloatArray:
+def _log_y(x: FloatArray, p: FloatArray) -> FloatArray:
     return p[0] + p[1] * _g_exp(x, max(float(p[2]), 1e-9))
 
 
-def _log_height_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
+def _log_y_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
     out: list[FloatArray] = []
     for k in (1e-3, 1.0, 4.0, 15.0):
         a, s = _ols_affine(_g_exp(x, k), u)
@@ -136,8 +146,8 @@ def _log_height_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
     return out
 
 
-# --- Log-Height + log x (shifted power): a + s * ((1 + b x)^p - 1) / (b p) --------------
-# Smoothly contains Plain+x (b -> 0 or p = 1), Plain+log x (p -> 0), Sqrt (p = 0.5),
+# --- Log-Log (shifted power): a + s * ((1 + b x)^p - 1) / (b p) -------------------------
+# Smoothly contains Plain (b -> 0 or p = 1), Log-X (p -> 0), Sqrt (p = 0.5),
 # and Reciprocal/hyperbola (p = -1) in one crop-invariant analytic basis.
 
 
@@ -150,20 +160,20 @@ def _g_power(x: FloatArray, b: float, power: float) -> FloatArray:
     return np.expm1(np.clip(power * log_term, -40.0, 40.0)) / (b * power)
 
 
-def _log_height_log_x(x: FloatArray, p: FloatArray) -> FloatArray:
+def _log_log(x: FloatArray, p: FloatArray) -> FloatArray:
     return p[0] + p[1] * _g_power(x, max(float(p[2]), 1e-9), float(p[3]))
 
 
-def _log_height_log_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
+def _log_log_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
     out: list[FloatArray] = []
     for b in (1.0, 20.0, 500.0, 1e4):
         for power in (-0.75, 0.25, 0.5, 0.75):
             a, s = _ols_affine(_g_power(x, b, power), u)
             out.append(_arr(a, s, b, power))
-    return _top_starts(_log_height_log_x, out, x, u, limit=3)
+    return _top_starts(_log_log, out, x, u, limit=3)
 
 
-# --- Log-Height + x (2 components, sign +1 or -1): P exp(-ks x) + sign * N exp(-(ks+dk) x)
+# --- Log-Y (m=2, s=+1 or -1): P exp(-ks x) + s * N exp(-(ks + dk) x) --------------------
 
 
 def _two_exp(sign: float) -> EvalFn:
@@ -199,7 +209,46 @@ _biexp_starts = _two_exp_starts(+1.0, (0.5, 2.0), (5.0, 25.0))
 _pulse_starts = _two_exp_starts(-1.0, (0.5, 2.0, 6.0), (3.0, 15.0))
 
 
-# --- Logit + x (symmetric switch): a + s / (1 + exp(-r (x - m))) ------------------------
+# --- Log-Y (m=2, osc=True): a + exp(-z x) * (A cos(w x) + B sin(w x)) -------------------
+# Linearized phase: given (z, w), size=(a, A, B) is solved in closed form by 3x3 OLS.
+# Nyquist cap on w prevents threading noise wiggles on sparse monotone windows.
+
+
+def _osc_max_omega(n_obs: int) -> float:
+    max_cycles = min(4.5, max(1.25, (max(n_obs, 2) - 1) / 4.0))
+    return float(2.0 * np.pi * max_cycles)
+
+
+def _osc_upper(n_obs: int) -> FloatArray:
+    return _arr(5.0, 10.0, 10.0, 15.0, _osc_max_omega(n_obs))
+
+
+def _log_y_osc(x: FloatArray, p: FloatArray) -> FloatArray:
+    env = np.exp(-float(p[3]) * x)
+    ang = float(p[4]) * x
+    return p[0] + env * (p[1] * np.cos(ang) + p[2] * np.sin(ang))
+
+
+def _log_y_osc_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
+    max_cyc = _osc_max_omega(int(x.size)) / (2.0 * np.pi)
+    cyc_grid = [c for c in (1.1, 1.6, 2.25, 3.25) if c <= max_cyc]
+    if not cyc_grid:
+        cyc_grid = [max_cyc]
+    out: list[FloatArray] = []
+    ones = np.ones_like(x)
+    for cyc in cyc_grid:
+        w = 2.0 * np.pi * cyc
+        cos_w = np.cos(w * x)
+        sin_w = np.sin(w * x)
+        for z in (0.0, 1.5, 3.5):
+            env = np.exp(-z * x)
+            design = np.column_stack([ones, env * cos_w, env * sin_w])
+            coef, *_ = np.linalg.lstsq(design, u, rcond=None)
+            out.append(_arr(float(coef[0]), float(coef[1]), float(coef[2]), z, w))
+    return _top_starts(_log_y_osc, out, x, u, limit=3)
+
+
+# --- Logit (symmetric + skewed log-logistic forms under one rune) -----------------------
 
 
 def _g_logit(x: FloatArray, r: float, m: float) -> FloatArray:
@@ -207,21 +256,17 @@ def _g_logit(x: FloatArray, r: float, m: float) -> FloatArray:
     return 1.0 / (1.0 + np.exp(-z))
 
 
-def _logit_x(x: FloatArray, p: FloatArray) -> FloatArray:
+def _logit(x: FloatArray, p: FloatArray) -> FloatArray:
     return p[0] + p[1] * _g_logit(x, float(p[2]), float(p[3]))
 
 
-def _logit_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
+def _logit_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
     out: list[FloatArray] = []
     for r in (6.0, 18.0):
         for m in (0.25, 0.5, 0.75):
             a, s = _ols_affine(_g_logit(x, r, m), u)
             out.append(_arr(a, s, r, m))
-    return _top_starts(_logit_x, out, x, u, limit=3)
-
-
-# --- Logit + log x (log-logistic / skewed switch): a + s / (1 + ((m+c)/(x+c))^n) --------
-# Crop-invariant shifted Hill / log-logistic function; reduces to Logit+x as c -> inf.
+    return _top_starts(_logit, out, x, u, limit=3)
 
 
 def _g_log_logit(x: FloatArray, n: float, m: float, c: float) -> FloatArray:
@@ -231,93 +276,106 @@ def _g_log_logit(x: FloatArray, n: float, m: float, c: float) -> FloatArray:
     return 1.0 / (1.0 + np.exp(-z))
 
 
-def _logit_log_x(x: FloatArray, p: FloatArray) -> FloatArray:
+def _log_logit(x: FloatArray, p: FloatArray) -> FloatArray:
     return p[0] + p[1] * _g_log_logit(x, float(p[2]), float(p[3]), float(p[4]))
 
 
-def _logit_log_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
+def _log_logit_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
     out: list[FloatArray] = []
     for n in (2.0, 5.0, 12.0):
         for m in (0.25, 0.5, 0.75):
             for c in (0.0, 0.25):
                 a, s = _ols_affine(_g_log_logit(x, n, m, c), u)
                 out.append(_arr(a, s, n, m, c))
-    return _top_starts(_logit_log_x, out, x, u, limit=3)
+    return _top_starts(_log_logit, out, x, u, limit=3)
 
 
 _INF = 1e3
 
 # Exact nesting partial order: target -> richer rivals that contain target as a boundary limit.
 # For these pairs the simpler target passes by parsimony when its AICc margin is >= 0.
-# - PLAIN_X sits in LOGIT_X as r -> 0 around the inflection point.
-# - LOG_HEIGHT_X sits in LOGIT_X in the tail (m << 0 or m >> 1).
-NESTED_IN: dict[RuneSpec, frozenset[RuneSpec]] = {
-    PLAIN_X: frozenset({PLAIN_LOG_X, LOG_HEIGHT_X, LOG_HEIGHT_LOG_X, LOGIT_X}),
-    PLAIN_LOG_X: frozenset({LOG_HEIGHT_LOG_X}),
-    LOG_HEIGHT_X: frozenset({LOG_HEIGHT_LOG_X, LOG_HEIGHT_X2_POS, LOG_HEIGHT_X2_NEG, LOGIT_X}),
+# - PLAIN sits in LOGIT as r -> 0 around the inflection point.
+# - LOG_Y sits in LOGIT in the tail (m << 0 or m >> 1).
+# - LOG_Y_OSC enforces omega >= 2*pi (>= 1 full cycle), so it cannot degenerate to a line,
+#   exponential, half-cycle sigmoid, or single-hump pulse.
+NESTED_IN: dict[Rune, frozenset[Rune]] = {
+    PLAIN: frozenset({LOG_X, LOG_Y, LOG_LOG, LOGIT}),
+    LOG_X: frozenset({LOG_LOG}),
+    LOG_Y: frozenset({LOG_LOG, LOG_Y_SUM, LOG_Y_DIFF, LOGIT}),
 }
 
-FAMILIES: dict[RuneSpec, tuple[Form, ...]] = {
-    PLAIN_X: (Form("plain", _plain_x, _arr(-_INF, -_INF), _arr(_INF, _INF), _plain_x_starts),),
-    PLAIN_LOG_X: (
+FAMILIES: dict[Rune, tuple[Form, ...]] = {
+    PLAIN: (Form("plain", _plain, _arr(-_INF, -_INF), _arr(_INF, _INF), _plain_starts),),
+    LOG_X: (
         Form(
-            "plain-log-x",
-            _plain_log_x,
+            "log-x",
+            _log_x,
             _arr(-5.0, -1e4, 1e-6),
             _arr(5.0, 1e4, 1e4),
-            _plain_log_x_starts,
+            _log_x_starts,
         ),
     ),
-    LOG_HEIGHT_X: (
+    LOG_Y: (
         Form(
-            "log-height",
-            _log_height_x,
+            "log-y",
+            _log_y,
             _arr(-5.0, -1e3, 1e-6),
             _arr(5.0, 1e3, 150.0),
-            _log_height_x_starts,
+            _log_y_starts,
         ),
     ),
-    LOG_HEIGHT_LOG_X: (
+    LOG_LOG: (
         Form(
-            "log-height-log-x",
-            _log_height_log_x,
+            "log-log",
+            _log_log,
             _arr(-5.0, -1e4, 1e-6, -1.5),
             _arr(5.0, 1e4, 1e5, 0.95),
-            _log_height_log_x_starts,
+            _log_log_starts,
         ),
     ),
-    LOG_HEIGHT_X2_POS: (
+    LOG_Y_SUM: (
         Form(
-            "log-height-2-pos",
+            "log-y-m2-pos",
             _two_exp(+1.0),
             _arr(0.0, 0.0, 0.0, 0.2),
             _arr(10.0, 10.0, 60.0, 400.0),
             _biexp_starts,
         ),
     ),
-    LOG_HEIGHT_X2_NEG: (
+    LOG_Y_DIFF: (
         Form(
-            "log-height-2-neg",
+            "log-y-m2-neg",
             _two_exp(-1.0),
             _arr(0.0, 0.0, 0.0, 0.2),
             _arr(50.0, 50.0, 60.0, 400.0),
             _pulse_starts,
         ),
     ),
-    LOGIT_X: (
+    LOG_Y_OSC: (
+        Form(
+            "log-y-m2-osc",
+            _log_y_osc,
+            _arr(-5.0, -10.0, -10.0, 0.0, float(2.0 * np.pi)),
+            _arr(5.0, 10.0, 10.0, 15.0, float(2.0 * np.pi * 4.5)),
+            _log_y_osc_starts,
+            n_size=3,
+            upper_for_n=_osc_upper,
+        ),
+    ),
+    LOGIT: (
         Form(
             "logit",
-            _logit_x,
+            _logit,
             _arr(-5.0, -10.0, 0.5, -1.5),
             _arr(5.0, 10.0, 300.0, 2.5),
-            _logit_x_starts,
+            _logit_starts,
         ),
         Form(
             "logit-log-x",
-            _logit_log_x,
+            _log_logit,
             _arr(-5.0, -10.0, 1.0, 0.02, 0.0),
             _arr(5.0, 10.0, 30.0, 2.0, 5.0),
-            _logit_log_x_starts,
+            _log_logit_starts,
         ),
     ),
 }

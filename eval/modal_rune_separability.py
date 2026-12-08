@@ -1,7 +1,7 @@
-"""Run the Monte-Carlo rune separability matrix on Modal (7 lightweight CPU containers).
+"""Run the Monte-Carlo rune separability matrix on Modal (8 lightweight CPU containers).
 
-Fans out 1 container per conference rune (4 vCPU each) so 100 curves/rune across
-n = 6, 10, 15, 25 finishes in ~20-30s instead of minutes locally.
+Fans out 1 container per rune (4 vCPU each) so 100 curves/rune across
+n = 6, 10, 15, 25 finishes in ~30-45s instead of minutes locally.
 
 Usage::
 
@@ -45,7 +45,7 @@ def run_rune_slice(
     delta: float,
     seed: int,
 ) -> dict[int, list[dict]]:
-    """Evaluate all n in n_list for one conference rune using 4 local worker processes."""
+    """Evaluate all n in n_list for one rune using 4 local worker processes."""
     import multiprocessing as mp
     from concurrent.futures import ProcessPoolExecutor
 
@@ -72,7 +72,7 @@ def run_rune_slice(
                     "verdict": str(o.verdict),
                     "reason": o.reason,
                     "pair_status": {k.key: v for k, v in o.pair_status.items()},
-                    "nucleus_separated": o.nucleus_separated,
+                    "chart_separated": o.chart_separated,
                     "plausible_set": [r.key for r in o.plausible_set],
                 }
                 for o in outcomes
@@ -94,17 +94,16 @@ def main(
 
     from eval.rune_separability import CurveOutcome, format_report
     from src.gen.labeler.label import WindowLabel
-    from src.gen.types import CONFERENCE_RUNES, resolve_rune
+    from src.gen.types import RUNES, resolve_rune
 
     n_list = [int(x.strip()) for x in n_csv.split(",") if x.strip()]
     t0 = time.perf_counter()
     rune_seeds = [
-        int(cs.generate_state(1)[0])
-        for cs in np.random.SeedSequence(seed).spawn(len(CONFERENCE_RUNES))
+        int(cs.generate_state(1)[0]) for cs in np.random.SeedSequence(seed).spawn(len(RUNES))
     ]
     call_args = [
         (r.key, n_list, curves_per_rune, noise, delta, r_seed)
-        for r, r_seed in zip(CONFERENCE_RUNES, rune_seeds, strict=True)
+        for r, r_seed in zip(RUNES, rune_seeds, strict=True)
     ]
 
     results: dict[int, list[CurveOutcome]] = {n: [] for n in n_list}
@@ -117,11 +116,11 @@ def main(
                         verdict=WindowLabel(row["verdict"]),
                         reason=row["reason"],
                         pair_status={resolve_rune(k): v for k, v in row["pair_status"].items()},
-                        nucleus_separated=bool(row["nucleus_separated"]),
+                        chart_separated=bool(row["chart_separated"]),
                         plausible_set=tuple(resolve_rune(k) for k in row["plausible_set"]),
                     )
                 )
 
     elapsed = time.perf_counter() - t0
     print(format_report(results, noise_frac=noise, delta=delta))
-    print(f"Completed on Modal ({len(CONFERENCE_RUNES)} CPU containers) in {elapsed:.1f}s.")
+    print(f"Completed on Modal ({len(RUNES)} CPU containers) in {elapsed:.1f}s.")

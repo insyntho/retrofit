@@ -27,10 +27,10 @@ from src.gen.labeler.evidence import (
 from src.gen.labeler.label import WindowLabel, observations, verdict_from_margins
 from src.gen.recipes import CONFUSABLE_NEIGHBORS
 from src.gen.types import (
-    CONFERENCE_RUNES,
     RUNE_TO_ALIAS,
+    RUNES,
     GeneratedSample,
-    RuneSpec,
+    Rune,
     ShapeType,
     resolve_rune,
 )
@@ -50,8 +50,8 @@ class EvidenceWorksheet:
     """One (curve, window) question for the target rune's Expert, with a computed answer."""
 
     sample_id: str
-    target_rune: RuneSpec
-    source_rune: RuneSpec
+    target_rune: Rune
+    source_rune: Rune
     kind: WorksheetKind
     label: WindowLabel
     tau_start: float
@@ -99,8 +99,8 @@ class EvidenceWorksheet:
 
 def _sheet(
     sid: str,
-    target: RuneSpec,
-    source: RuneSpec,
+    target: Rune,
+    source: Rune,
     kind: WorksheetKind,
     win: ExpectedWindow,
     sample: GeneratedSample,
@@ -127,7 +127,7 @@ def _sheet(
 
 
 def _evidence_weights(
-    sample: GeneratedSample, dots: FloatArray, rivals: Sequence[RuneSpec]
+    sample: GeneratedSample, dots: FloatArray, rivals: Sequence[Rune]
 ) -> FloatArray:
     """Per-dot evidence min_R d_R(x)^2 / sigma^2 with rivals fit on the full graph."""
     sig2 = max(sample.truth.noise**2, 1e-10)
@@ -151,7 +151,7 @@ def _run_window(weights: FloatArray, k: int, *, lowest: bool) -> tuple[int, int]
 
 
 def worksheets_for_curve(
-    target: RuneSpec | ShapeType | str,
+    target: Rune | ShapeType | str,
     seed: int,
     *,
     delta: float = 4.0,
@@ -251,7 +251,7 @@ def worksheets_for_curve(
             )
             break
 
-    pool = [r for r in CONFERENCE_RUNES if r != target_rune]
+    pool = [r for r in RUNES if r != target_rune]
     other = (
         rivals[int(rng.integers(0, len(rivals)))]
         if rng.random() < 0.72
@@ -262,7 +262,7 @@ def worksheets_for_curve(
     o_dots = np.unique(o_tau)
     ko = min(max(k, min_dots), o_dots.size)
     best_o: ExpectedWindow | None = None
-    o_warm: dict[RuneSpec, dict[str, FloatArray]] = {}
+    o_warm: dict[Rune, dict[str, FloatArray]] = {}
     for oi in range(o_dots.size - ko + 1):
         lo, hi = window_edges(o_dots, oi, oi + ko - 1)
         cand = expected_window(
@@ -297,13 +297,13 @@ def worksheets_for_curve(
     return out
 
 
-def _job(args: tuple[RuneSpec, int, float, int, str]) -> list[EvidenceWorksheet]:
+def _job(args: tuple[Rune, int, float, int, str]) -> list[EvidenceWorksheet]:
     target, seed, delta, min_dots, prefix = args
     return worksheets_for_curve(target, seed, delta=delta, min_dots=min_dots, sample_prefix=prefix)
 
 
 def generate_evidence_worksheets(
-    target: RuneSpec | ShapeType | str,
+    target: Rune | ShapeType | str,
     n_curves: int,
     *,
     seed: int = 0,
@@ -313,7 +313,7 @@ def generate_evidence_worksheets(
 ) -> list[EvidenceWorksheet]:
     """Emit evidence worksheets for ``n_curves`` curves of ``target`` (parallel over curves)."""
     target_rune = resolve_rune(target)
-    child = np.random.SeedSequence([seed, CONFERENCE_RUNES.index(target_rune)]).spawn(n_curves)
+    child = np.random.SeedSequence([seed, RUNES.index(target_rune)]).spawn(n_curves)
     seeds = [int(c.generate_state(1)[0]) for c in child]
     jobs = [(target_rune, s, delta, min_dots, "") for s in seeds]
     workers = n_jobs if n_jobs is not None else max(1, (os.cpu_count() or 2) - 1)

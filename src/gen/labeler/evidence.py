@@ -31,7 +31,7 @@ from src.gen.labeler.label import (
     verdict_from_margins,
 )
 from src.gen.recipes import CONFUSABLE_NEIGHBORS
-from src.gen.types import RUNE_TO_ALIAS, RuneSpec, ShapeType, resolve_rune
+from src.gen.types import RUNE_TO_ALIAS, Rune, ShapeType, resolve_rune
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,8 +41,8 @@ class ExpectedWindow:
     tau_start: float
     tau_end: float
     n_obs: int
-    target_rune: RuneSpec
-    margins: dict[RuneSpec, float]
+    target_rune: Rune
+    margins: dict[Rune, float]
 
     @property
     def target(self) -> ShapeType:
@@ -61,7 +61,7 @@ class ExpectedWindow:
         return min(self.margins.values()) if self.margins else float("inf")
 
 
-def _min_params(rune: RuneSpec) -> int:
+def _min_params(rune: Rune) -> int:
     return min(form.n_params for form in FAMILIES[rune])
 
 
@@ -76,7 +76,7 @@ def _expected_aicc(rss_sigma2: float, n: int, k_model: int) -> float:
 def rival_deviation(
     tau_dense: FloatArray,
     u_true: FloatArray,
-    rival: RuneSpec | ShapeType | str,
+    rival: Rune | ShapeType | str,
     tau_start: float = 0.0,
     tau_end: float = 1.0,
 ) -> FloatArray:
@@ -96,13 +96,13 @@ def expected_window(
     tau_dense: FloatArray,
     u_true: FloatArray,
     tau_dots: FloatArray,
-    target: RuneSpec | ShapeType | str,
+    target: Rune | ShapeType | str,
     tau_start: float,
     tau_end: float,
     *,
     noise: float,
-    neighbors: Sequence[RuneSpec | ShapeType | str] | None = None,
-    warm: dict[RuneSpec, dict[str, FloatArray]] | None = None,
+    neighbors: Sequence[Rune | ShapeType | str] | None = None,
+    warm: dict[Rune, dict[str, FloatArray]] | None = None,
 ) -> ExpectedWindow:
     """Expected AICc margin of target over each rival on this window's dots (noise-free).
 
@@ -133,7 +133,7 @@ def expected_window(
         d_t = float(t_fit.rss / sigma2)
         k_t = t_fit.n_params
     aicc_t = _expected_aicc(max(n - k_t, 1) + d_t, n, k_t)
-    margins: dict[RuneSpec, float] = {}
+    margins: dict[Rune, float] = {}
     for rival in rivals:
         k_r = _min_params(rival)
         if n - (k_r + 1) - 1 <= 0 or not np.isfinite(aicc_t):
@@ -154,12 +154,12 @@ def evidence_box(
     tau_dense: FloatArray,
     u_true: FloatArray,
     tau_dots: FloatArray,
-    target: RuneSpec | ShapeType | str,
+    target: Rune | ShapeType | str,
     *,
     noise: float,
     delta: float = 4.0,
     min_dots: int = 5,
-    neighbors: Sequence[RuneSpec | ShapeType | str] | None = None,
+    neighbors: Sequence[Rune | ShapeType | str] | None = None,
 ) -> tuple[ExpectedWindow | None, list[ExpectedWindow]]:
     """Smallest window whose expected margin beats every rival by delta; plus all windows."""
     wins = [
@@ -182,12 +182,12 @@ def minimal_evidence_window(
     tau_dense: FloatArray,
     u_true: FloatArray,
     dots: FloatArray,
-    target: RuneSpec | ShapeType | str,
+    target: Rune | ShapeType | str,
     *,
     noise: float,
     delta: float = 4.0,
     min_dots: int = 5,
-    neighbors: Sequence[RuneSpec | ShapeType | str] | None = None,
+    neighbors: Sequence[Rune | ShapeType | str] | None = None,
 ) -> tuple[ExpectedWindow | None, tuple[int, int] | None]:
     """Pruned search for the narrowest window with expected margin >= delta.
 
@@ -196,7 +196,7 @@ def minimal_evidence_window(
     """
     best: ExpectedWindow | None = None
     best_ij: tuple[int, int] | None = None
-    warm: dict[RuneSpec, dict[str, FloatArray]] = {}
+    warm: dict[Rune, dict[str, FloatArray]] = {}
     for i in range(dots.size - min_dots + 1):
         for j in range(i + min_dots - 1, dots.size):
             lo, hi = window_edges(dots, i, j)

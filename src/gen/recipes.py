@@ -1,4 +1,4 @@
-"""Pure analytic rune recipes, ideal feature boxes, and hard negatives for the conference runes."""
+"""Pure analytic rune recipes, ideal feature boxes, and hard negatives for all 8 runes."""
 
 import math
 from typing import Any
@@ -8,49 +8,51 @@ import numpy as np
 from lib.curve.builder import Curve
 from lib.types import FloatArray
 from src.gen.types import (
-    LOG_HEIGHT_LOG_X,
-    LOG_HEIGHT_X,
-    LOG_HEIGHT_X2_NEG,
-    LOG_HEIGHT_X2_POS,
-    LOGIT_X,
-    PLAIN_LOG_X,
-    PLAIN_X,
+    LOG_LOG,
+    LOG_X,
+    LOG_Y,
+    LOG_Y_DIFF,
+    LOG_Y_OSC,
+    LOG_Y_SUM,
+    LOGIT,
+    PLAIN,
     FeatureBox,
     InvalidReason,
-    RuneSpec,
+    Rune,
     ShapeType,
     resolve_rune,
 )
 
 
-class _RuneKeyDict(dict[RuneSpec, tuple[RuneSpec, ...]]):
-    """Dict keyed by RuneSpec that also accepts legacy ShapeType / str keys during transition."""
+class _RuneKeyDict(dict[Rune, tuple[Rune, ...]]):
+    """Dict keyed by Rune that also accepts legacy ShapeType / str keys during transition."""
 
-    def __getitem__(self, key: RuneSpec | ShapeType | str) -> tuple[RuneSpec, ...]:
+    def __getitem__(self, key: Rune | ShapeType | str) -> tuple[Rune, ...]:
         return super().__getitem__(resolve_rune(key))
 
-    def get(self, key: RuneSpec | ShapeType | str, default: Any = None) -> Any:
+    def get(self, key: Rune | ShapeType | str, default: Any = None) -> Any:
         try:
             return super().__getitem__(resolve_rune(key))
         except ValueError:
             return default
 
 
-CONFUSABLE_NEIGHBORS: dict[RuneSpec, tuple[RuneSpec, ...]] = _RuneKeyDict(
+CONFUSABLE_NEIGHBORS: dict[Rune, tuple[Rune, ...]] = _RuneKeyDict(
     {
-        PLAIN_X: (LOG_HEIGHT_LOG_X, LOG_HEIGHT_X, PLAIN_LOG_X),
-        PLAIN_LOG_X: (LOG_HEIGHT_LOG_X, LOG_HEIGHT_X, PLAIN_X),
-        LOG_HEIGHT_X: (LOG_HEIGHT_X2_POS, LOG_HEIGHT_LOG_X, PLAIN_LOG_X, PLAIN_X),
-        LOG_HEIGHT_LOG_X: (PLAIN_LOG_X, LOG_HEIGHT_X, PLAIN_X),
-        LOG_HEIGHT_X2_POS: (LOG_HEIGHT_X, LOG_HEIGHT_X2_NEG, LOG_HEIGHT_LOG_X),
-        LOG_HEIGHT_X2_NEG: (LOG_HEIGHT_X2_POS, LOGIT_X, LOG_HEIGHT_X),
-        LOGIT_X: (LOG_HEIGHT_X, LOG_HEIGHT_X2_NEG, PLAIN_X),
+        PLAIN: (LOG_LOG, LOG_Y, LOG_X),
+        LOG_X: (LOG_LOG, LOG_Y, PLAIN),
+        LOG_Y: (LOG_Y_SUM, LOG_LOG, LOG_X, PLAIN),
+        LOG_LOG: (LOG_X, LOG_Y, PLAIN),
+        LOG_Y_SUM: (LOG_Y, LOG_Y_DIFF, LOG_LOG),
+        LOG_Y_DIFF: (LOG_Y_OSC, LOG_Y_SUM, LOGIT),
+        LOG_Y_OSC: (LOG_Y_DIFF, LOGIT, LOG_Y),
+        LOGIT: (LOG_Y, LOG_Y_DIFF, PLAIN),
     }
 )
 
 
 def _bateman_eval(dt: FloatArray, y0: float, u0: float, k1: float, k2: float) -> FloatArray:
-    """Two-exponential difference (opposite-sign 2-component Log-Height), including k1 == k2."""
+    """Two-exponential difference (opposite-sign 2-component log-y), including k1 == k2."""
     e2 = np.exp(-k2 * dt)
     if abs(k1 - k2) < 1e-5 * (k1 + k2 + 1e-12):
         return y0 * e2 + u0 * k1 * dt * np.exp(-k1 * dt)
@@ -74,7 +76,6 @@ def _window_05_95(tau_dense: FloatArray, y_dense: FloatArray) -> tuple[float, fl
     else:
         t0, t1 = 0.0, 1.0
 
-    # Ensure box has sensible minimum width for sparse sampling
     if t1 - t0 < 0.22:
         mid = 0.5 * (t0 + t1)
         t0 = max(0.0, mid - 0.14)
@@ -86,7 +87,7 @@ def _window_05_95(tau_dense: FloatArray, y_dense: FloatArray) -> tuple[float, fl
 
 
 def sample_truth_recipe(
-    rune_spec: RuneSpec | ShapeType | str,
+    rune_spec: Rune | ShapeType | str,
     rng: np.random.Generator,
     t_obs: FloatArray,
     t_dense: FloatArray,
@@ -99,7 +100,7 @@ def sample_truth_recipe(
     dt_den = t_dense - t0
     tau_dense = dt_den / span
 
-    if rune == PLAIN_X:
+    if rune == PLAIN:
         roll = float(rng.random())
         if roll < 0.42:
             variant = "rising"
@@ -108,7 +109,7 @@ def sample_truth_recipe(
             y_obs = y0 + k0 * dt_obs
             y_den = y0 + k0 * dt_den
             params = {"y0": y0, "k0": k0}
-            raw_boxes = [(PLAIN_X, 0.0, 1.0, 0.5)]
+            raw_boxes = [(PLAIN, 0.0, 1.0, 0.5)]
         elif roll < 0.80:
             variant = "falling"
             y0 = float(rng.uniform(1.2, 4.0))
@@ -116,7 +117,7 @@ def sample_truth_recipe(
             y_obs = np.maximum(y0 - k0 * dt_obs, 0.0)
             y_den = np.maximum(y0 - k0 * dt_den, 0.0)
             params = {"y0": y0, "k0": -k0}
-            raw_boxes = [(PLAIN_X, 0.0, 1.0, 0.5)]
+            raw_boxes = [(PLAIN, 0.0, 1.0, 0.5)]
         else:
             variant = "delayed-ramp"
             y0 = float(rng.uniform(0.08, 0.30))
@@ -125,7 +126,7 @@ def sample_truth_recipe(
             y_obs = y0 + k0 * np.maximum(dt_obs - tau_on * span, 0.0)
             y_den = y0 + k0 * np.maximum(dt_den - tau_on * span, 0.0)
             params = {"y0": y0, "k0": k0, "tau_onset": tau_on}
-            raw_boxes = [(PLAIN_X, tau_on, 1.0, 0.5 * (tau_on + 1.0))]
+            raw_boxes = [(PLAIN, tau_on, 1.0, 0.5 * (tau_on + 1.0))]
         return {
             "y_obs": y_obs,
             "y_dense": y_den,
@@ -134,7 +135,7 @@ def sample_truth_recipe(
             "raw_boxes": raw_boxes,
         }
 
-    if rune == PLAIN_LOG_X:
+    if rune == LOG_X:
         y0 = float(rng.uniform(0.0, 0.22))
         alpha = float(rng.uniform(2.5, 11.0))
         k0 = float(rng.uniform(1.2, 14.0)) / span
@@ -149,10 +150,10 @@ def sample_truth_recipe(
             "y_dense": y_den,
             "params": {"y0": y0, "alpha": alpha, "b": b * span},
             "variant": variant,
-            "raw_boxes": [(PLAIN_LOG_X, 0.0, 1.0, tau_half)],
+            "raw_boxes": [(LOG_X, 0.0, 1.0, tau_half)],
         }
 
-    if rune == LOG_HEIGHT_X:
+    if rune == LOG_Y:
         k = float(rng.uniform(1.5, 7.5)) / span
         if rng.random() < 0.55:
             variant = "pure-decay"
@@ -174,13 +175,12 @@ def sample_truth_recipe(
             "y_dense": y_den,
             "params": params,
             "variant": variant,
-            "raw_boxes": [(LOG_HEIGHT_X, 0.0, tau_95, tau_half)],
+            "raw_boxes": [(LOG_Y, 0.0, tau_95, tau_half)],
         }
 
-    if rune == LOG_HEIGHT_LOG_X:
+    if rune == LOG_LOG:
         roll = float(rng.random())
         if roll < 0.50:
-            # Classic sqrt (p = 0.5)
             p_exp = 0.5
             y0 = float(rng.uniform(0.0, 0.25))
             eps = float(rng.uniform(0.008, 0.14))
@@ -190,7 +190,6 @@ def sample_truth_recipe(
             b_norm = 2.0 * k * span / ((y0 + eps) ** 2)
             variant = "sharp-sqrt" if eps < 0.04 else "diffusive-sqrt"
         elif roll < 0.80:
-            # General sublinear concave power (0 < p < 1)
             p_exp = float(rng.uniform(0.22, 0.72))
             b_norm = float(10.0 ** rng.uniform(0.8, 2.8))
             y0 = float(rng.uniform(0.02, 0.25))
@@ -205,7 +204,6 @@ def sample_truth_recipe(
             )
             variant = "sublinear-power"
         else:
-            # Reciprocal / negative-exponent power decay (p < 0, e.g. 2nd-order 1/(1 + b x))
             p_exp = float(rng.uniform(-1.2, -0.45))
             b_norm = float(rng.uniform(2.0, 14.0))
             y0 = float(rng.uniform(1.0, 3.5))
@@ -220,10 +218,10 @@ def sample_truth_recipe(
             "y_dense": y_den,
             "params": {"y0": y0, "b": b_norm, "power": p_exp},
             "variant": variant,
-            "raw_boxes": [(LOG_HEIGHT_LOG_X, 0.0, 1.0, tau_half)],
+            "raw_boxes": [(LOG_LOG, 0.0, 1.0, tau_half)],
         }
 
-    if rune == LOG_HEIGHT_X2_POS:
+    if rune == LOG_Y_SUM:
         y0 = float(rng.uniform(1.2, 5.0))
         beta = float(rng.uniform(0.35, 1.7)) / span
         ratio_ab = float(rng.uniform(5.0, 18.0))
@@ -242,11 +240,9 @@ def sample_truth_recipe(
         )
         tau_elbow = min(0.65, max(0.10, math.log(alpha / beta) / ((alpha - beta) * span)))
         box_end = min(1.0, max(0.32, 2.3 * tau_elbow))
-        boxes: list[tuple[RuneSpec, float, float, float]] = [
-            (LOG_HEIGHT_X2_POS, 0.0, box_end, tau_elbow)
-        ]
+        boxes: list[tuple[Rune, float, float, float]] = [(LOG_Y_SUM, 0.0, box_end, tau_elbow)]
         if box_end < 0.72:
-            boxes.append((LOG_HEIGHT_X, box_end, 1.0, 0.5 * (box_end + 1.0)))
+            boxes.append((LOG_Y, box_end, 1.0, 0.5 * (box_end + 1.0)))
         return {
             "y_obs": y_obs,
             "y_dense": y_den,
@@ -255,7 +251,7 @@ def sample_truth_recipe(
             "raw_boxes": boxes,
         }
 
-    if rune == LOG_HEIGHT_X2_NEG:
+    if rune == LOG_Y_DIFF:
         mode = float(rng.random())
         u0 = float(rng.uniform(1.1, 2.8))
         y0 = float(rng.uniform(0.02, 0.20))
@@ -282,9 +278,9 @@ def sample_truth_recipe(
         tau_end = min(1.0, max(tau_peak + 0.10, 3.0 / (k_fast * span)))
         if k1 * span <= 4.5:
             tau_end = max(tau_end, 0.55)
-        boxes = [(LOG_HEIGHT_X2_NEG, 0.0, tau_end, tau_peak)]
+        boxes = [(LOG_Y_DIFF, 0.0, tau_end, tau_peak)]
         if tau_end < 0.72:
-            boxes.append((LOG_HEIGHT_X, tau_end, 1.0, 0.5 * (tau_end + 1.0)))
+            boxes.append((LOG_Y, tau_end, 1.0, 0.5 * (tau_end + 1.0)))
         return {
             "y_obs": y_obs,
             "y_dense": y_den,
@@ -293,7 +289,34 @@ def sample_truth_recipe(
             "raw_boxes": boxes,
         }
 
-    # LOGIT_X: covers both symmetric logistic (~60%) and skewed log-logistic (~40%) switches.
+    if rune == LOG_Y_OSC:
+        # Pure analytic damped or sustained harmonic wave, Nyquist-resolved by t_obs.
+        max_cyc = min(3.4, max(1.35, (t_obs.size - 1) / 4.5))
+        min_cyc = min(1.25, max_cyc - 0.1)
+        cycles = float(rng.uniform(min_cyc, max_cyc))
+        omega = 2.0 * math.pi * cycles / span
+        if rng.random() < 0.25:
+            variant = "sustained-wave"
+            zeta = 0.0
+        else:
+            variant = "damped-wave"
+            zeta = float(rng.uniform(0.8, 2.8)) / span
+        y_ss = float(rng.uniform(0.9, 1.8))
+        amp = y_ss * float(rng.uniform(0.40, 0.72))
+        phi = float(rng.uniform(-math.pi, math.pi))
+        y_obs = np.maximum(y_ss + amp * np.exp(-zeta * dt_obs) * np.cos(omega * dt_obs + phi), 1e-4)
+        y_den = np.maximum(y_ss + amp * np.exp(-zeta * dt_den) * np.cos(omega * dt_den + phi), 1e-4)
+        tau_act = 1.0 if zeta == 0.0 else min(1.0, max(0.55, 2.5 / (zeta * span)))
+        tau_land = min(tau_act, 0.5 / cycles)
+        return {
+            "y_obs": y_obs,
+            "y_dense": y_den,
+            "params": {"y_ss": y_ss, "amp": amp, "zeta": zeta, "omega": omega, "phi": phi},
+            "variant": variant,
+            "raw_boxes": [(LOG_Y_OSC, 0.0, tau_act, tau_land)],
+        }
+
+    # LOGIT: covers both symmetric logistic (~60%) and skewed log-logistic (~40%) switches.
     if rng.random() < 0.60:
         k_cap = float(rng.uniform(0.9, 2.2))
         ratio = float(rng.uniform(8.0, 75.0))
@@ -316,7 +339,7 @@ def sample_truth_recipe(
             "y_dense": y_den,
             "params": {"K": k_cap, "r": r, "t_inflect": t_inflect, "offset": base_off},
             "variant": variant,
-            "raw_boxes": [(LOGIT_X, t_start, t_end, tau_inf)],
+            "raw_boxes": [(LOGIT, t_start, t_end, tau_inf)],
         }
 
     n_coeff = float(rng.uniform(2.2, 7.5))
@@ -360,7 +383,7 @@ def sample_truth_recipe(
             "offset": base_off,
         },
         "variant": variant,
-        "raw_boxes": [(LOGIT_X, t_start, t_end, tau_inf)],
+        "raw_boxes": [(LOGIT, t_start, t_end, tau_inf)],
     }
 
 
@@ -442,7 +465,7 @@ def sample_slope_kink_recipe(
 
 
 def _build_box_on_curve(
-    rune: RuneSpec | None,
+    rune: Rune | None,
     t_start: float,
     t_end: float,
     landmark_time: float | None,
@@ -483,7 +506,7 @@ def perturb_bad_box(
     rng: np.random.Generator,
     ideal_box: FeatureBox,
     curve: Curve,
-    target_rune: RuneSpec,
+    target_rune: Rune,
 ) -> FeatureBox:
     """Create an intentionally wrong split/crop with 1D time IoU < 0.42 vs ideal_box."""
     candidates: list[tuple[float, float]] = []

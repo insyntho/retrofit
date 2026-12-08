@@ -1,7 +1,7 @@
-"""Monte-Carlo separability matrix across the conference rune set.
+"""Monte-Carlo separability matrix across all 8 runes built from the 5 charts.
 
 Measures pairwise AICc separation, full-catalog 3-way verdicts (type / underdetermined /
-invalid), and nucleus-level separability at sparse sample counts (n = 6, 10, 15, 25) and
+invalid), and chart-level separability at sparse sample counts (n = 6, 10, 15, 25) and
 realistic observation noise (default 4.5% of amplitude).
 
 Usage:
@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 
 from lib.io.contract import build_trace
+from src.gen.labeler.families import FAMILIES
 from src.gen.labeler.label import (
     WindowLabel,
     fit_rune,
@@ -26,24 +27,24 @@ from src.gen.labeler.label import (
 )
 from src.gen.recipes import sample_truth_recipe
 from src.gen.sampling import _strictly_increasing_tau, add_observation_noise
-from src.gen.types import CONFERENCE_RUNES, Nucleus, RuneSpec
+from src.gen.types import RUNES, Chart, Rune
 
 DEFAULT_N_LIST: tuple[int, ...] = (6, 10, 15, 25)
 
 
 @dataclass(frozen=True, slots=True)
 class CurveOutcome:
-    """Fits and verdicts for one synthetic curve evaluated against all conference runes."""
+    """Fits and verdicts for one synthetic curve evaluated against all runes."""
 
-    true_rune: RuneSpec
+    true_rune: Rune
     verdict: WindowLabel
     reason: str
     # rival -> "pass" | "tie" | "rival-wins" | "undef"
-    pair_status: dict[RuneSpec, str]
-    # True if every rune from a *different* nucleus is beaten (ignoring within-nucleus rivals)
-    nucleus_separated: bool
+    pair_status: dict[Rune, str]
+    # True if best fit in true chart beats best fit in every foreign chart
+    chart_separated: bool
     # Set of runes within delta of the best finite AICc (confidence set proxy)
-    plausible_set: tuple[RuneSpec, ...]
+    plausible_set: tuple[Rune, ...]
 
 
 def _sample_n_timestamps(rng: np.random.Generator, n_pts: int) -> np.ndarray:
@@ -67,7 +68,7 @@ def _sample_n_timestamps(rng: np.random.Generator, n_pts: int) -> np.ndarray:
     return t0 + tau * span
 
 
-def _eval_one_curve(args: tuple[RuneSpec, int, float, float, int]) -> CurveOutcome:
+def _eval_one_curve(args: tuple[Rune, int, float, float, int]) -> CurveOutcome:
     true_rune, n_pts, noise_frac, delta, seed = args
     rng = np.random.default_rng(seed)
 
@@ -88,21 +89,19 @@ def _eval_one_curve(args: tuple[RuneSpec, int, float, float, int]) -> CurveOutco
     else:
         raise RuntimeError(f"Failed to sample valid trace for {true_rune}")
 
-    from src.gen.labeler.families import FAMILIES
-
     tau_obs, u_obs = observations(trace)
     sigma2 = max(sigma_u * sigma_u, 1e-8)
     var_floor = 0.1 * sigma2
 
-    def _evaluable(r: RuneSpec) -> bool:
+    def _evaluable(r: Rune) -> bool:
         return any(n_pts - (f.n_params + 1) - 1 > 0 for f in FAMILIES[r])
 
-    fits = {r: fit_rune(r, tau_obs, u_obs, var_floor) for r in CONFERENCE_RUNES if _evaluable(r)}
+    fits = {r: fit_rune(r, tau_obs, u_obs, var_floor) for r in RUNES if _evaluable(r)}
     t_fit = fits.get(true_rune)
 
-    pair_status: dict[RuneSpec, str] = {}
-    margins: dict[RuneSpec, float] = {}
-    for rival in CONFERENCE_RUNES:
+    pair_status: dict[Rune, str] = {}
+    margins: dict[Rune, float] = {}
+    for rival in RUNES:
         if rival == true_rune:
             continue
         r_fit = fits.get(rival)
@@ -125,7 +124,7 @@ def _eval_one_curve(args: tuple[RuneSpec, int, float, float, int]) -> CurveOutco
         else:
             pair_status[rival] = "tie"
 
-    # Full-catalog verdict
+    # Full-catalog verdict: small-n unevaluable rivals always yield underdetermined.
     if t_fit is None or not np.isfinite(t_fit.aicc):
         verdict = WindowLabel.UNDERDETERMINED
         reason = "target-not-evaluable"
@@ -143,7 +142,6 @@ def _eval_one_curve(args: tuple[RuneSpec, int, float, float, int]) -> CurveOutco
             WindowLabel.UNDERDETERMINED: "too-close",
         }[verdict]
 
-    # Nucleus separation: best finite fit in true nucleus beats best foreign-nucleus fit.
     finite_fits = {r: f.aicc for r, f in fits.items() if np.isfinite(f.aicc)}
     if finite_fits:
         best_aicc = min(finite_fits.values())
@@ -151,22 +149,20 @@ def _eval_one_curve(args: tuple[RuneSpec, int, float, float, int]) -> CurveOutco
     else:
         plausible = ()
 
-    same_nuc = [sc for r, sc in finite_fits.items() if r.nucleus is true_rune.nucleus]
-    other_nuc = [sc for r, sc in finite_fits.items() if r.nucleus is not true_rune.nucleus]
-    if same_nuc and other_nuc:
-        # True nucleus wins when its best AICc beats every foreign nucleus by delta
-        # (or >= 0 for PLAIN, which nests inside the others).
-        req_nuc = 0.0 if true_rune.nucleus is Nucleus.PLAIN else delta
-        nucleus_sep = (min(other_nuc) - min(same_nuc)) >= req_nuc
+    same_chart = [sc for r, sc in finite_fits.items() if r.chart is true_rune.chart]
+    other_chart = [sc for r, sc in finite_fits.items() if r.chart is not true_rune.chart]
+    if same_chart and other_chart:
+        req_chart = 0.0 if true_rune.chart is Chart.PLAIN else delta
+        chart_sep = (min(other_chart) - min(same_chart)) >= req_chart
     else:
-        nucleus_sep = False
+        chart_sep = False
 
     return CurveOutcome(
         true_rune=true_rune,
         verdict=verdict,
         reason=reason,
         pair_status=pair_status,
-        nucleus_separated=nucleus_sep,
+        chart_separated=chart_sep,
         plausible_set=plausible,
     )
 
@@ -186,10 +182,10 @@ def run_separability_study(
     root_ss = np.random.SeedSequence(seed)
 
     for n_pts in n_list:
-        child_seeds = root_ss.spawn(len(CONFERENCE_RUNES) * curves_per_rune)
-        tasks: list[tuple[RuneSpec, int, float, float, int]] = []
+        child_seeds = root_ss.spawn(len(RUNES) * curves_per_rune)
+        tasks: list[tuple[Rune, int, float, float, int]] = []
         idx = 0
-        for rune in CONFERENCE_RUNES:
+        for rune in RUNES:
             for _ in range(curves_per_rune):
                 s = int(child_seeds[idx].generate_state(1)[0])
                 tasks.append((rune, n_pts, noise_frac, delta, s))
@@ -203,14 +199,15 @@ def run_separability_study(
     return results
 
 
-def _short(r: RuneSpec) -> str:
+def _short(r: Rune) -> str:
     return {
         "plain": "plain",
-        "plain-log-x": "p-logx",
-        "log-height": "lh-1",
-        "log-height-log-x": "lh-logx",
-        "log-height-2-pos": "lh-2+",
-        "log-height-2-neg": "lh-2-",
+        "log-x": "log-x",
+        "log-log": "loglog",
+        "log-y": "log-y",
+        "log-y-m2-pos": "ly2+",
+        "log-y-m2-neg": "ly2-",
+        "log-y-m2-osc": "ly-osc",
         "logit": "logit",
     }[r.key]
 
@@ -227,18 +224,18 @@ def format_report(
         "",
     ]
     for n_pts, outcomes in results.items():
-        by_rune: dict[RuneSpec, list[CurveOutcome]] = {r: [] for r in CONFERENCE_RUNES}
+        by_rune: dict[Rune, list[CurveOutcome]] = {r: [] for r in RUNES}
         for o in outcomes:
             by_rune[o.true_rune].append(o)
 
-        lines.append(f"## n = {n_pts} dots ({len(outcomes) // len(CONFERENCE_RUNES)} curves/rune)")
+        lines.append(f"## n = {n_pts} dots ({len(outcomes) // len(RUNES)} curves/rune)")
         lines.append("")
-        lines.append("### Full-catalog verdicts & nucleus separation")
+        lines.append("### Full-catalog verdicts & chart separation")
         lines.append(
-            "| true rune | %TYPE | %UNDET | %INV | %undef-rival | %nucleus-sep | avg |set| |"
+            "| true rune | %TYPE | %UNDET | %INV | %undef-rival | %chart-sep | avg |set| |"
         )
         lines.append("|---|---:|---:|---:|---:|---:|---:|")
-        for r in CONFERENCE_RUNES:
+        for r in RUNES:
             rows = by_rune[r]
             m = len(rows)
             p_type = 100.0 * sum(o.verdict is WindowLabel.TYPE for o in rows) / m
@@ -249,24 +246,24 @@ def format_report(
                 * sum(o.reason in ("target-not-evaluable", "rival-not-evaluable") for o in rows)
                 / m
             )
-            p_nuc = 100.0 * sum(o.nucleus_separated for o in rows) / m
+            p_chart = 100.0 * sum(o.chart_separated for o in rows) / m
             avg_set = float(np.mean([len(o.plausible_set) for o in rows]))
             lines.append(
                 f"| `{r.key}` | {p_type:5.1f}% | {p_und:5.1f}% | {p_inv:5.1f}% | "
-                f"{p_undef:5.1f}% | {p_nuc:5.1f}% | {avg_set:4.2f} |"
+                f"{p_undef:5.1f}% | {p_chart:5.1f}% | {avg_set:4.2f} |"
             )
 
         lines.append("")
         lines.append("### Pairwise % separation P(row beats col by required margin)")
-        hdr = "| true \\\\ rival | " + " | ".join(_short(r) for r in CONFERENCE_RUNES) + " |"
-        sep = "|---|" + "|".join("---:" for _ in CONFERENCE_RUNES) + "|"
+        hdr = "| true \\\\ rival | " + " | ".join(_short(r) for r in RUNES) + " |"
+        sep = "|---|" + "|".join("---:" for _ in RUNES) + "|"
         lines.append(hdr)
         lines.append(sep)
-        for r_true in CONFERENCE_RUNES:
+        for r_true in RUNES:
             rows = by_rune[r_true]
             m = len(rows)
             cells: list[str] = []
-            for r_riv in CONFERENCE_RUNES:
+            for r_riv in RUNES:
                 if r_riv == r_true:
                     cells.append("—")
                 else:

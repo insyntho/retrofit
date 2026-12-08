@@ -22,11 +22,11 @@ from src.gen.recipes import (
 )
 from src.gen.sampling import add_observation_noise, sample_timestamps
 from src.gen.types import (
-    CONFERENCE_RUNES,
+    RUNES,
     FeatureBox,
     GeneratedSample,
     InvalidReason,
-    RuneSpec,
+    Rune,
     SamplingStyle,
     ShapeType,
     TruthCurve,
@@ -92,7 +92,7 @@ def _pick_invalid_reason(rng: np.random.Generator, cfg: GeneratorConfig) -> Inva
 
 
 def _synthesize_trace_and_curve(
-    recipe_rune: RuneSpec | None,
+    recipe_rune: Rune | None,
     recipe_fn_override: InvalidReason | None,
     rng: np.random.Generator,
     cfg: GeneratorConfig,
@@ -169,7 +169,7 @@ class RuneGenerator:
 
     def __init__(
         self,
-        target: RuneSpec | ShapeType | str,
+        target: Rune | ShapeType | str,
         *,
         config: GeneratorConfig | None = None,
     ) -> None:
@@ -214,12 +214,12 @@ class RuneGenerator:
         if chosen_reason is InvalidReason.OTHER_TYPE:
             neighbors = CONFUSABLE_NEIGHBORS.get(
                 self.target_rune,
-                tuple(r for r in CONFERENCE_RUNES if r != self.target_rune),
+                tuple(r for r in RUNES if r != self.target_rune),
             )
             if rng.random() < 0.72 and neighbors:
                 other_rune = neighbors[int(rng.integers(0, len(neighbors)))]
             else:
-                pool = [r for r in CONFERENCE_RUNES if r != self.target_rune]
+                pool = [r for r in RUNES if r != self.target_rune]
                 other_rune = pool[int(rng.integers(0, len(pool)))]
 
             trace, curve, truth, _ = _synthesize_trace_and_curve(other_rune, None, rng, self.config)
@@ -300,7 +300,7 @@ TypeGenerator = RuneGenerator
 
 
 def generate_expert_dataset(
-    target: RuneSpec | ShapeType | str,
+    target: Rune | ShapeType | str,
     *,
     n_positive: int = 50,
     n_negative: int = 50,
@@ -320,9 +320,9 @@ def generate_boxer_dataset(
 ) -> list[GeneratedSample]:
     """Generate a balanced Stage-1 feature-framing dataset spanning all conference runes."""
     cfg = config if config is not None else GeneratorConfig()
-    seeds = np.random.SeedSequence(seed).spawn(len(CONFERENCE_RUNES))
+    seeds = np.random.SeedSequence(seed).spawn(len(RUNES))
     out: list[GeneratedSample] = []
-    for rune, child_seed in zip(CONFERENCE_RUNES, seeds, strict=True):
+    for rune, child_seed in zip(RUNES, seeds, strict=True):
         gen = RuneGenerator(rune, config=cfg)
         rng = np.random.default_rng(int(child_seed.generate_state(1)[0]))
         for idx in range(samples_per_type):

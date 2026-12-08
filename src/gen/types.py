@@ -1,13 +1,19 @@
-"""Rune grammar and data structures for synthetic curve generation.
+"""Chart + Rune grammar and data structures for synthetic curve generation.
 
-A curve shape is a structured ``RuneSpec`` combining one of three central nuclei
-(``plain``, ``log-height``, ``logit``) with shape modifiers:
+Three cleanly separated layers:
 
-- ``x_axis``: ``x`` or ``log-x`` (coordinate chart on the horizontal axis)
-- ``components``: ``1`` or ``2`` (single mode vs two-component exponential mixture)
-- ``sign``: ``+1`` or ``-1`` (same-sign vs opposite-sign second component, e.g. Bateman pulse)
+1. ``Chart`` — the 5 authoritative coordinate charts where 1-mode curves straighten into lines:
+   ``plain``, ``log-x``, ``log-y``, ``log-log``, ``logit``.
+2. ``Rune`` — a flat, total structural template ``Rune(chart, m, s, osc)`` with no null or
+   conditional fields:
+   - ``chart``: which of the 5 coordinate charts
+   - ``m``: multiplier / component count (``1`` or ``2``)
+   - ``s``: mode sign (``+1`` or ``-1``)
+   - ``osc``: complex-eigenvalue oscillation flag (``False`` or ``True``)
+3. ``RuneFit`` (in ``src.gen.labeler``) — a ``Rune`` plus its measured continuous ``size`` and
+   ``shape`` parameters on a window of dots.
 
-Legacy ``ShapeType`` eponyms are retained as transition aliases for downstream code.
+Legacy ``ShapeType`` eponyms remain as transition aliases for downstream code until migrated.
 """
 
 from dataclasses import dataclass
@@ -20,91 +26,81 @@ from lib.curve.builder import Curve
 from lib.types import FloatArray, TraceData
 
 
-class Nucleus(StrEnum):
-    """The three central coordinate-chart runes."""
+class Chart(StrEnum):
+    """The 5 authoritative linearizing coordinate charts."""
 
     PLAIN = "plain"
-    LOG_HEIGHT = "log-height"
+    LOG_X = "log-x"
+    LOG_Y = "log-y"
+    LOG_LOG = "log-log"
     LOGIT = "logit"
 
 
-class XAxis(StrEnum):
-    """Horizontal coordinate modifier for a rune."""
-
-    X = "x"
-    LOG_X = "log-x"
-
-
 @dataclass(frozen=True, slots=True)
-class RuneSpec:
-    """Structured rune stack: one nucleus plus shape modifiers."""
+class Rune:
+    """Flat, total rune struct: one chart plus explicit structural modifiers (m, s, osc)."""
 
-    nucleus: Nucleus
-    x_axis: XAxis = XAxis.X
-    components: int = 1
-    sign: int = 1
+    chart: Chart
+    m: int = 1
+    s: int = 1
+    osc: bool = False
 
     def __post_init__(self) -> None:
-        if self.components not in (1, 2):
-            raise ValueError(f"components must be 1 or 2, got {self.components}")
-        if self.sign not in (-1, 1):
-            raise ValueError(f"sign must be +1 or -1, got {self.sign}")
-        if self.components == 2 and (
-            self.nucleus is not Nucleus.LOG_HEIGHT or self.x_axis is not XAxis.X
-        ):
-            raise ValueError("components=2 is only defined for log-height on linear x")
-        if self.components == 1 and self.sign != 1:
-            raise ValueError("sign=-1 is only a shape modifier when components=2")
-        if self.nucleus is Nucleus.LOGIT and self.x_axis is XAxis.LOG_X:
-            raise ValueError("logit collapses x and log-x into one rune (Nucleus.LOGIT, XAxis.X)")
+        if self.m not in (1, 2):
+            raise ValueError(f"m must be 1 or 2, got {self.m}")
+        if self.s not in (-1, 1):
+            raise ValueError(f"s must be +1 or -1, got {self.s}")
+        if not isinstance(self.osc, bool):
+            raise ValueError(f"osc must be bool, got {self.osc!r}")
 
     @property
     def key(self) -> str:
-        """Canonical kebab-case identifier for this rune stack."""
-        if self.components == 2:
-            tag = "pos" if self.sign > 0 else "neg"
-            return f"{self.nucleus.value}-2-{tag}"
-        if self.x_axis is XAxis.LOG_X:
-            return f"{self.nucleus.value}-log-x"
-        return self.nucleus.value
+        """Canonical kebab-case identifier for this rune."""
+        if self.osc:
+            return f"{self.chart.value}-m{self.m}-osc"
+        if self.m == 2:
+            tag = "pos" if self.s > 0 else "neg"
+            return f"{self.chart.value}-m2-{tag}"
+        return self.chart.value
 
     def __str__(self) -> str:
         return self.key
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize rune stack using kebab-case keys."""
+        """Serialize rune using kebab-case keys."""
         return {
             "key": self.key,
-            "nucleus": str(self.nucleus),
-            "x-axis": str(self.x_axis),
-            "components": self.components,
-            "sign": "+" if self.sign > 0 else "-",
+            "chart": str(self.chart),
+            "m": self.m,
+            "s": self.s,
+            "osc": self.osc,
         }
 
 
-# Canonical conference rune set: 3 nuclei + modifiers, 7 pure analytic runes.
-# Logit covers both symmetric (x) and skewed (log-x / Hill) S-switches as two forms of one rune.
-PLAIN_X = RuneSpec(Nucleus.PLAIN, XAxis.X)
-PLAIN_LOG_X = RuneSpec(Nucleus.PLAIN, XAxis.LOG_X)
-LOG_HEIGHT_X = RuneSpec(Nucleus.LOG_HEIGHT, XAxis.X, components=1, sign=1)
-LOG_HEIGHT_LOG_X = RuneSpec(Nucleus.LOG_HEIGHT, XAxis.LOG_X, components=1, sign=1)
-LOG_HEIGHT_X2_POS = RuneSpec(Nucleus.LOG_HEIGHT, XAxis.X, components=2, sign=1)
-LOG_HEIGHT_X2_NEG = RuneSpec(Nucleus.LOG_HEIGHT, XAxis.X, components=2, sign=-1)
-LOGIT_X = RuneSpec(Nucleus.LOGIT, XAxis.X)
+# The 8 active runes built from the 5 charts (complete 1st/2nd-order analytic basis).
+PLAIN = Rune(Chart.PLAIN, m=1, s=1, osc=False)
+LOG_X = Rune(Chart.LOG_X, m=1, s=1, osc=False)
+LOG_LOG = Rune(Chart.LOG_LOG, m=1, s=1, osc=False)
+LOG_Y = Rune(Chart.LOG_Y, m=1, s=1, osc=False)
+LOG_Y_SUM = Rune(Chart.LOG_Y, m=2, s=1, osc=False)
+LOG_Y_DIFF = Rune(Chart.LOG_Y, m=2, s=-1, osc=False)
+LOG_Y_OSC = Rune(Chart.LOG_Y, m=2, s=1, osc=True)
+LOGIT = Rune(Chart.LOGIT, m=1, s=1, osc=False)
 
-CONFERENCE_RUNES: tuple[RuneSpec, ...] = (
-    PLAIN_X,
-    PLAIN_LOG_X,
-    LOG_HEIGHT_X,
-    LOG_HEIGHT_LOG_X,
-    LOG_HEIGHT_X2_POS,
-    LOG_HEIGHT_X2_NEG,
-    LOGIT_X,
+RUNES: tuple[Rune, ...] = (
+    PLAIN,
+    LOG_X,
+    LOG_LOG,
+    LOG_Y,
+    LOG_Y_SUM,
+    LOG_Y_DIFF,
+    LOG_Y_OSC,
+    LOGIT,
 )
 
 
 class ShapeType(StrEnum):
-    """Transition aliases mapping legacy eponyms to the rune grammar (plus invalid sink)."""
+    """Transition aliases mapping legacy eponyms to RUNES (plus invalid sink)."""
 
     LINEAR = "linear"
     EXPONENTIAL = "exponential"
@@ -114,42 +110,53 @@ class ShapeType(StrEnum):
     SQRT = "sqrt"
     LOG = "log"
     PULSE = "pulse"
+    WAVE = "wave"
     INVALID = "invalid"
 
 
-RUNE_TO_ALIAS: dict[RuneSpec, ShapeType] = {
-    PLAIN_X: ShapeType.LINEAR,
-    PLAIN_LOG_X: ShapeType.LOG,
-    LOG_HEIGHT_X: ShapeType.EXPONENTIAL,
-    LOG_HEIGHT_LOG_X: ShapeType.SQRT,
-    LOG_HEIGHT_X2_POS: ShapeType.BIEXPONENTIAL,
-    LOG_HEIGHT_X2_NEG: ShapeType.PULSE,
-    LOGIT_X: ShapeType.LOGISTIC,
+RUNE_TO_ALIAS: dict[Rune, ShapeType] = {
+    PLAIN: ShapeType.LINEAR,
+    LOG_X: ShapeType.LOG,
+    LOG_LOG: ShapeType.SQRT,
+    LOG_Y: ShapeType.EXPONENTIAL,
+    LOG_Y_SUM: ShapeType.BIEXPONENTIAL,
+    LOG_Y_DIFF: ShapeType.PULSE,
+    LOG_Y_OSC: ShapeType.WAVE,
+    LOGIT: ShapeType.LOGISTIC,
 }
 
-ALIAS_TO_RUNE: dict[ShapeType, RuneSpec] = {
+ALIAS_TO_RUNE: dict[ShapeType, Rune] = {
     **{v: k for k, v in RUNE_TO_ALIAS.items()},
-    ShapeType.HILL: LOGIT_X,
+    ShapeType.HILL: LOGIT,
 }
 
-_STR_TO_RUNE: dict[str, RuneSpec] = {
-    **{r.key: r for r in CONFERENCE_RUNES},
+_STR_TO_RUNE: dict[str, Rune] = {
+    **{r.key: r for r in RUNES},
     **{alias.value: r for alias, r in ALIAS_TO_RUNE.items()},
-    "power": LOG_HEIGHT_LOG_X,
-    "log-logistic": LOGIT_X,
-    "logit-log-x": LOGIT_X,
+    "line": PLAIN,
+    "power": LOG_LOG,
+    "log-height": LOG_Y,
+    "log-height-log-x": LOG_LOG,
+    "log-height-2-pos": LOG_Y_SUM,
+    "log-height-2-neg": LOG_Y_DIFF,
+    "plain-log-x": LOG_X,
+    "log-logistic": LOGIT,
+    "logit-log-x": LOGIT,
+    "sigmoid": LOGIT,
+    "osc": LOG_Y_OSC,
+    "damped-wave": LOG_Y_OSC,
 }
 
-VALID_SHAPE_TYPES: tuple[ShapeType, ...] = tuple(RUNE_TO_ALIAS[r] for r in CONFERENCE_RUNES)
+VALID_SHAPE_TYPES: tuple[ShapeType, ...] = tuple(RUNE_TO_ALIAS[r] for r in RUNES)
 
 
-def resolve_rune(spec: RuneSpec | ShapeType | str) -> RuneSpec:
-    """Resolve a ``RuneSpec``, legacy ``ShapeType``, rune key, or alias string to a ``RuneSpec``."""
-    if isinstance(spec, RuneSpec):
+def resolve_rune(spec: Rune | ShapeType | str) -> Rune:
+    """Resolve a ``Rune``, legacy ``ShapeType``, rune key, or alias string to a ``Rune``."""
+    if isinstance(spec, Rune):
         return spec
     if isinstance(spec, ShapeType):
         if spec not in ALIAS_TO_RUNE:
-            raise ValueError(f"ShapeType {spec!r} is not in the conference rune set")
+            raise ValueError(f"ShapeType {spec!r} is not in RUNES")
         return ALIAS_TO_RUNE[spec]
     key = spec.strip().lower()
     if key in _STR_TO_RUNE:
@@ -180,7 +187,7 @@ class InvalidReason(StrEnum):
 class FeatureBox:
     """Normalized lower-left bounding box framing one rune episode."""
 
-    rune: RuneSpec | None
+    rune: Rune | None
     time_start: float
     time_end: float
     height_min: float
@@ -281,8 +288,8 @@ class GeneratedSample:
     """Paired observation trace, reconstructed Curve, window descriptors, and truth labels."""
 
     sample_id: str
-    target_rune: RuneSpec
-    rune: RuneSpec | None
+    target_rune: Rune
+    rune: Rune | None
     valid: bool
     invalid_reason: InvalidReason | None
     trace: TraceData

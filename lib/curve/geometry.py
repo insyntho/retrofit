@@ -5,7 +5,6 @@ from typing import Any
 
 import numpy as np
 from scipy.optimize import brentq
-from scipy.signal import lombscargle
 
 from lib.types import FloatArray, TraceData
 
@@ -186,23 +185,6 @@ def compute_signature(x: FloatArray, y: FloatArray) -> dict[str, float]:
 def compute_phase_lens(u_s: FloatArray, slope: FloatArray) -> float:
     """Compute signed enclosed area of the phase portrait (u, du/dtau)."""
     return float(compute_signature(u_s, slope)["levy-area"])
-
-
-def compute_spectrum(tau_obs: FloatArray, u_obs: FloatArray) -> dict[str, float]:
-    """Compute Lomb-Scargle periodogram directly on irregular timestamps."""
-    if tau_obs.size < 6 or float(np.ptp(u_obs)) < 1e-8:
-        return {"power": 0.0, "cycles": 0.0}
-
-    max_cycles = max(2.0, min(8.0, 0.45 * float(tau_obs.size)))
-    freqs = np.linspace(1.0, max_cycles, 256, dtype=np.float64)
-    ang = 2.0 * np.pi * freqs
-    u_centered = u_obs - float(np.mean(u_obs))
-    power_arr = lombscargle(tau_obs, u_centered, ang, normalize=True)
-    best_idx = int(np.argmax(power_arr))
-    return {
-        "power": float(np.clip(power_arr[best_idx], 0.0, 1.0)),
-        "cycles": float(freqs[best_idx]),
-    }
 
 
 def compute_observation_overlay(

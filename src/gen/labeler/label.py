@@ -25,7 +25,7 @@ from scipy.optimize import least_squares
 from lib.types import FloatArray, TraceData
 from src.gen.labeler.families import FAMILIES, NESTED_IN, Form
 from src.gen.recipes import CONFUSABLE_NEIGHBORS
-from src.gen.types import RUNE_TO_ALIAS, RuneSpec, ShapeType, resolve_rune
+from src.gen.types import RUNE_TO_ALIAS, Rune, ShapeType, resolve_rune
 
 
 class WindowLabel(StrEnum):
@@ -35,10 +35,10 @@ class WindowLabel(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class TypeFit:
-    """Best analytic fit of one rune (over its forms) on one window, with size/shape split."""
+class RuneFit:
+    """Measured analytic fit of one rune on one window, split into linear size & shape."""
 
-    rune: RuneSpec
+    rune: Rune
     form: str
     n_obs: int
     n_params: int
@@ -54,13 +54,17 @@ class TypeFit:
 
     @property
     def size_params(self) -> FloatArray:
-        """Linear size parameters (offset/amplitude or component amplitudes)."""
+        """Linear size parameters (offset/amplitude, component amplitudes, or wave A/B)."""
         return self.params[: self.n_size]
 
     @property
     def shape_params(self) -> FloatArray:
-        """Dimensionless shape parameters (rate, power, steepness, shift)."""
+        """Dimensionless shape parameters (rate, power, steepness, damping/frequency, shift)."""
         return self.params[self.n_size :]
+
+
+# Transition alias for legacy callers.
+TypeFit = RuneFit
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,11 +74,11 @@ class LabeledWindow:
     tau_start: float
     tau_end: float
     n_obs: int
-    target_rune: RuneSpec
+    target_rune: Rune
     label: WindowLabel
     reason: str
     margin: float
-    fits: tuple[TypeFit, ...]
+    fits: tuple[RuneFit, ...]
 
     @property
     def target(self) -> ShapeType:
@@ -118,10 +122,11 @@ def _fit_form(
     default_budget = 60 if (warm is not None and form.expensive) else 400
     starts.extend((p0, default_budget) for p0 in form.starts(x, u))
 
+    upper = form.upper_for(int(x.size))
     best_rss = float("inf")
     best_p = form.lower.copy()
     for p0, budget in starts:
-        p0 = np.clip(p0, form.lower + 1e-9, form.upper - 1e-9)
+        p0 = np.clip(p0, form.lower + 1e-9, upper - 1e-9)
 
         def resid(p: FloatArray, form: Form = form) -> FloatArray:
             r = form.evaluate(x, p) - u
@@ -129,7 +134,7 @@ def _fit_form(
 
         try:
             sol = least_squares(
-                resid, p0, bounds=(form.lower, form.upper), method="trf", max_nfev=budget
+                resid, p0, bounds=(form.lower, upper), method="trf", max_nfev=budget
             )
         except FloatingPointError:
             continue
@@ -140,23 +145,23 @@ def _fit_form(
 
 
 def fit_rune(
-    rune_spec: RuneSpec | ShapeType | str,
+    rune_spec: Rune | ShapeType | str,
     x: FloatArray,
     u: FloatArray,
     var_floor: float,
     *,
     warm: dict[str, FloatArray] | None = None,
-) -> TypeFit:
+) -> RuneFit:
     """Fit every form of a rune on time x and keep the lowest-AICc form.
 
     ``warm`` maps form name -> parameters from a previous fit in the same coordinates.
     """
     rune = resolve_rune(rune_spec)
-    best: TypeFit | None = None
+    best: RuneFit | None = None
     for form in FAMILIES[rune]:
         rss, p = _fit_form(form, x, u, None if warm is None else warm.get(form.name))
         score = aicc(rss, x.size, form.n_params, var_floor)
-        cand = TypeFit(rune, form.name, int(x.size), form.n_params, form.n_size, rss, score, p)
+        cand = RuneFit(rune, form.name, int(x.size), form.n_params, form.n_size, rss, score, p)
         if best is None or (cand.aicc, cand.rss) < (best.aicc, best.rss):
             best = cand
     assert best is not None
@@ -170,12 +175,12 @@ fit_type = fit_rune
 def label_window(
     tau_obs: FloatArray,
     u_obs: FloatArray,
-    target: RuneSpec | ShapeType | str,
+    target: Rune | ShapeType | str,
     tau_start: float,
     tau_end: float,
     *,
     noise: float,
-    neighbors: Sequence[RuneSpec | ShapeType | str] | None = None,
+    neighbors: Sequence[Rune | ShapeType | str] | None = None,
     delta: float = 4.0,
     misfit_chi2: float = 3.0,
 ) -> LabeledWindow:
@@ -230,8 +235,8 @@ def label_window(
 
 
 def required_margin(
-    target: RuneSpec | ShapeType | str,
-    rival: RuneSpec | ShapeType | str,
+    target: Rune | ShapeType | str,
+    rival: Rune | ShapeType | str,
     delta: float,
 ) -> float:
     """AICc margin the target must reach against this rival to count as TYPE.
@@ -245,8 +250,8 @@ def required_margin(
 
 
 def verdict_from_margins(
-    target: RuneSpec | ShapeType | str,
-    margins: dict[RuneSpec, float],
+    target: Rune | ShapeType | str,
+    margins: dict[Rune, float],
     delta: float,
 ) -> WindowLabel:
     """Three-way verdict from per-rival margins (rival AICc minus target AICc)."""
@@ -274,12 +279,12 @@ def candidate_windows(tau_obs: FloatArray, *, min_dots: int = 5) -> list[tuple[f
 
 def label_all_windows(
     trace: TraceData,
-    target: RuneSpec | ShapeType | str,
+    target: Rune | ShapeType | str,
     *,
     noise: float,
     min_dots: int = 5,
     delta: float = 4.0,
-    neighbors: Sequence[RuneSpec | ShapeType | str] | None = None,
+    neighbors: Sequence[Rune | ShapeType | str] | None = None,
 ) -> list[LabeledWindow]:
     """Label every candidate window of a trace (the full answer key for one worksheet)."""
     tau_obs, u_obs = observations(trace)

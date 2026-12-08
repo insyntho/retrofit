@@ -22,7 +22,6 @@ from lib.curve.geometry import (
     compute_observation_overlay,
     compute_phase_lens,
     compute_signature,
-    compute_spectrum,
     resample_arc_length,
     talbot_aspect,
 )
@@ -78,7 +77,6 @@ PARAMETER_GLOSSARY: dict[str, str] = {
     "log-rate": "Specific relative rate slope / height = d(ln(height))/d(time).",
     "bulge": "Depth-2 Chen signed chord-bulge / Levy area relative to the straight chord.",
     "skew": "Depth-3 Chen iterated integrals and normalized bulge center location.",
-    "spectrum": "Lomb-Scargle periodogram power and cycle count on irregular timestamps.",
     "sample": "Raw observation anchors, residuals, unmeasured gaps, and replicate corridors.",
     "residual": "Signed vertical difference observed_height - curve_height at measured dots.",
     "gap": "Unmeasured normalized time width between neighboring raw dots.",
@@ -125,12 +123,11 @@ class Curve:
     # Tracer ride (Rollercoaster + 2-axis Gondola + TLS Ruler)
     ride: Ride
 
-    # Phase, log, signature, spectrum
+    # Phase, log, signature
     phase_area: float
     log_curve: FloatArray
     log_rate: FloatArray
     signature: dict[str, float]
-    spectrum: dict[str, float]
 
     # Observation overlay
     noise: float
@@ -241,7 +238,6 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
     log_data = compute_log_lens(u_s, fren["slope"])
     sig = compute_signature(tau_s, u_s)
     phase_area = compute_phase_lens(u_s, fren["slope"])
-    spectrum = compute_spectrum(trace.tau, trace.u_mean)
     overlay = compute_observation_overlay(trace, tau_s, u_s, distance)
 
     return Curve(
@@ -267,7 +263,6 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
         log_curve=log_data["log_curve"],
         log_rate=log_data["log_rate"],
         signature=sig,
-        spectrum=spectrum,
         noise=noise,
         sample_time=overlay["sample_time"],
         sample_height=overlay["sample_height"],
@@ -382,10 +377,6 @@ def extract_window_summary(curve: Curve, time_start: float, time_end: float) -> 
             "log-rate-max": round(float(np.max(lrat)), 4),
         },
         "bulge": sig,
-        "spectrum": {
-            "power": round(float(curve.spectrum["power"]), 4),
-            "cycles": round(float(curve.spectrum["cycles"]), 4),
-        },
         "sample": {
             "count": n_pts,
             "residual-max": round(float(np.max(np.abs(res_win))), 5),
