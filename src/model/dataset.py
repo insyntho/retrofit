@@ -20,13 +20,11 @@ OBJECT_TO_SHAPE_TYPE: dict[str, ShapeType] = {
     "Linear": ShapeType.LINEAR,
     "Exponential": ShapeType.EXPONENTIAL,
     "BiExponential": ShapeType.BIEXPONENTIAL,
-    "MichaelisMenten": ShapeType.MICHAELIS_MENTEN,
     "Logistic": ShapeType.LOGISTIC,
     "Hill": ShapeType.HILL,
     "Sqrt": ShapeType.SQRT,
     "Log": ShapeType.LOG,
     "Pulse": ShapeType.PULSE,
-    "DampedWave": ShapeType.DAMPED_WAVE,
 }
 
 
@@ -143,9 +141,7 @@ def _generate_object_chunk(
     verdict_list: list[str] = []
 
     stype = OBJECT_TO_SHAPE_TYPE.get(obj.name)
-    avail_shapes = tuple(
-        OBJECT_TO_SHAPE_TYPE[n] for n in object_names if n in OBJECT_TO_SHAPE_TYPE
-    )
+    avail_shapes = tuple(OBJECT_TO_SHAPE_TYPE[n] for n in object_names if n in OBJECT_TO_SHAPE_TYPE)
 
     while len(curves) < samples_per_object:
         n_pts = int(rng.integers(7, 26))
@@ -171,9 +167,7 @@ def _generate_object_chunk(
             sigma_u = noise_frac * amp / max(float(trace.scale.y_scale), 1e-12)
             tau_obs, u_obs = observations(trace)
             neighbors = tuple(s for s in avail_shapes if s != stype)
-            lw = label_window(
-                tau_obs, u_obs, stype, 0.0, 1.0, noise=sigma_u, neighbors=neighbors
-            )
+            lw = label_window(tau_obs, u_obs, stype, 0.0, 1.0, noise=sigma_u, neighbors=neighbors)
             soft_p, is_ident = soft_targets_from_label_window(lw, object_names, label_idx)
             soft_list.append(soft_p)
             ident_list.append(is_ident)

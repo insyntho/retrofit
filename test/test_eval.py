@@ -8,7 +8,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from eval import build_curated_cases, evaluate_cases, sample_random_cases
-from lib.objects import DampedWave, Exponential, Linear, Logistic, Pulse
+from lib.objects import BiExponential, Exponential, Linear, Logistic, Pulse
 from lib.viz import plot_eval_outcomes
 from src.model import (
     N_CURVE_CHANNELS,
@@ -21,7 +21,7 @@ from src.model import (
 
 
 def test_parallel_dataset_and_checkpoint(tmp_path: Path) -> None:
-    objs = [Linear(), Exponential(), Logistic(), Pulse(), DampedWave()]
+    objs = [Linear(), Exponential(), Logistic(), Pulse(), BiExponential()]
     ds = generate_symmetric_dataset(objs, samples_per_object=35, seed=9, n_jobs=2)
 
     assert ds.curves.shape == (len(objs) * 35, N_CURVE_CHANNELS, N_SAMPLES)

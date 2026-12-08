@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from lib.objects import DampedWave, Exponential, Hill, Linear, Logistic, Pulse
+from lib.objects import BiExponential, Exponential, Hill, Linear, Logistic, Pulse
 from src.model import (
     N_CONTEXT_FEATURES,
     N_CURVE_CHANNELS,
@@ -19,7 +19,7 @@ from src.model import (
 
 
 def test_moe_dynamically_sizes_and_outputs_verdicts(tmp_path: Path) -> None:
-    m3 = ObjectMoE(["Linear", "Pulse", "DampedWave"])
+    m3 = ObjectMoE(["Linear", "Pulse", "BiExponential"])
     m7 = ObjectMoE(["A", "B", "C", "D", "E", "F", "G"])
 
     assert len(m3.experts) == 3
@@ -56,7 +56,7 @@ def test_moe_dynamically_sizes_and_outputs_verdicts(tmp_path: Path) -> None:
 
 
 def test_symmetric_dataset_and_moe_heldout_accuracy() -> None:
-    objs = [Linear(), Exponential(), Logistic(), Hill(), Pulse(), DampedWave()]
+    objs = [Linear(), Exponential(), Logistic(), Hill(), Pulse(), BiExponential()]
     ds = generate_symmetric_dataset(objs, samples_per_object=35, seed=11)
 
     counts = np.bincount(ds.labels)

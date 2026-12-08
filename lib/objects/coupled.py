@@ -1,4 +1,4 @@
-"""Coupled 2-state Objects: Pulse (source-to-sink cascade) and DampedWave (feedback)."""
+"""Coupled 2-state Objects: Pulse (source-to-sink cascade)."""
 
 from typing import TYPE_CHECKING
 
@@ -9,7 +9,6 @@ from lib.objects.base import (
     Object,
     ObjectBuild,
     ODEModel,
-    integrate_ode,
     resolve_input_symbol,
 )
 from lib.types import FloatArray, TraceData
@@ -125,127 +124,4 @@ class Pulse(Object):
         )
 
 
-class DampedWave(Object):
-    """Damped oscillatory negative-feedback loop via latent state _X1."""
-
-    name = "DampedWave"
-
-    @staticmethod
-    def _rhs(_t: float, s: FloatArray, th: FloatArray) -> FloatArray:
-        y_val = max(float(s[0]), 0.0)
-        x_val = max(float(s[1]), 0.0)
-        dy = th[2] * y_val * (1.0 - y_val / th[3]) - th[4] * y_val * x_val
-        dx = th[4] * y_val * x_val - th[5] * x_val
-        return np.array([dy, dx], dtype=np.float64)
-
-    @staticmethod
-    def _jac(_t: float, s: FloatArray, th: FloatArray) -> FloatArray:
-        y_val = max(float(s[0]), 0.0)
-        x_val = max(float(s[1]), 0.0)
-        r, k_cap, a, d = float(th[2]), float(th[3]), float(th[4]), float(th[5])
-        return np.array(
-            [
-                [r * (1.0 - 2.0 * y_val / k_cap) - a * x_val, -a * y_val],
-                [a * x_val, a * y_val - d],
-            ],
-            dtype=np.float64,
-        )
-
-    def sample_synthetic(self, rng: np.random.Generator, t: FloatArray) -> FloatArray:
-        span = max(float(t[-1] - t[0]), 1e-6)
-        y_star = float(rng.uniform(0.4, 0.7))
-        k_cap = y_star * float(rng.uniform(2.5, 6.0))
-        omega = 2.0 * np.pi * float(rng.uniform(1.8, 4.0)) / span
-        r = omega * float(rng.uniform(0.7, 1.4))
-        d = (omega * omega) / (r * (1.0 - y_star / k_cap))
-        a = d / y_star
-        x_star = (r / a) * (1.0 - y_star / k_cap)
-        y0 = y_star * float(rng.uniform(1.3, 2.0))
-        x0 = x_star * float(rng.uniform(0.35, 0.75))
-
-        ode = ODEModel(
-            state_names=("Y", "_X1"),
-            param_names=("y0", "x0", "r", "K", "a", "d"),
-            t0=float(t[0]),
-            rhs=self._rhs,
-            initial_state=lambda th: np.array([th[0], th[1]], dtype=np.float64),
-            jac=self._jac,
-        )
-        return integrate_ode(ode, t, np.array([y0, x0, r, k_cap, a, d], dtype=np.float64))
-
-    def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
-        t0 = trace.scale.t0
-        t_span = max(trace.scale.t_span, 1e-6)
-        y_scale = trace.scale.y_scale
-        y_sym = sanitize_symbol(trace.output_name)
-        y_mean = trace.scale.to_y(trace.u_mean)
-
-        if curve is not None and float(curve.spectrum.get("power", 0.0)) > 0.35:
-            cycles = max(1.5, float(curve.spectrum["cycles"]))
-        else:
-            centered = trace.u_mean - float(np.mean(trace.u_mean))
-            crossings = int(np.sum(np.diff(np.signbit(centered))))
-            cycles = max(1.5, 0.5 * crossings)
-
-        omega = 2.0 * np.pi * cycles / t_span
-        y_avg = max(float(np.mean(y_mean)), 0.1 * y_scale)
-        y0_init = float(np.clip(y_mean[0], 0.05 * y_scale, 2.0 * y_scale))
-        r_init = omega
-        d_init = omega
-        k_init = 3.5 * y_avg
-        a_init = d_init / y_avg
-        x0_init = max((r_init / a_init) * (1.0 - y_avg / k_init) * 0.6, 1e-3)
-
-        ode = ODEModel(
-            state_names=(y_sym, "_X1"),
-            param_names=("y0", "x0", "r", "K", "a", "d"),
-            t0=t0,
-            rhs=self._rhs,
-            initial_state=lambda th: np.array([th[0], th[1]], dtype=np.float64),
-            jac=self._jac,
-        )
-
-        def to_antimony(th: FloatArray) -> str:
-            return format_antimony_model(
-                "damped_feedback_oscillator",
-                [(y_sym, float(th[0])), ("_X1", float(th[1]))],
-                [
-                    f"-> {y_sym}; r * {y_sym} * (1 - {y_sym} / K)",
-                    f"{y_sym} + _X1 -> 2 _X1; a * {y_sym} * _X1",
-                    "_X1 -> ; d * _X1",
-                ],
-                [
-                    ("r", float(th[2])),
-                    ("K", float(th[3])),
-                    ("a", float(th[4])),
-                    ("d", float(th[5])),
-                ],
-            )
-
-        theta0 = np.array([y0_init, x0_init, r_init, k_init, a_init, d_init], dtype=np.float64)
-        lower = np.array(
-            [
-                1e-3 * y_scale,
-                1e-4,
-                0.5 / t_span,
-                0.5 * y_scale,
-                0.1 / (t_span * y_scale),
-                0.5 / t_span,
-            ]
-        )
-        upper = np.array(
-            [
-                3.0 * y_scale,
-                10.0 * max(x0_init, 1.0),
-                32.0 / t_span,
-                10.0 * y_scale,
-                40.0 / (t_span * y_scale),
-                32.0 / t_span,
-            ]
-        )
-        return ObjectBuild(
-            ode=ode, theta0=theta0, lower=lower, upper=upper, to_antimony=to_antimony
-        )
-
-
-__all__ = ["DampedWave", "Pulse"]
+__all__ = ["Pulse"]

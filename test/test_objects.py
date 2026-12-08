@@ -11,7 +11,20 @@ def test_all_objects_generate_valid_curves_and_antimony() -> None:
     rng = np.random.default_rng(99)
     t = np.linspace(0.0, 100.0, 18)
 
-    for obj in default_objects():
+    objects = default_objects()
+    assert len(objects) == 8
+    assert {o.name for o in objects} == {
+        "Linear",
+        "Exponential",
+        "BiExponential",
+        "Logistic",
+        "Hill",
+        "Sqrt",
+        "Log",
+        "Pulse",
+    }
+
+    for obj in objects:
         y = np.maximum(obj.sample_synthetic(rng, t), 0.0)
         assert y.shape == t.shape
         assert np.all(np.isfinite(y))

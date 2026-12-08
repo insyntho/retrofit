@@ -45,8 +45,8 @@ def _assert_kebab_keys(obj: Any, prefix: str = "") -> None:
 def test_rune_spec_grammar_and_aliases() -> None:
     assert len(CONFERENCE_RUNES) == 8
     assert len(VALID_SHAPE_TYPES) == 8
-    assert ShapeType.MICHAELIS_MENTEN not in VALID_SHAPE_TYPES
-    assert ShapeType.DAMPED_WAVE not in VALID_SHAPE_TYPES
+    assert not hasattr(ShapeType, "MICHAELIS_MENTEN")
+    assert not hasattr(ShapeType, "DAMPED_WAVE")
 
     assert resolve_rune("plain") == PLAIN_X
     assert resolve_rune("linear") == PLAIN_X
@@ -61,7 +61,7 @@ def test_rune_spec_grammar_and_aliases() -> None:
     with pytest.raises(ValueError):
         RuneSpec(Nucleus.LOG_HEIGHT, XAxis.X, components=1, sign=-1)
     with pytest.raises(ValueError):
-        resolve_rune(ShapeType.DAMPED_WAVE)
+        resolve_rune("damped-wave")
 
 
 def test_all_conference_runes_positive_and_all_negative_reasons() -> None:

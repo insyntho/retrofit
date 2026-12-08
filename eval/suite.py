@@ -8,8 +8,7 @@ import numpy as np
 
 from lib.io.contract import build_trace
 from lib.objects.base import Object
-from lib.objects.coupled import DampedWave
-from lib.objects.nonlinear import Hill
+from lib.objects.nonlinear import Hill, Logistic
 from lib.objects.registry import default_objects
 from lib.types import DiscoveryResult, FloatArray, TraceData
 from lib.verify.discover import discover
@@ -112,17 +111,17 @@ def build_curated_cases(seed: int = 7) -> list[EvalCase]:
         )
     )
 
-    t4 = np.linspace(0.0, 100.0, 30, dtype=np.float64)
+    t4 = np.linspace(0.0, 100.0, 16, dtype=np.float64)
     t4_real = np.linspace(0.0, 100.0 * _HORIZON_MULT, _N_REALITY, dtype=np.float64)
     t4_all = np.unique(np.concatenate([t4, t4_real]))
-    y4_all = DampedWave().sample_synthetic(np.random.default_rng(seed + 23), t4_all)
+    y4_all = Logistic().sample_synthetic(np.random.default_rng(seed + 23), t4_all)
     y4_clean = y4_all[np.searchsorted(t4_all, t4)]
     y4_real = y4_all[np.searchsorted(t4_all, t4_real)]
     y4_obs = np.maximum(y4_clean + rng.normal(0.0, 0.02 * float(np.max(y4_clean)), t4.size), 0.0)
     cases.append(
         EvalCase(
-            title="DampedWave (Feedback)",
-            true_object="DampedWave",
+            title="Logistic (S-Switch)",
+            true_object="Logistic",
             trace=build_trace(t4, y4_obs, output_name="Resp"),
             t_reality=t4_real,
             y_reality=y4_real,

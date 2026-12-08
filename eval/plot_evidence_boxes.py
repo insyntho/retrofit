@@ -27,7 +27,7 @@ from src.gen.labeler.evidence import evidence_box, rival_deviation
 
 out_path = sys.argv[1] if len(sys.argv) > 1 else "out/evidence_boxes.png"
 seed = int(sys.argv[2]) if len(sys.argv) > 2 else 7
-show = (S.PULSE, S.MICHAELIS_MENTEN, S.BIEXPONENTIAL, S.EXPONENTIAL)
+show = (S.PULSE, S.LOGISTIC, S.BIEXPONENTIAL, S.EXPONENTIAL)
 
 # Replay the same draw order as plot_generator_boxes.py so the samples match.
 cfg = GeneratorConfig(curve_config=CurveConfig())
@@ -37,7 +37,7 @@ samples = {t: TypeGenerator(t, config=cfg).sample_positive(rng) for t in VALID_S
 fig, axes = plt.subplots(
     2, len(show), figsize=(5.0 * len(show), 8.0), gridspec_kw={"height_ratios": [2.2, 1.2]}
 )
-rival_colors = ("#7b3294", "#e66101", "#0571b0")
+rival_colors = ("#7b3294", "#e66101", "#0571b0", "#1b9e77")
 for col, t in enumerate(show):
     s = samples[t]
     tau, u = observations(s.trace)
@@ -83,7 +83,7 @@ for col, t in enumerate(show):
                 lw=2.2,
             )
         )
-        per = ", ".join(f"{r.value} {m:+.0f}" for r, m in best.margins.items())
+        per = ", ".join(f"{r} {m:+.0f}" for r, m in best.margins.items())
         verdict = f"evidence box: {best.n_obs} dots, expected margins\n{per}"
     else:
         verdict = "no window reaches the margin:\nthe dots cannot separate it from a rival"
@@ -94,10 +94,10 @@ for col, t in enumerate(show):
     if col == 0:
         ax.legend(fontsize=8, loc="upper right")
 
-    for r, c in zip(CONFUSABLE_NEIGHBORS[t], rival_colors, strict=True):
+    for r, c in zip(CONFUSABLE_NEIGHBORS[t], rival_colors, strict=False):
         dev = rival_deviation(s.truth.time, s.truth.height, r)
         z = np.abs(dev) / sig
-        ax2.plot(s.truth.time, z, color=c, lw=1.5, label=f"vs {r.value}")
+        ax2.plot(s.truth.time, z, color=c, lw=1.5, label=f"vs {r}")
         ax2.scatter(dots, np.interp(dots, s.truth.time, z), color=c, s=10, zorder=3)
     ax2.axhline(1.0, color="0.5", lw=0.8, ls=":")
     ax2.set_yscale("symlog", linthresh=1.0)

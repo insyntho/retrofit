@@ -114,9 +114,6 @@ class ShapeType(StrEnum):
     LOG = "log"
     PULSE = "pulse"
     INVALID = "invalid"
-    # Dropped from conference set; kept only so downstream imports survive until Step 2.
-    MICHAELIS_MENTEN = "michaelis-menten"
-    DAMPED_WAVE = "damped-wave"
 
 
 RUNE_TO_ALIAS: dict[RuneSpec, ShapeType] = {

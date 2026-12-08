@@ -5,7 +5,7 @@ import time
 import numpy as np
 
 from lib import build_trace, discover
-from lib.objects import DampedWave, Exponential, Linear, Logistic, Pulse
+from lib.objects import BiExponential, Exponential, Linear, Logistic, Pulse
 from src.model import train_moe
 
 
@@ -29,7 +29,7 @@ def test_discover_recovers_glucose_to_co2_pulse_with_antimony() -> None:
     assert trace_span_ok(t, res.next_sample_t)
 
 
-def test_discover_selects_logistic_and_flags_sloppy_mm() -> None:
+def test_discover_selects_logistic_and_flags_sloppy_biexp() -> None:
     t_log = np.linspace(0.0, 100.0, 15)
     y_log = 10.0 / (1.0 + 19.0 * np.exp(-0.08 * t_log))
     res_log = discover(build_trace(t_log, y_log, output_name="OD600"))
@@ -43,12 +43,12 @@ def test_discover_selects_logistic_and_flags_sloppy_mm() -> None:
 
     assert res_exp.status == "ok"
     assert res_exp.candidates[0].object_name == "Exponential"
-    mm = next(c for c in res_exp.candidates if c.object_name == "MichaelisMenten")
-    assert len(mm.sloppy_params) >= 1
+    biexp = next(c for c in res_exp.candidates if c.object_name == "BiExponential")
+    assert len(biexp.sloppy_params) >= 1
 
 
 def test_discover_with_trained_moe_is_fast_and_accurate() -> None:
-    objs = [Linear(), Exponential(), Logistic(), Pulse(), DampedWave()]
+    objs = [Linear(), Exponential(), Logistic(), Pulse(), BiExponential()]
     moe, _ = train_moe(objs, samples_per_object=30, epochs=24, seed=5)
 
     t = np.linspace(0.0, 100.0, 15)
@@ -129,5 +129,3 @@ def test_discover_6dot_mixed_finite_and_inf_aicc_is_underdetermined() -> None:
 
 def trace_span_ok(t: np.ndarray, t_star: float) -> bool:
     return float(t[0]) <= t_star <= float(t[-1]) * 1.25
-
-
