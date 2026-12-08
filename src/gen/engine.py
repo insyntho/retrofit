@@ -1,4 +1,4 @@
-"""Per-Type Expert generator, Boxer multi-box generator, JSONL exporter, and truth evaluator."""
+"""Per-rune generator, Boxer multi-rune generator, JSONL exporter, and truth evaluator."""
 
 import json
 import math
@@ -22,13 +22,15 @@ from src.gen.recipes import (
 )
 from src.gen.sampling import add_observation_noise, sample_timestamps
 from src.gen.types import (
-    VALID_SHAPE_TYPES,
+    CONFERENCE_RUNES,
     FeatureBox,
     GeneratedSample,
     InvalidReason,
+    RuneSpec,
     SamplingStyle,
     ShapeType,
     TruthCurve,
+    resolve_rune,
 )
 
 _SAMPLING_STYLES: tuple[SamplingStyle, ...] = (
@@ -90,7 +92,7 @@ def _pick_invalid_reason(rng: np.random.Generator, cfg: GeneratorConfig) -> Inva
 
 
 def _synthesize_trace_and_curve(
-    recipe_type: ShapeType | None,
+    recipe_rune: RuneSpec | None,
     recipe_fn_override: InvalidReason | None,
     rng: np.random.Generator,
     cfg: GeneratorConfig,
@@ -112,8 +114,8 @@ def _synthesize_trace_and_curve(
                 rec = sample_slope_kink_recipe(rng, t_obs, t_dense)
                 noise_frac = float(rng.uniform(*cfg.noise_range))
             else:
-                assert recipe_type is not None
-                rec = sample_truth_recipe(recipe_type, rng, t_obs, t_dense)
+                assert recipe_rune is not None
+                rec = sample_truth_recipe(recipe_rune, rng, t_obs, t_dense)
                 noise_frac = float(rng.uniform(*cfg.noise_range))
         except (RuntimeError, ValueError):
             if attempt >= 20:
@@ -143,8 +145,8 @@ def _synthesize_trace_and_curve(
         true_noise_u = float(noise_frac * amp / max(trace.scale.y_scale, 1e-9))
 
         ideal_boxes = tuple(
-            _build_box_on_curve(b_type, b_t0, b_t1, b_land, curve, valid=True)
-            for b_type, b_t0, b_t1, b_land in rec["raw_boxes"]
+            _build_box_on_curve(b_rune, b_t0, b_t1, b_land, curve, valid=True)
+            for b_rune, b_t0, b_t1, b_land in rec["raw_boxes"]
         )
         truth = TruthCurve(
             time=tau_dense,
@@ -162,18 +164,16 @@ def _synthesize_trace_and_curve(
     raise RuntimeError("Failed to synthesize non-degenerate trace after 25 attempts")
 
 
-class TypeGenerator:
-    """Single-Type Expert generator emitting ideal positive episodes and typed INVALID negatives."""
+class RuneGenerator:
+    """Single-rune generator emitting analytic positive episodes and typed INVALID negatives."""
 
     def __init__(
         self,
-        target_type: ShapeType,
+        target: RuneSpec | ShapeType | str,
         *,
         config: GeneratorConfig | None = None,
     ) -> None:
-        if target_type is ShapeType.INVALID:
-            raise ValueError("TypeGenerator target_type must be a concrete ShapeType, not INVALID")
-        self.target_type = target_type
+        self.target_rune = resolve_rune(target)
         self.config = config if config is not None else GeneratorConfig()
 
     def sample_positive(
@@ -182,16 +182,16 @@ class TypeGenerator:
         *,
         sample_id: str = "",
     ) -> GeneratedSample:
-        """Sample a verified positive instance of target_type paired with its ideal FeatureBox."""
+        """Sample a verified positive instance of target_rune paired with its ideal FeatureBox."""
         trace, curve, truth, _ = _synthesize_trace_and_curve(
-            self.target_type, None, rng, self.config
+            self.target_rune, None, rng, self.config
         )
         ideal_box = truth.ideal_boxes[0]
         box_metrics = extract_window_summary(curve, ideal_box.time_start, ideal_box.time_end)
         return GeneratedSample(
-            sample_id=sample_id or f"{self.target_type.value}-pos",
-            target_type=self.target_type,
-            label=self.target_type,
+            sample_id=sample_id or f"{self.target_rune.key}-pos",
+            target_rune=self.target_rune,
+            rune=self.target_rune,
             valid=True,
             invalid_reason=None,
             trace=trace,
@@ -208,24 +208,24 @@ class TypeGenerator:
         sample_id: str = "",
         reason: InvalidReason | None = None,
     ) -> GeneratedSample:
-        """Sample an INVALID negative (confusable other-type, bad-box, pure-noise, or shock)."""
+        """Sample an INVALID negative (confusable other-rune, bad-box, pure-noise, or shock)."""
         chosen_reason = reason if reason is not None else _pick_invalid_reason(rng, self.config)
 
         if chosen_reason is InvalidReason.OTHER_TYPE:
             neighbors = CONFUSABLE_NEIGHBORS.get(
-                self.target_type,
-                tuple(t for t in VALID_SHAPE_TYPES if t is not self.target_type),
+                self.target_rune,
+                tuple(r for r in CONFERENCE_RUNES if r != self.target_rune),
             )
             if rng.random() < 0.72 and neighbors:
-                other_type = neighbors[int(rng.integers(0, len(neighbors)))]
+                other_rune = neighbors[int(rng.integers(0, len(neighbors)))]
             else:
-                pool = [t for t in VALID_SHAPE_TYPES if t is not self.target_type]
-                other_type = pool[int(rng.integers(0, len(pool)))]
+                pool = [r for r in CONFERENCE_RUNES if r != self.target_rune]
+                other_rune = pool[int(rng.integers(0, len(pool)))]
 
-            trace, curve, truth, _ = _synthesize_trace_and_curve(other_type, None, rng, self.config)
+            trace, curve, truth, _ = _synthesize_trace_and_curve(other_rune, None, rng, self.config)
             base_box = truth.ideal_boxes[0]
             neg_box = FeatureBox(
-                shape_type=other_type,
+                rune=other_rune,
                 time_start=base_box.time_start,
                 time_end=base_box.time_end,
                 height_min=base_box.height_min,
@@ -238,16 +238,16 @@ class TypeGenerator:
             )
         elif chosen_reason is InvalidReason.BAD_BOX:
             trace, curve, truth, _ = _synthesize_trace_and_curve(
-                self.target_type, None, rng, self.config
+                self.target_rune, None, rng, self.config
             )
-            neg_box = perturb_bad_box(rng, truth.ideal_boxes[0], curve, self.target_type)
+            neg_box = perturb_bad_box(rng, truth.ideal_boxes[0], curve, self.target_rune)
         else:
             trace, curve, truth, _ = _synthesize_trace_and_curve(
                 None, chosen_reason, rng, self.config
             )
             base_box = truth.ideal_boxes[0]
             neg_box = FeatureBox(
-                shape_type=ShapeType.INVALID,
+                rune=None,
                 time_start=base_box.time_start,
                 time_end=base_box.time_end,
                 height_min=base_box.height_min,
@@ -261,9 +261,9 @@ class TypeGenerator:
 
         box_metrics = extract_window_summary(curve, neg_box.time_start, neg_box.time_end)
         return GeneratedSample(
-            sample_id=sample_id or f"{self.target_type.value}-neg-{chosen_reason.value}",
-            target_type=self.target_type,
-            label=ShapeType.INVALID,
+            sample_id=sample_id or f"{self.target_rune.key}-neg-{chosen_reason.value}",
+            target_rune=self.target_rune,
+            rune=None,
             valid=False,
             invalid_reason=chosen_reason,
             trace=trace,
@@ -285,26 +285,30 @@ class TypeGenerator:
         samples: list[GeneratedSample] = []
         for idx in range(n_positive):
             samples.append(
-                self.sample_positive(rng, sample_id=f"{self.target_type.value}-pos-{idx:04d}")
+                self.sample_positive(rng, sample_id=f"{self.target_rune.key}-pos-{idx:04d}")
             )
         for idx in range(n_negative):
             samples.append(
-                self.sample_negative(rng, sample_id=f"{self.target_type.value}-neg-{idx:04d}")
+                self.sample_negative(rng, sample_id=f"{self.target_rune.key}-neg-{idx:04d}")
             )
         order = rng.permutation(len(samples))
         return [samples[int(i)] for i in order]
 
 
+# Transition alias for legacy callers.
+TypeGenerator = RuneGenerator
+
+
 def generate_expert_dataset(
-    target_type: ShapeType,
+    target: RuneSpec | ShapeType | str,
     *,
     n_positive: int = 50,
     n_negative: int = 50,
     seed: int = 0,
     config: GeneratorConfig | None = None,
 ) -> list[GeneratedSample]:
-    """Convenience wrapper to generate a binary TYPE vs INVALID Expert training set."""
-    gen = TypeGenerator(target_type, config=config)
+    """Convenience wrapper to generate a binary RUNE vs INVALID training set."""
+    gen = RuneGenerator(target, config=config)
     return gen.generate(n_positive, n_negative, seed=seed)
 
 
@@ -314,15 +318,15 @@ def generate_boxer_dataset(
     seed: int = 0,
     config: GeneratorConfig | None = None,
 ) -> list[GeneratedSample]:
-    """Generate a balanced Stage-1 feature-framing dataset spanning all 11 ShapeTypes."""
+    """Generate a balanced Stage-1 feature-framing dataset spanning all conference runes."""
     cfg = config if config is not None else GeneratorConfig()
-    seeds = np.random.SeedSequence(seed).spawn(len(VALID_SHAPE_TYPES))
+    seeds = np.random.SeedSequence(seed).spawn(len(CONFERENCE_RUNES))
     out: list[GeneratedSample] = []
-    for s_type, child_seed in zip(VALID_SHAPE_TYPES, seeds, strict=True):
-        gen = TypeGenerator(s_type, config=cfg)
+    for rune, child_seed in zip(CONFERENCE_RUNES, seeds, strict=True):
+        gen = RuneGenerator(rune, config=cfg)
         rng = np.random.default_rng(int(child_seed.generate_state(1)[0]))
         for idx in range(samples_per_type):
-            out.append(gen.sample_positive(rng, sample_id=f"boxer-{s_type.value}-{idx:04d}"))
+            out.append(gen.sample_positive(rng, sample_id=f"boxer-{rune.key}-{idx:04d}"))
     return out
 
 
@@ -332,7 +336,7 @@ def export_samples_jsonl(
     *,
     include_series: bool = False,
 ) -> Path:
-    """Write GeneratedSample records to a UTF-8 JSONL file using thing-hyphen keys."""
+    """Write GeneratedSample records to a UTF-8 JSONL file using kebab-case keys."""
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8") as fh:
@@ -368,10 +372,7 @@ def evaluate_pipeline_on_truth(samples: list[GeneratedSample]) -> dict[str, Any]
     # A quarter of the estimated noise is a shape-preservation guarantee, not a tuned constant.
     pass_rate = float(
         np.mean(
-            [
-                v <= max(1e-6, 0.25 * max(s, 0.0))
-                for v, s in zip(ceil_viols, noises, strict=True)
-            ]
+            [v <= max(1e-6, 0.25 * max(s, 0.0)) for v, s in zip(ceil_viols, noises, strict=True)]
         )
     )
 

@@ -1,19 +1,8 @@
-"""Evidence worksheets: exact, wider, narrower, featureless and other-Type boxes per Type.
+"""Evidence worksheets: exact, wider, narrower, featureless and other-rune boxes per rune.
 
 Every worksheet's label is *computed* by the expected-margin rule (``evidence.py``), never
 assumed from how the box was drawn. The kind records how the box was sampled; the label
 records what the dots inside support. Comparing the two is the sanity check (E-007).
-
-Kinds:
-- ``exact``: the narrowest window whose expected margin beats every rival by ``delta``.
-- ``wider``: the exact window grown by 1-3 dots on one or both sides.
-- ``narrower``: the exact window shrunk by 1-2 dots on one or both sides.
-- ``featureless``: same dot count as the exact window, placed where the rivals copy the
-  curve best (lowest evidence), e.g. a plateau or a straight stretch.
-- ``other-type``: a window on a different Type's curve, placed where that curve is least
-  like the target.
-- ``non-separable``: the curve has no window that reaches ``delta``; the full graph is
-  emitted so the Expert also sees honest "cannot tell" cases.
 """
 
 import os
@@ -27,7 +16,7 @@ import numpy as np
 
 from lib.curve import CurveConfig
 from lib.types import FloatArray
-from src.gen.engine import GeneratorConfig, TypeGenerator
+from src.gen.engine import GeneratorConfig, RuneGenerator
 from src.gen.labeler.evidence import (
     ExpectedWindow,
     expected_window,
@@ -37,7 +26,14 @@ from src.gen.labeler.evidence import (
 )
 from src.gen.labeler.label import WindowLabel, observations, verdict_from_margins
 from src.gen.recipes import CONFUSABLE_NEIGHBORS
-from src.gen.types import VALID_SHAPE_TYPES, GeneratedSample, ShapeType
+from src.gen.types import (
+    CONFERENCE_RUNES,
+    RUNE_TO_ALIAS,
+    GeneratedSample,
+    RuneSpec,
+    ShapeType,
+    resolve_rune,
+)
 
 
 class WorksheetKind(StrEnum):
@@ -51,11 +47,11 @@ class WorksheetKind(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class EvidenceWorksheet:
-    """One (curve, window) question for the target Type's Expert, with a computed answer."""
+    """One (curve, window) question for the target rune's Expert, with a computed answer."""
 
     sample_id: str
-    target: ShapeType
-    source_type: ShapeType
+    target_rune: RuneSpec
+    source_rune: RuneSpec
     kind: WorksheetKind
     label: WindowLabel
     tau_start: float
@@ -65,12 +61,22 @@ class EvidenceWorksheet:
     margins: dict[str, float]
     sample: GeneratedSample = field(repr=False)
 
+    @property
+    def target(self) -> ShapeType:
+        return RUNE_TO_ALIAS[self.target_rune]
+
+    @property
+    def source_type(self) -> ShapeType:
+        return RUNE_TO_ALIAS[self.source_rune]
+
     def to_dict(self) -> dict[str, Any]:
         tau, u = observations(self.sample.trace)
         return {
             "id": self.sample_id,
-            "target": str(self.target),
-            "source-type": str(self.source_type),
+            "target-rune": self.target_rune.to_dict(),
+            "source-rune": self.source_rune.to_dict(),
+            "target": str(self.target_rune),
+            "source-type": str(self.source_rune),
             "kind": str(self.kind),
             "label": str(self.label),
             "box": {
@@ -93,8 +99,8 @@ class EvidenceWorksheet:
 
 def _sheet(
     sid: str,
-    target: ShapeType,
-    source: ShapeType,
+    target: RuneSpec,
+    source: RuneSpec,
     kind: WorksheetKind,
     win: ExpectedWindow,
     sample: GeneratedSample,
@@ -107,8 +113,8 @@ def _sheet(
     label = label if label is not None else win.label(delta)
     return EvidenceWorksheet(
         sample_id=sid,
-        target=target,
-        source_type=source,
+        target_rune=target,
+        source_rune=source,
         kind=kind,
         label=label,
         tau_start=win.tau_start,
@@ -121,7 +127,7 @@ def _sheet(
 
 
 def _evidence_weights(
-    sample: GeneratedSample, dots: FloatArray, rivals: Sequence[ShapeType]
+    sample: GeneratedSample, dots: FloatArray, rivals: Sequence[RuneSpec]
 ) -> FloatArray:
     """Per-dot evidence min_R d_R(x)^2 / sigma^2 with rivals fit on the full graph."""
     sig2 = max(sample.truth.noise**2, 1e-10)
@@ -145,7 +151,7 @@ def _run_window(weights: FloatArray, k: int, *, lowest: bool) -> tuple[int, int]
 
 
 def worksheets_for_curve(
-    target: ShapeType,
+    target: RuneSpec | ShapeType | str,
     seed: int,
     *,
     delta: float = 4.0,
@@ -153,37 +159,47 @@ def worksheets_for_curve(
     config: GeneratorConfig | None = None,
     sample_prefix: str = "",
 ) -> list[EvidenceWorksheet]:
-    """Draw one target curve (+ one other-Type curve) and emit all worksheet kinds for it."""
+    """Draw one target curve (+ one other-rune curve) and emit all worksheet kinds for it."""
+    target_rune = resolve_rune(target)
     cfg = config or GeneratorConfig(curve_config=CurveConfig())
     rng = np.random.default_rng(seed)
-    rivals = CONFUSABLE_NEIGHBORS[target]
-    sample = TypeGenerator(target, config=cfg).sample_positive(rng)
+    rivals = CONFUSABLE_NEIGHBORS[target_rune]
+    sample = RuneGenerator(target_rune, config=cfg).sample_positive(rng)
     tau_obs, _ = observations(sample.trace)
     dots = np.unique(tau_obs)
     td, ut, sig = sample.truth.time, sample.truth.height, sample.truth.noise
-    pid = f"{sample_prefix}{target.value}-{seed}"
+    pid = f"{sample_prefix}{target_rune.key}-{seed}"
 
     def ev(i: int, j: int) -> ExpectedWindow:
         lo, hi = window_edges(dots, i, j)
-        return expected_window(td, ut, dots, target, lo, hi, noise=sig)
+        return expected_window(td, ut, dots, target_rune, lo, hi, noise=sig)
 
     out: list[EvidenceWorksheet] = []
     best, ij = minimal_evidence_window(
-        td, ut, dots, target, noise=sig, delta=delta, min_dots=min_dots
+        td, ut, dots, target_rune, noise=sig, delta=delta, min_dots=min_dots
     )
     if best is None or ij is None:
         full = ev(0, dots.size - 1)
         out.append(
             _sheet(
-                f"{pid}-nonsep", target, target, WorksheetKind.NON_SEPARABLE, full, sample, delta
+                f"{pid}-nonsep",
+                target_rune,
+                target_rune,
+                WorksheetKind.NON_SEPARABLE,
+                full,
+                sample,
+                delta,
             )
         )
         k = max(min_dots, dots.size // 2)
     else:
         i, j = ij
         k = j - i + 1
-        out.append(_sheet(f"{pid}-exact", target, target, WorksheetKind.EXACT, best, sample, delta))
-        # wider: grow 1-3 dots on a random side (or both), clipped to the curve
+        out.append(
+            _sheet(
+                f"{pid}-exact", target_rune, target_rune, WorksheetKind.EXACT, best, sample, delta
+            )
+        )
         gl, gr = (int(rng.integers(0, 4)) for _ in range(2))
         if gl + gr == 0:
             gl = 1
@@ -191,10 +207,15 @@ def worksheets_for_curve(
         if (wi, wj) != (i, j):
             out.append(
                 _sheet(
-                    f"{pid}-wider", target, target, WorksheetKind.WIDER, ev(wi, wj), sample, delta
+                    f"{pid}-wider",
+                    target_rune,
+                    target_rune,
+                    WorksheetKind.WIDER,
+                    ev(wi, wj),
+                    sample,
+                    delta,
                 )
             )
-        # narrower: shrink 1-2 dots, keeping at least 3 dots
         sl, sr = (int(rng.integers(0, 3)) for _ in range(2))
         if sl + sr == 0:
             sr = 1
@@ -203,8 +224,8 @@ def worksheets_for_curve(
             out.append(
                 _sheet(
                     f"{pid}-narrower",
-                    target,
-                    target,
+                    target_rune,
+                    target_rune,
                     WorksheetKind.NARROWER,
                     ev(ni, nj),
                     sample,
@@ -212,10 +233,6 @@ def worksheets_for_curve(
                 )
             )
 
-    # featureless: the stretch where rivals copy the curve best. Try the exact dot count
-    # first, then fewer dots; keep the first window whose computed verdict is not TYPE and
-    # whose rivals are all evaluable (so "unsure" comes from look-alikes, not from too few
-    # dots). If none qualifies, the curve has no featureless stretch and none is emitted.
     weights = _evidence_weights(sample, dots, rivals)
     for kk in range(min(k, dots.size), min_dots - 1, -1):
         fi, fj = _run_window(weights, kk, lowest=True)
@@ -224,8 +241,8 @@ def worksheets_for_curve(
             out.append(
                 _sheet(
                     f"{pid}-featureless",
-                    target,
-                    target,
+                    target_rune,
+                    target_rune,
                     WorksheetKind.FEATURELESS,
                     fw,
                     sample,
@@ -234,20 +251,18 @@ def worksheets_for_curve(
             )
             break
 
-    # other-type: a confusable neighbor (72%) or any other Type. Among windows with the same
-    # dot count, keep the one where the true Type beats the target by the most.
-    pool = [t for t in VALID_SHAPE_TYPES if t is not target]
+    pool = [r for r in CONFERENCE_RUNES if r != target_rune]
     other = (
         rivals[int(rng.integers(0, len(rivals)))]
         if rng.random() < 0.72
         else pool[int(rng.integers(0, len(pool)))]
     )
-    o_sample = TypeGenerator(other, config=cfg).sample_positive(rng)
+    o_sample = RuneGenerator(other, config=cfg).sample_positive(rng)
     o_tau, _ = observations(o_sample.trace)
     o_dots = np.unique(o_tau)
     ko = min(max(k, min_dots), o_dots.size)
     best_o: ExpectedWindow | None = None
-    o_warm: dict[ShapeType, dict[str, FloatArray]] = {}
+    o_warm: dict[RuneSpec, dict[str, FloatArray]] = {}
     for oi in range(o_dots.size - ko + 1):
         lo, hi = window_edges(o_dots, oi, oi + ko - 1)
         cand = expected_window(
@@ -258,21 +273,18 @@ def worksheets_for_curve(
             lo,
             hi,
             noise=o_sample.truth.noise,
-            neighbors=(target,),
+            neighbors=(target_rune,),
             warm=o_warm,
         )
         if best_o is None or cand.margin > best_o.margin:
             best_o = cand
     assert best_o is not None
-    # Same rule as every other kind: the label is what the dots support. If even the most
-    # unlike window still favours the target, this other-Type curve is a local look-alike
-    # and the sheet says so (E-007).
     m_true = best_o.margin
-    o_label = verdict_from_margins(target, {other: -m_true}, delta)
+    o_label = verdict_from_margins(target_rune, {other: -m_true}, delta)
     out.append(
         _sheet(
-            f"{pid}-other-{other.value}",
-            target,
+            f"{pid}-other-{other.key}",
+            target_rune,
             other,
             WorksheetKind.OTHER_TYPE,
             best_o,
@@ -285,13 +297,13 @@ def worksheets_for_curve(
     return out
 
 
-def _job(args: tuple[ShapeType, int, float, int, str]) -> list[EvidenceWorksheet]:
+def _job(args: tuple[RuneSpec, int, float, int, str]) -> list[EvidenceWorksheet]:
     target, seed, delta, min_dots, prefix = args
     return worksheets_for_curve(target, seed, delta=delta, min_dots=min_dots, sample_prefix=prefix)
 
 
 def generate_evidence_worksheets(
-    target: ShapeType,
+    target: RuneSpec | ShapeType | str,
     n_curves: int,
     *,
     seed: int = 0,
@@ -300,9 +312,10 @@ def generate_evidence_worksheets(
     n_jobs: int | None = None,
 ) -> list[EvidenceWorksheet]:
     """Emit evidence worksheets for ``n_curves`` curves of ``target`` (parallel over curves)."""
-    child = np.random.SeedSequence([seed, VALID_SHAPE_TYPES.index(target)]).spawn(n_curves)
+    target_rune = resolve_rune(target)
+    child = np.random.SeedSequence([seed, CONFERENCE_RUNES.index(target_rune)]).spawn(n_curves)
     seeds = [int(c.generate_state(1)[0]) for c in child]
-    jobs = [(target, s, delta, min_dots, "") for s in seeds]
+    jobs = [(target_rune, s, delta, min_dots, "") for s in seeds]
     workers = n_jobs if n_jobs is not None else max(1, (os.cpu_count() or 2) - 1)
     if workers == 1:
         results = [_job(j) for j in jobs]

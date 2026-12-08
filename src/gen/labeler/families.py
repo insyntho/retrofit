@@ -1,20 +1,31 @@
-"""Closed-form (and one ODE) curve families used to label windows by model comparison.
+"""Pure analytic rune families for profile-likelihood window fitting and model comparison.
 
-Each Type is fit on window-local time ``x = (tau - tau_start) / (tau_end - tau_start)``
-in ``[0, 1]``. Every family is written so that a time-shifted crop of a Type stays inside
-the same family, because the window may start anywhere on the curve (evidence log E-001 C1).
-Some Types have several forms (e.g. clearance vs uptake); the labeler keeps the best form.
+Every rune family is fit on window-local time ``x = (tau - tau_start) / (tau_end - tau_start)``
+in ``[0, 1]`` and splits cleanly into two phases:
+
+1. **Size** (``params[:n_size]``): linear offset/amplitude ``(a, s)`` or component amplitudes
+   ``(P, N)``, solved in closed form by linear least squares given the shape.
+2. **Shape** (``params[n_size:]``): dimensionless curve parameters (rate, power, steepness,
+   rate gap, origin shift), written so any time-shifted crop stays inside the same family.
 """
 
 from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.integrate import solve_ivp
-from scipy.special import wrightomega
 
 from lib.types import FloatArray
-from src.gen.types import ShapeType
+from src.gen.types import (
+    LOG_HEIGHT_LOG_X,
+    LOG_HEIGHT_X,
+    LOG_HEIGHT_X2_NEG,
+    LOG_HEIGHT_X2_POS,
+    LOGIT_LOG_X,
+    LOGIT_X,
+    PLAIN_LOG_X,
+    PLAIN_X,
+    RuneSpec,
+)
 
 StartFn = Callable[[FloatArray, FloatArray], list[FloatArray]]
 EvalFn = Callable[[FloatArray, FloatArray], FloatArray]
@@ -22,325 +33,271 @@ EvalFn = Callable[[FloatArray, FloatArray], FloatArray]
 
 @dataclass(frozen=True, slots=True)
 class Form:
-    """One parametric form of a Type, with box bounds and data-driven start points."""
+    """One pure analytic form of a rune, with size/shape split, bounds, and profile starts."""
 
     name: str
     evaluate: EvalFn
     lower: FloatArray
     upper: FloatArray
     starts: StartFn
+    n_size: int = 2
     expensive: bool = False
 
     @property
     def n_params(self) -> int:
         return int(self.lower.size)
 
+    @property
+    def n_shape(self) -> int:
+        return self.n_params - self.n_size
+
 
 def _arr(*vals: float) -> FloatArray:
     return np.asarray(vals, dtype=np.float64)
 
 
-def _ends(x: FloatArray, u: FloatArray) -> tuple[float, float, float, float]:
-    order = np.argsort(x, kind="stable")
-    u_sorted = u[order]
-    k = max(1, u_sorted.size // 4)
-    first = float(np.mean(u_sorted[:k]))
-    last = float(np.mean(u_sorted[-k:]))
-    return first, last, float(np.min(u)), float(np.max(u))
+def _ols_affine(basis: FloatArray, u: FloatArray) -> tuple[float, float]:
+    """Closed-form linear least squares for u ≈ a + s * basis."""
+    design = np.column_stack([np.ones_like(basis), basis])
+    coef, *_ = np.linalg.lstsq(design, u, rcond=None)
+    return float(coef[0]), float(coef[1])
 
 
-# --- Linear: a + b x --------------------------------------------------------------------
+# --- Plain + x: a + s * x ---------------------------------------------------------------
 
 
-def _linear(x: FloatArray, p: FloatArray) -> FloatArray:
+def _plain_x(x: FloatArray, p: FloatArray) -> FloatArray:
     return p[0] + p[1] * x
 
 
-def _linear_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
-    first, last, _, _ = _ends(x, u)
-    return [_arr(first, last - first)]
+def _plain_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
+    a, s = _ols_affine(x, u)
+    return [_arr(a, s)]
 
 
-# --- Linear-limit parameterizations ------------------------------------------------------
-# Exponential, Log and Sqrt are written as  u = a + s * g_b(x)  with g_b(x) -> x as b -> 0,
-# so each family contains the straight line as its limit (a real nesting; E-007 C2). With
-# b fixed the model is linear in (a, s), so starts come from least squares on a grid of b.
-
-
-def _g_exp(x: FloatArray, k: float) -> FloatArray:
-    return -np.expm1(-k * x) / k
+# --- Plain + log x: a + s * ln(1 + b x) / b ---------------------------------------------
 
 
 def _g_log(x: FloatArray, b: float) -> FloatArray:
+    if b <= 1e-9:
+        return x
     return np.log1p(b * x) / b
 
 
-def _g_sqrt(x: FloatArray, b: float) -> FloatArray:
-    return 2.0 * (np.sqrt(np.maximum(1.0 + b * x, 0.0)) - 1.0) / b
+def _plain_log_x(x: FloatArray, p: FloatArray) -> FloatArray:
+    return p[0] + p[1] * _g_log(x, max(float(p[2]), 1e-9))
 
 
-def _curved(g: Callable[[FloatArray, float], FloatArray]) -> EvalFn:
-    def evaluate(x: FloatArray, p: FloatArray) -> FloatArray:
-        return p[0] + p[1] * g(x, max(float(p[2]), 1e-9))
-
-    return evaluate
-
-
-def _curved_starts(
-    g: Callable[[FloatArray, float], FloatArray], grid: tuple[float, ...]
-) -> StartFn:
-    def starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
-        out = []
-        for b in grid:
-            basis = np.column_stack([np.ones_like(x), g(x, b)])
-            coef, *_ = np.linalg.lstsq(basis, u, rcond=None)
-            out.append(_arr(float(coef[0]), float(coef[1]), b))
-        return out
-
-    return starts
+def _plain_log_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
+    out: list[FloatArray] = []
+    for b in (1e-3, 3.0, 30.0, 300.0):
+        a, s = _ols_affine(_g_log(x, b), u)
+        out.append(_arr(a, s, b))
+    return out
 
 
-_exponential = _curved(_g_exp)
-_exponential_starts = _curved_starts(_g_exp, (1e-3, 1.0, 4.0, 15.0))
-_log = _curved(_g_log)
-_log_starts = _curved_starts(_g_log, (1e-3, 3.0, 30.0, 300.0))
-_sqrt = _curved(_g_sqrt)
-_sqrt_starts = _curved_starts(_g_sqrt, (1e-3, 3.0, 50.0, 1e3, 3e4))
+# --- Log-Height + x (1 component): a + s * (1 - exp(-k x)) / k --------------------------
 
 
-# --- Two-exponential linear compartment family -----------------------------------------
-# u = P exp(-ks x) + s * N exp(-(ks + dk) x), P, N >= 0.
-# s = +1: BiExponential (both terms clear). s = -1: Bateman Pulse (fast term subtracts).
-# Both are solutions of the same linear 2-compartment system (evidence log E-004 C2).
+def _g_exp(x: FloatArray, k: float) -> FloatArray:
+    if k <= 1e-9:
+        return x
+    return -np.expm1(-k * x) / k
+
+
+def _log_height_x(x: FloatArray, p: FloatArray) -> FloatArray:
+    return p[0] + p[1] * _g_exp(x, max(float(p[2]), 1e-9))
+
+
+def _log_height_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
+    out: list[FloatArray] = []
+    for k in (1e-3, 1.0, 4.0, 15.0):
+        a, s = _ols_affine(_g_exp(x, k), u)
+        out.append(_arr(a, s, k))
+    return out
+
+
+# --- Log-Height + log x (shifted power): a + s * ((1 + b x)^p - 1) / (b p) --------------
+# Smoothly contains Plain+x (b -> 0 or p = 1), Plain+log x (p -> 0), Sqrt (p = 0.5),
+# and Reciprocal/hyperbola (p = -1) in one crop-invariant analytic basis.
+
+
+def _g_power(x: FloatArray, b: float, power: float) -> FloatArray:
+    if b <= 1e-9:
+        return x
+    log_term = np.log1p(b * x)
+    if abs(power) < 1e-6:
+        return log_term / b
+    return np.expm1(np.clip(power * log_term, -40.0, 40.0)) / (b * power)
+
+
+def _log_height_log_x(x: FloatArray, p: FloatArray) -> FloatArray:
+    return p[0] + p[1] * _g_power(x, max(float(p[2]), 1e-9), float(p[3]))
+
+
+def _log_height_log_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
+    out: list[FloatArray] = []
+    for b in (1.0, 20.0, 500.0, 1e4):
+        for power in (-0.75, 0.25, 0.5, 0.75):
+            a, s = _ols_affine(_g_power(x, b, power), u)
+            out.append(_arr(a, s, b, power))
+    return out
+
+
+# --- Log-Height + x (2 components, sign +1 or -1): P exp(-ks x) + sign * N exp(-(ks+dk) x)
 
 
 def _two_exp(sign: float) -> EvalFn:
     def evaluate(x: FloatArray, p: FloatArray) -> FloatArray:
-        ks, dk = p[2], p[3]
+        ks, dk = float(p[2]), float(p[3])
         return p[0] * np.exp(-ks * x) + sign * p[1] * np.exp(-(ks + dk) * x)
 
     return evaluate
 
 
-def _biexp_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
-    first, last, _, hi = _ends(x, u)
-    slow = max(last, 1e-3)
-    fast = max(first - slow, 1e-3)
-    return [_arr(slow, fast, ks, dk) for ks in (0.5, 2.0) for dk in (5.0, 25.0)]
+def _two_exp_starts(sign: float, ks_grid: tuple[float, ...], dk_grid: tuple[float, ...]) -> StartFn:
+    def starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
+        out: list[FloatArray] = []
+        hi = max(float(np.max(u)), 1e-3)
+        for ks in ks_grid:
+            e_slow = np.exp(-ks * x)
+            for dk in dk_grid:
+                e_fast = sign * np.exp(-(ks + dk) * x)
+                coef, *_ = np.linalg.lstsq(np.column_stack([e_slow, e_fast]), u, rcond=None)
+                p_amp = max(float(coef[0]), 1e-3)
+                n_amp = max(float(coef[1]), 1e-3)
+                if p_amp > 40.0 * hi or n_amp > 40.0 * hi:
+                    p_amp = n_amp = max(hi, 1e-3)
+                out.append(_arr(p_amp, n_amp, ks, dk))
+        return out
+
+    return starts
 
 
-def _pulse_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
-    _, _, _, hi = _ends(x, u)
-    amp = max(2.0 * hi, 1e-3)
-    return [_arr(amp, amp, ks, dk) for ks in (0.5, 2.0, 6.0) for dk in (3.0, 15.0)]
+_biexp_starts = _two_exp_starts(+1.0, (0.5, 2.0), (5.0, 25.0))
+_pulse_starts = _two_exp_starts(-1.0, (0.5, 2.0, 6.0), (3.0, 15.0))
 
 
-# --- Michaelis-Menten via Wright omega --------------------------------------------------
-# Clearance: u = K * omega(ln(y0/K) + (y0 - V x)/K)  solves u' = -V u / (K + u), u(0) = y0.
-# Uptake:    u = c + y0 - K * omega(ln(y0/K) + (y0 - V x)/K)  (product of the clearance).
+# --- Logit + x (symmetric switch): a + s / (1 + exp(-r (x - m))) ------------------------
 
 
-def _mm_core(x: FloatArray, y0: float, v: float, k: float) -> FloatArray:
-    z = np.log(y0 / k) + (y0 - v * x) / k
-    return k * np.real(wrightomega(z))
+def _g_logit(x: FloatArray, r: float, m: float) -> FloatArray:
+    z = np.clip(r * (x - m), -60.0, 60.0)
+    return 1.0 / (1.0 + np.exp(-z))
 
 
-def _mm_clear(x: FloatArray, p: FloatArray) -> FloatArray:
-    return _mm_core(x, p[0], p[1], p[2])
+def _logit_x(x: FloatArray, p: FloatArray) -> FloatArray:
+    return p[0] + p[1] * _g_logit(x, float(p[2]), float(p[3]))
 
 
-def _mm_uptake(x: FloatArray, p: FloatArray) -> FloatArray:
-    return p[0] + p[1] - _mm_core(x, p[1], p[2], p[3])
+def _logit_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
+    out: list[FloatArray] = []
+    for r in (6.0, 18.0):
+        for m in (0.25, 0.5, 0.75):
+            a, s = _ols_affine(_g_logit(x, r, m), u)
+            out.append(_arr(a, s, r, m))
+    return out
 
 
-def _mm_clear_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
-    first, last, _, _ = _ends(x, u)
-    y0 = max(first, 1e-2)
-    drop = max(first - last, 1e-2)
-    return [_arr(y0, drop * f, k) for f in (1.0, 2.0) for k in (0.05, 0.3, 1.0)]
+# --- Logit + log x (log-logistic / skewed switch): a + s / (1 + ((m+c)/(x+c))^n) --------
+# Crop-invariant shifted Hill / log-logistic function; reduces to Logit+x as c -> inf.
 
 
-def _mm_uptake_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
-    first, last, _, _ = _ends(x, u)
-    rise = max(last - first, 1e-2)
-    return [_arr(first, rise * 1.2, rise * f, k) for f in (1.0, 2.0) for k in (0.05, 0.3, 1.0)]
+def _g_log_logit(x: FloatArray, n: float, m: float, c: float) -> FloatArray:
+    xs = np.maximum(x + c, 1e-12)
+    ms = max(m + c, 1e-12)
+    z = np.clip(n * np.log(xs / ms), -60.0, 60.0)
+    return 1.0 / (1.0 + np.exp(-z))
 
 
-# --- Logistic (signed amplitude covers the inverted variant) ----------------------------
+def _logit_log_x(x: FloatArray, p: FloatArray) -> FloatArray:
+    return p[0] + p[1] * _g_log_logit(x, float(p[2]), float(p[3]), float(p[4]))
 
 
-def _logistic(x: FloatArray, p: FloatArray) -> FloatArray:
-    return p[0] + p[1] / (1.0 + np.exp(-p[2] * (x - p[3])))
-
-
-def _sigmoid_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
-    first, last, _, _ = _ends(x, u)
-    amp = last - first
-    if abs(amp) < 1e-3:
-        amp = 1e-3
-    return [_arr(first, amp, r, m) for r in (6.0, 18.0) for m in (0.25, 0.5, 0.75)]
-
-
-# --- Hill switch ODE: u' = kb + V u^n / (K^n + u^n) - d u, u(0) = u0 ---------------------
-
-
-def _hill(x: FloatArray, p: FloatArray) -> FloatArray:
-    u0, kb, v, k, n, d = (float(val) for val in p)
-    kn = k**n
-
-    def rhs(_t: float, s: FloatArray) -> FloatArray:
-        uu = max(float(s[0]), 0.0)
-        un = uu**n
-        return np.array([kb + v * un / (kn + un) - d * uu])
-
-    # solve_ivp needs strictly increasing t_eval; replicates repeat x, so solve on unique x.
-    xs, inverse = np.unique(np.clip(x, 0.0, None), return_inverse=True)
-    t_end = max(float(xs[-1]), 1e-9)
-    sol = solve_ivp(
-        rhs,
-        (0.0, t_end),
-        [u0],
-        t_eval=xs,
-        method="LSODA",
-        rtol=1e-6,
-        atol=1e-9,
-    )
-    if not sol.success or sol.y.shape[1] != xs.size:
-        return np.full_like(x, 1e6)
-    return sol.y[0][inverse]
-
-
-def _hill_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
-    first, last, _, hi = _ends(x, u)
-    top = max(hi, 1e-2)
-    # basal production kb = frac * d * K keeps the switch below threshold until it fires
-    return [
-        _arr(max(first, 0.0), frac * d * 0.35 * top, d * top, 0.35 * top, n, d)
-        for d in (4.0, 8.0)
-        for n in (2.5, 5.0)
-        for frac in (0.3, 0.7)
-    ]
-
-
-# --- Damped wave: c + A exp(-z x) cos(w x + phi) ------------------------------------------
-
-
-def _wave(x: FloatArray, p: FloatArray) -> FloatArray:
-    return p[0] + p[1] * np.exp(-p[2] * x) * np.cos(p[3] * x + p[4])
-
-
-def _wave_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
-    _, last, lo, hi = _ends(x, u)
-    amp = max(0.5 * (hi - lo), 1e-3)
-    return [
-        _arr(last, amp, 1.0, 2.0 * np.pi * cyc, phi)
-        for cyc in (0.75, 1.5, 2.5, 3.5)
-        for phi in (0.0, 0.5 * np.pi, np.pi, -0.5 * np.pi)
-    ]
+def _logit_log_x_starts(x: FloatArray, u: FloatArray) -> list[FloatArray]:
+    out: list[FloatArray] = []
+    for n in (2.0, 5.0, 12.0):
+        for m in (0.25, 0.5, 0.75):
+            for c in (0.0, 0.25):
+                a, s = _ols_affine(_g_log_logit(x, n, m, c), u)
+                out.append(_arr(a, s, n, m, c))
+    return out
 
 
 _INF = 1e3
 
-# Rivals that contain the target as a special or limiting case. For these pairs the AICc
-# margin of the simpler target is capped near 2 when the extra parameter is uninformative
-# (Arnold 2010), so the labeler uses parsimony: the target passes against a nesting rival
-# when its margin is >= 0 rather than >= delta (evidence log E-007 C2).
-NESTED_IN: dict[ShapeType, frozenset[ShapeType]] = {
-    ShapeType.LINEAR: frozenset({ShapeType.EXPONENTIAL, ShapeType.LOG, ShapeType.SQRT}),
-    ShapeType.EXPONENTIAL: frozenset({ShapeType.MICHAELIS_MENTEN, ShapeType.BIEXPONENTIAL}),
+# Exact nesting partial order: target -> richer rivals that contain target as a boundary limit.
+# For these pairs the simpler target passes by parsimony when its AICc margin is >= 0.
+NESTED_IN: dict[RuneSpec, frozenset[RuneSpec]] = {
+    PLAIN_X: frozenset({PLAIN_LOG_X, LOG_HEIGHT_X, LOG_HEIGHT_LOG_X}),
+    PLAIN_LOG_X: frozenset({LOG_HEIGHT_LOG_X}),
+    LOG_HEIGHT_X: frozenset({LOG_HEIGHT_LOG_X, LOG_HEIGHT_X2_POS, LOG_HEIGHT_X2_NEG}),
+    LOGIT_X: frozenset({LOGIT_LOG_X}),
 }
 
-FAMILIES: dict[ShapeType, tuple[Form, ...]] = {
-    ShapeType.LINEAR: (
-        Form("line", _linear, _arr(-_INF, -_INF), _arr(_INF, _INF), _linear_starts),
-    ),
-    ShapeType.EXPONENTIAL: (
+FAMILIES: dict[RuneSpec, tuple[Form, ...]] = {
+    PLAIN_X: (Form("plain", _plain_x, _arr(-_INF, -_INF), _arr(_INF, _INF), _plain_x_starts),),
+    PLAIN_LOG_X: (
         Form(
-            "exp",
-            _exponential,
-            _arr(-5.0, -1e3, 1e-6),
-            _arr(5.0, 1e3, 150.0),
-            _exponential_starts,
+            "plain-log-x",
+            _plain_log_x,
+            _arr(-5.0, -1e4, 1e-6),
+            _arr(5.0, 1e4, 1e4),
+            _plain_log_x_starts,
         ),
     ),
-    ShapeType.BIEXPONENTIAL: (
+    LOG_HEIGHT_X: (
         Form(
-            "biexp",
+            "log-height",
+            _log_height_x,
+            _arr(-5.0, -1e3, 1e-6),
+            _arr(5.0, 1e3, 150.0),
+            _log_height_x_starts,
+        ),
+    ),
+    LOG_HEIGHT_LOG_X: (
+        Form(
+            "log-height-log-x",
+            _log_height_log_x,
+            _arr(-5.0, -1e4, 1e-6, -1.5),
+            _arr(5.0, 1e4, 1e5, 0.95),
+            _log_height_log_x_starts,
+        ),
+    ),
+    LOG_HEIGHT_X2_POS: (
+        Form(
+            "log-height-2-pos",
             _two_exp(+1.0),
             _arr(0.0, 0.0, 0.0, 0.2),
             _arr(10.0, 10.0, 60.0, 400.0),
             _biexp_starts,
         ),
     ),
-    ShapeType.PULSE: (
+    LOG_HEIGHT_X2_NEG: (
         Form(
-            "bateman",
+            "log-height-2-neg",
             _two_exp(-1.0),
             _arr(0.0, 0.0, 0.0, 0.2),
             _arr(50.0, 50.0, 60.0, 400.0),
             _pulse_starts,
         ),
     ),
-    ShapeType.MICHAELIS_MENTEN: (
+    LOGIT_X: (
         Form(
-            "mm-clearance",
-            _mm_clear,
-            _arr(1e-3, 1e-3, 1e-3),
-            _arr(10.0, 200.0, 10.0),
-            _mm_clear_starts,
-        ),
-        Form(
-            "mm-uptake",
-            _mm_uptake,
-            _arr(-2.0, 1e-3, 1e-3, 1e-3),
-            _arr(3.0, 10.0, 200.0, 10.0),
-            _mm_uptake_starts,
-        ),
-    ),
-    ShapeType.LOGISTIC: (
-        Form(
-            "logistic",
-            _logistic,
+            "logit",
+            _logit_x,
             _arr(-5.0, -10.0, 0.5, -1.5),
             _arr(5.0, 10.0, 300.0, 2.5),
-            _sigmoid_starts,
+            _logit_x_starts,
         ),
     ),
-    ShapeType.HILL: (
+    LOGIT_LOG_X: (
         Form(
-            "hill-ode",
-            _hill,
-            _arr(0.0, 0.0, 0.0, 1e-3, 1.0, 0.05),
-            _arr(5.0, 200.0, 500.0, 5.0, 10.0, 200.0),
-            _hill_starts,
-            expensive=True,
-        ),
-    ),
-    ShapeType.SQRT: (
-        Form(
-            "sqrt",
-            _sqrt,
-            _arr(-5.0, 0.0, 1e-6),
-            _arr(5.0, 1e4, 1e6),
-            _sqrt_starts,
-        ),
-    ),
-    ShapeType.LOG: (
-        Form(
-            "elovich",
-            _log,
-            _arr(-5.0, 0.0, 1e-6),
-            _arr(5.0, 1e4, 1e4),
-            _log_starts,
-        ),
-    ),
-    ShapeType.DAMPED_WAVE: (
-        Form(
-            "damped-cos",
-            _wave,
-            _arr(-5.0, 0.0, 0.0, 0.5, -2.0 * np.pi),
-            _arr(5.0, 10.0, 60.0, 80.0, 2.0 * np.pi),
-            _wave_starts,
+            "logit-log-x",
+            _logit_log_x,
+            _arr(-5.0, -10.0, 1.0, 0.02, 0.0),
+            _arr(5.0, 10.0, 30.0, 2.0, 5.0),
+            _logit_log_x_starts,
         ),
     ),
 }

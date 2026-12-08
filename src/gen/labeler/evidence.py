@@ -1,4 +1,4 @@
-"""Where the evidence for a Type lives: deviation from the best-fitting rival (T-optimality).
+"""Where the evidence for a rune lives: deviation from the best-fitting rival (T-optimality).
 
 Atkinson & Fedorov (1975) measure how well a design (a set of sampling times) separates a
 true model from a rival by the squared deviation between the true curve and the rival's
@@ -27,11 +27,11 @@ from src.gen.labeler.families import FAMILIES
 from src.gen.labeler.label import (
     WindowLabel,
     candidate_windows,
-    fit_type,
+    fit_rune,
     verdict_from_margins,
 )
 from src.gen.recipes import CONFUSABLE_NEIGHBORS
-from src.gen.types import ShapeType
+from src.gen.types import RUNE_TO_ALIAS, RuneSpec, ShapeType, resolve_rune
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,11 +41,16 @@ class ExpectedWindow:
     tau_start: float
     tau_end: float
     n_obs: int
-    target: ShapeType
-    margins: dict[ShapeType, float]
+    target_rune: RuneSpec
+    margins: dict[RuneSpec, float]
+
+    @property
+    def target(self) -> ShapeType:
+        """Legacy ShapeType alias for target_rune."""
+        return RUNE_TO_ALIAS[self.target_rune]
 
     def label(self, delta: float = 4.0) -> WindowLabel:
-        return verdict_from_margins(self.target, self.margins, delta)
+        return verdict_from_margins(self.target_rune, self.margins, delta)
 
     @property
     def width(self) -> float:
@@ -56,8 +61,8 @@ class ExpectedWindow:
         return min(self.margins.values()) if self.margins else float("inf")
 
 
-def _min_params(shape_type: ShapeType) -> int:
-    return min(form.n_params for form in FAMILIES[shape_type])
+def _min_params(rune: RuneSpec) -> int:
+    return min(form.n_params for form in FAMILIES[rune])
 
 
 def _expected_aicc(rss_sigma2: float, n: int, k_model: int) -> float:
@@ -71,16 +76,17 @@ def _expected_aicc(rss_sigma2: float, n: int, k_model: int) -> float:
 def rival_deviation(
     tau_dense: FloatArray,
     u_true: FloatArray,
-    rival: ShapeType,
+    rival: RuneSpec | ShapeType | str,
     tau_start: float = 0.0,
     tau_end: float = 1.0,
 ) -> FloatArray:
     """Return f_true - f_rival* on tau_dense, with the rival fit to the true curve in window."""
+    rival_rune = resolve_rune(rival)
     span = max(tau_end - tau_start, 1e-9)
     mask = (tau_dense >= tau_start - 1e-12) & (tau_dense <= tau_end + 1e-12)
     x = (tau_dense[mask] - tau_start) / span
-    fit = fit_type(rival, x, u_true[mask], var_floor=1e-12)
-    form = next(f for f in FAMILIES[rival] if f.name == fit.form)
+    fit = fit_rune(rival_rune, x, u_true[mask], var_floor=1e-12)
+    form = next(f for f in FAMILIES[rival_rune] if f.name == fit.form)
     out = np.full_like(tau_dense, np.nan)
     out[mask] = u_true[mask] - form.evaluate(x, fit.params)
     return out
@@ -90,13 +96,13 @@ def expected_window(
     tau_dense: FloatArray,
     u_true: FloatArray,
     tau_dots: FloatArray,
-    target: ShapeType,
+    target: RuneSpec | ShapeType | str,
     tau_start: float,
     tau_end: float,
     *,
     noise: float,
-    neighbors: Sequence[ShapeType] | None = None,
-    warm: dict[ShapeType, dict[str, FloatArray]] | None = None,
+    neighbors: Sequence[RuneSpec | ShapeType | str] | None = None,
+    warm: dict[RuneSpec, dict[str, FloatArray]] | None = None,
 ) -> ExpectedWindow:
     """Expected AICc margin of target over each rival on this window's dots (noise-free).
 
@@ -105,25 +111,28 @@ def expected_window(
     Fits use global tau, valid for crops of autonomous solutions (E-001 C1), so parameters
     from a neighboring window are a good warm start. ``warm`` is updated in place.
     """
-    rivals = tuple(neighbors) if neighbors is not None else CONFUSABLE_NEIGHBORS[target]
+    target_rune = resolve_rune(target)
+    rivals = (
+        tuple(resolve_rune(r) for r in neighbors)
+        if neighbors is not None
+        else CONFUSABLE_NEIGHBORS[target_rune]
+    )
     in_win = (tau_dots >= tau_start - 1e-12) & (tau_dots <= tau_end + 1e-12)
     x = tau_dots[in_win]
     y = np.interp(x, tau_dense, u_true)
     n = int(x.size)
     sigma2 = max(noise * noise, 1e-10)
-    k_t = _min_params(target)
-    # The target family may not contain the truth exactly (e.g. a Lotka-Volterra wave vs the
-    # damped-cosine form), so the target pays its own misfit D_T like any rival does.
+    k_t = _min_params(target_rune)
     d_t = 0.0
     if n - (k_t + 1) - 1 > 0:
-        t_fit = fit_type(
-            target, x, y, var_floor=1e-14, warm=None if warm is None else warm.get(target)
+        t_fit = fit_rune(
+            target_rune, x, y, var_floor=1e-14, warm=None if warm is None else warm.get(target_rune)
         )
         if warm is not None:
-            warm.setdefault(target, {})[t_fit.form] = t_fit.params
+            warm.setdefault(target_rune, {})[t_fit.form] = t_fit.params
         d_t = float(t_fit.rss / sigma2)
     aicc_t = _expected_aicc(max(n - k_t, 1) + d_t, n, k_t)
-    margins: dict[ShapeType, float] = {}
+    margins: dict[RuneSpec, float] = {}
     for rival in rivals:
         k_r = _min_params(rival)
         if n - (k_r + 1) - 1 <= 0 or not np.isfinite(aicc_t):
@@ -131,25 +140,25 @@ def expected_window(
             # (same strict rule as label_window: rival-not-evaluable -> not a TYPE box).
             margins[rival] = float("-inf")
             continue
-        fit = fit_type(rival, x, y, var_floor=1e-14, warm=None if warm is None else warm.get(rival))
+        fit = fit_rune(rival, x, y, var_floor=1e-14, warm=None if warm is None else warm.get(rival))
         if warm is not None:
             warm.setdefault(rival, {})[fit.form] = fit.params
         d_sum = float(fit.rss / sigma2)
         aicc_r = _expected_aicc(max(n - k_r, 1) + d_sum, n, k_r)
         margins[rival] = aicc_r - aicc_t
-    return ExpectedWindow(tau_start, tau_end, n, target, margins)
+    return ExpectedWindow(tau_start, tau_end, n, target_rune, margins)
 
 
 def evidence_box(
     tau_dense: FloatArray,
     u_true: FloatArray,
     tau_dots: FloatArray,
-    target: ShapeType,
+    target: RuneSpec | ShapeType | str,
     *,
     noise: float,
     delta: float = 4.0,
     min_dots: int = 5,
-    neighbors: Sequence[ShapeType] | None = None,
+    neighbors: Sequence[RuneSpec | ShapeType | str] | None = None,
 ) -> tuple[ExpectedWindow | None, list[ExpectedWindow]]:
     """Smallest window whose expected margin beats every rival by delta; plus all windows."""
     wins = [
@@ -172,12 +181,12 @@ def minimal_evidence_window(
     tau_dense: FloatArray,
     u_true: FloatArray,
     dots: FloatArray,
-    target: ShapeType,
+    target: RuneSpec | ShapeType | str,
     *,
     noise: float,
     delta: float = 4.0,
     min_dots: int = 5,
-    neighbors: Sequence[ShapeType] | None = None,
+    neighbors: Sequence[RuneSpec | ShapeType | str] | None = None,
 ) -> tuple[ExpectedWindow | None, tuple[int, int] | None]:
     """Pruned search for the narrowest window with expected margin >= delta.
 
@@ -186,7 +195,7 @@ def minimal_evidence_window(
     """
     best: ExpectedWindow | None = None
     best_ij: tuple[int, int] | None = None
-    warm: dict[ShapeType, dict[str, FloatArray]] = {}
+    warm: dict[RuneSpec, dict[str, FloatArray]] = {}
     for i in range(dots.size - min_dots + 1):
         for j in range(i + min_dots - 1, dots.size):
             lo, hi = window_edges(dots, i, j)
