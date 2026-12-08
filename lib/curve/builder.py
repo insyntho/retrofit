@@ -69,8 +69,11 @@ PARAMETER_GLOSSARY: dict[str, str] = {
     "swing-y": (
         "Bottom view (gondola): vertical cabin deflection driven at unit speed by tangent."
     ),
-    "ruler": "0th-derivative orthogonal Total-Least-Squares straight-ruler deviation along s "
-    "and the feature segments where it exceeds the unit-arena 45-degree arch cut.",
+    "polyline": "Step 2: straight-line linkage through the raw normalized dots (tau, u).",
+    "ruler": "Step 5 (pulled-taut string): 0th-derivative orthogonal Total-Least-Squares "
+    "straight-ruler deviation (variable felt-tip stroke width) along s and the feature segments "
+    "where it exceeds the unit-arena 45-degree arch cut.",
+    "stroke-width": "Alias for ruler: variable felt-tip stroke width along the pulled-taut string.",
     "phase": "Phase portrait trajectory (height, slope) eliminating explicit time.",
     "phase-area": "Signed loop area enclosed in phase space (zero for 1-state autonomous ODEs).",
     "log-curve": "Log-space trajectory (time, ln(height)) straightening exponentials.",

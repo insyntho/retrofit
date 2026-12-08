@@ -105,8 +105,30 @@ class CandidateFit:
 
 
 @dataclass(frozen=True, slots=True)
+class Stage1Result:
+    """Stage I (Retrofit) output: Dots -> Polyline -> Spline -> Ride -> Pull Taut -> Shape."""
+
+    status: str
+    curve: Any  # Curve (avoids circular import with lib.curve.builder)
+    string_shape: Any  # StringShape from lib.runes
+    box_predictions: tuple[BoxPrediction, ...]
+    ranked_objects: tuple[str, ...]
+    contenders: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Stage2Result:
+    """Stage II (Retrofit-independent) output: pure ODE parameter optimization & verification."""
+
+    status: str
+    candidates: tuple[CandidateFit, ...]
+    next_sample_t: float | None
+    next_sample_reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class DiscoveryResult:
-    """End-to-end discovery output: String shape (Runes), optional MoE, and fitted ODEs."""
+    """Combined Stage I + Stage II discovery output."""
 
     status: str
     curve: Any  # Curve (avoids circular import with lib.curve.builder)

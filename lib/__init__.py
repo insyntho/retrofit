@@ -9,9 +9,11 @@ from lib.types import (
     CandidateFit,
     DiscoveryResult,
     ScaleTransform,
+    Stage1Result,
+    Stage2Result,
     TraceData,
 )
-from lib.verify import discover
+from lib.verify import discover, stage1_read_shape, stage2_fit_parameters
 
 __all__ = [
     "BoxPrediction",
@@ -23,6 +25,8 @@ __all__ = [
     "Rune",
     "RuneCombo",
     "ScaleTransform",
+    "Stage1Result",
+    "Stage2Result",
     "StringShape",
     "TraceData",
     "build_curve",
@@ -31,4 +35,6 @@ __all__ = [
     "discover",
     "load_csv_trace",
     "read_string_shape",
+    "stage1_read_shape",
+    "stage2_fit_parameters",
 ]

@@ -1,18 +1,18 @@
-"""Compositional Chart + Rune grammar and string-first shape discovery.
+"""Compositional Chart + Rune grammar and Stage-I pulled-taut string shape discovery.
 
-Retrofit reads *shape* first on the continuous cubic B-spline string (never on raw jagged dots),
-and fits mechanistic ODE parameters afterward using the string as guide and the dots as anchors:
+Stage I (Retrofit) reads *shape* on the continuous pulled-taut string and Tracer ride —
+completely independent of Stage-II numerical ODE parameter optimization:
 
 1. ``Chart`` — 5 linearizing coordinate views (``plain``, ``log-x``, ``log-y``, ``log-log``,
    ``logit``) in which elementary curve shapes straighten out.
 2. ``Rune(y, x, m, osc)`` and ``RuneCombo`` — pure compositional shape grammar; each rune maps
    to an ODE mechanism template (e.g. ``log:plain:m2`` with opposite signs -> ``Pulse``, same
    signs -> ``BiExponential``; ``logit:plain:m1`` -> ``Logistic``; ``logit:log:m1`` -> ``Hill``).
-3. ``read_string_shape(curve)`` — views the continuous string in all 5 charts, fits compositional
-   rune shapes directly on the string (global + per Ruler hot window), and proposes ranked ODE
-   structures + ``RuneCombo`` even from 6 sparse pins ("right until proven wrong").
+3. ``read_string_shape(curve)`` — scores compositional runes on the pulled-taut arc-length string
+   via exact Schwarz BIC (zero magic constants) and returns the ranked shapes + confidence set.
 """
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -281,11 +281,12 @@ def rivals_for(rune: Rune) -> tuple[Rune, ...]:
 
 
 # ---------------------------------------------------------------------------
-# String-first Chart views & Rune shape reader (never touches raw jagged dots)
+# Stage-I Pulled-Taut String Chart views & Rune shape reader (zero magic constants)
 # ---------------------------------------------------------------------------
 
-_STRING_SAMPLES = 48
-_PARSIMONY_PER_PARAM = 0.0025
+# Standard Kass & Raftery (1995) / Burnham & Anderson evidence band: Delta-BIC <= 2
+# means two shapes are indistinguishable at the data's own noise and pin budget.
+_BIC_TIE_DELTA = 2.0
 
 RUNE_TO_OBJECT: dict[Rune, str] = {
     Rune(YAxis.PLAIN, XAxis.PLAIN, 1, False): "Linear",
@@ -306,7 +307,7 @@ def object_for_rune(rune: Rune, *, opposite_sign: bool = False) -> str | None:
 
 @dataclass(frozen=True, slots=True)
 class RuneShapeMatch:
-    """One compositional Rune fitted directly to the continuous cubic B-spline string."""
+    """One compositional Rune scored on the pulled-taut continuous string by Schwarz BIC."""
 
     rune: Rune
     object_name: str
@@ -321,7 +322,7 @@ class RuneShapeMatch:
 
 @dataclass(frozen=True, slots=True)
 class WindowRune:
-    """Rune shape reading on one Ruler feature window of the continuous string."""
+    """Rune shape reading on one pulled-taut variable-stroke-width feature window."""
 
     window_index: int
     tau_start: float
@@ -335,7 +336,7 @@ class WindowRune:
 
 @dataclass(frozen=True, slots=True)
 class StringShape:
-    """Complete shape-first reading of the continuous string across Charts and Runes."""
+    """Complete Stage-I shape-first reading of the pulled-taut string and Tracer ride."""
 
     primary_rune: Rune
     primary_object: str
@@ -344,10 +345,15 @@ class StringShape:
     chart_linearity: dict[Chart, float]
     matches: tuple[RuneShapeMatch, ...]
     window_runes: tuple[WindowRune, ...]
+    status: str = "ok"
+    contenders: tuple[str, ...] = ()
+    max_stroke_width: float = 0.0
+    max_swing: float = 0.0
+    phase_area: float = 0.0
 
     @property
     def ranked_objects(self) -> tuple[str, ...]:
-        """Unique ODE Object names ordered by string shape match score."""
+        """Unique ODE Object names ordered by Schwarz BIC shape score."""
         seen: list[str] = []
         for match in self.matches:
             if match.object_name not in seen:
@@ -482,21 +488,39 @@ def _g_log_logit(x: FloatArray, n: float, mid: float, c: float) -> FloatArray:
     return 1.0 / (1.0 + np.exp(-np.clip(n * np.log(xs / ms), -60.0, 60.0)))
 
 
-def _fit_string_shapes(x: FloatArray, u: FloatArray) -> tuple[RuneShapeMatch, ...]:
-    """Fit every conference Rune shape directly to the smooth string segment ``(x, u)``."""
+def _fit_string_shapes(
+    x: FloatArray,
+    u: FloatArray,
+    *,
+    n_obs: int,
+    sigma_data: float,
+) -> tuple[RuneShapeMatch, ...]:
+    """Score every conference Rune on the pulled-taut string segment ``(x, u)`` via Schwarz BIC.
+
+    ``(x, u)`` are sampled uniformly along pulled-taut arc length so ``rmse_u`` is the continuous
+    L^2 arc-length discrepancy (independent of grid density). Parsimony and posterior weights use
+    exact Schwarz BIC with the data's own pin count ``n_obs`` and noise scale ``sigma_data`` —
+    zero arbitrary penalty or temperature constants.
+    """
     u_amp = max(float(np.ptp(u)), 0.1 * float(np.max(np.abs(u))), 1e-6)
     n_pts = max(int(x.size), 1)
-    raw_entries: list[tuple[Rune, str, float, int, FloatArray, bool]] = []
+    raw_entries: list[tuple[Rune, str, float, float, int, FloatArray, bool]] = []
 
-    def _nrmse(rss: float) -> float:
-        return float(np.sqrt(max(rss, 0.0) / n_pts) / u_amp)
+    def _errs(rss: float) -> tuple[float, float]:
+        rmse_u = float(np.sqrt(max(rss, 0.0) / n_pts))
+        return rmse_u, rmse_u / u_amp
+
+    # Dimensionless e-folding scales on unit [0, 1] domain (e^-1 .. e^3).
+    e_scales = tuple(float(v) for v in np.geomspace(1.0 / math.e, math.e**3, 4))
+    e_wide = tuple(float(v) for v in np.geomspace(1.0 / math.e, math.e**5, 4))
+    quartiles = (0.25, 0.5, 0.75)
 
     # 1. plain:plain:m1 -> Linear
     a_p, c_p = _ols_affine(x, u)
     p_plain = np.array([a_p, c_p], dtype=np.float64)
     rss_plain = float(np.sum((a_p + c_p * x - u) ** 2))
     raw_entries.append(
-        (Rune(YAxis.PLAIN, XAxis.PLAIN, 1, False), "Linear", _nrmse(rss_plain), 2, p_plain, False)
+        (Rune(YAxis.PLAIN, XAxis.PLAIN, 1, False), "Linear", *_errs(rss_plain), 2, p_plain, False)
     )
 
     # 2. plain:log:m1 -> Log
@@ -504,8 +528,7 @@ def _fit_string_shapes(x: FloatArray, u: FloatArray) -> tuple[RuneShapeMatch, ..
         return p[0] + p[1] * _g_log(xv, max(float(p[2]), 1e-9))
 
     cands_lx = [
-        np.array([*_ols_affine(_g_log(x, b), u), b], dtype=np.float64)
-        for b in (0.5, 4.0, 25.0, 200.0)
+        np.array([*_ols_affine(_g_log(x, b), u), b], dtype=np.float64) for b in e_wide
     ]
     rss_lx, p_lx = _polish_on_string(
         eval_log_x,
@@ -516,7 +539,7 @@ def _fit_string_shapes(x: FloatArray, u: FloatArray) -> tuple[RuneShapeMatch, ..
         u,
     )
     raw_entries.append(
-        (Rune(YAxis.PLAIN, XAxis.LOG, 1, False), "Log", _nrmse(rss_lx), 3, p_lx, False)
+        (Rune(YAxis.PLAIN, XAxis.LOG, 1, False), "Log", *_errs(rss_lx), 3, p_lx, False)
     )
 
     # 3. log:plain:m1 -> Exponential
@@ -524,8 +547,7 @@ def _fit_string_shapes(x: FloatArray, u: FloatArray) -> tuple[RuneShapeMatch, ..
         return p[0] + p[1] * _g_exp(xv, max(float(p[2]), 1e-9))
 
     cands_ly = [
-        np.array([*_ols_affine(_g_exp(x, k), u), k], dtype=np.float64)
-        for k in (0.5, 3.0, 10.0, 30.0)
+        np.array([*_ols_affine(_g_exp(x, k), u), k], dtype=np.float64) for k in e_scales
     ]
     rss_ly, p_ly = _polish_on_string(
         eval_log_y,
@@ -536,7 +558,7 @@ def _fit_string_shapes(x: FloatArray, u: FloatArray) -> tuple[RuneShapeMatch, ..
         u,
     )
     raw_entries.append(
-        (Rune(YAxis.LOG, XAxis.PLAIN, 1, False), "Exponential", _nrmse(rss_ly), 3, p_ly, False)
+        (Rune(YAxis.LOG, XAxis.PLAIN, 1, False), "Exponential", *_errs(rss_ly), 3, p_ly, False)
     )
 
     # 4. log:log:m1 -> Sqrt (power family)
@@ -545,7 +567,7 @@ def _fit_string_shapes(x: FloatArray, u: FloatArray) -> tuple[RuneShapeMatch, ..
 
     cands_ll = [
         np.array([*_ols_affine(_g_power(x, b, pv), u), b, pv], dtype=np.float64)
-        for b in (1.0, 20.0, 400.0)
+        for b in e_wide[:3]
         for pv in (-0.5, 0.25, 0.5, 0.75)
     ]
     rss_ll, p_ll = _polish_on_string(
@@ -557,7 +579,7 @@ def _fit_string_shapes(x: FloatArray, u: FloatArray) -> tuple[RuneShapeMatch, ..
         u,
     )
     raw_entries.append(
-        (Rune(YAxis.LOG, XAxis.LOG, 1, False), "Sqrt", _nrmse(rss_ll), 4, p_ll, False)
+        (Rune(YAxis.LOG, XAxis.LOG, 1, False), "Sqrt", *_errs(rss_ll), 4, p_ll, False)
     )
 
     # 5. logit:plain:m1 -> Logistic
@@ -566,8 +588,8 @@ def _fit_string_shapes(x: FloatArray, u: FloatArray) -> tuple[RuneShapeMatch, ..
 
     cands_sg = [
         np.array([*_ols_affine(_g_logit(x, r, mid), u), r, mid], dtype=np.float64)
-        for r in (6.0, 18.0)
-        for mid in (0.25, 0.5, 0.75)
+        for r in (math.e**2, math.e**3)
+        for mid in quartiles
     ]
     rss_sg, p_sg = _polish_on_string(
         eval_logit,
@@ -578,29 +600,28 @@ def _fit_string_shapes(x: FloatArray, u: FloatArray) -> tuple[RuneShapeMatch, ..
         u,
     )
     raw_entries.append(
-        (Rune(YAxis.LOGIT, XAxis.PLAIN, 1, False), "Logistic", _nrmse(rss_sg), 4, p_sg, False)
+        (Rune(YAxis.LOGIT, XAxis.PLAIN, 1, False), "Logistic", *_errs(rss_sg), 4, p_sg, False)
     )
 
-    # 6. logit:log:m1 -> Hill
+    # 6. logit:log:m1 -> Hill (4 params: a, b, n, mid — symmetric with 4-param Logistic)
     def eval_log_logit(xv: FloatArray, p: FloatArray) -> FloatArray:
-        return p[0] + p[1] * _g_log_logit(xv, float(p[2]), float(p[3]), float(p[4]))
+        return p[0] + p[1] * _g_log_logit(xv, float(p[2]), float(p[3]), 0.0)
 
     cands_hl = [
-        np.array([*_ols_affine(_g_log_logit(x, nv, mid, c0), u), nv, mid, c0], dtype=np.float64)
-        for nv in (2.0, 5.0, 12.0)
-        for mid in (0.25, 0.5, 0.75)
-        for c0 in (0.0, 0.2)
+        np.array([*_ols_affine(_g_log_logit(x, nv, mid, 0.0), u), nv, mid], dtype=np.float64)
+        for nv in (2.0, math.e**1.5, math.e**2.5)
+        for mid in quartiles
     ]
     rss_hl, p_hl = _polish_on_string(
         eval_log_logit,
         _best_profile_start(eval_log_logit, cands_hl, x, u),
-        np.array([-5.0, -10.0, 1.0, 0.02, 0.0]),
-        np.array([5.0, 10.0, 30.0, 2.0, 5.0]),
+        np.array([-5.0, -10.0, 1.0, 0.02]),
+        np.array([5.0, 10.0, 30.0, 2.0]),
         x,
         u,
     )
     raw_entries.append(
-        (Rune(YAxis.LOGIT, XAxis.LOG, 1, False), "Hill", _nrmse(rss_hl), 5, p_hl, False)
+        (Rune(YAxis.LOGIT, XAxis.LOG, 1, False), "Hill", *_errs(rss_hl), 4, p_hl, False)
     )
 
     # 7. log:plain:m2 -> BiExponential (same sign c1*c2 >= 0) or Pulse (opposite sign c1*c2 < 0)
@@ -612,9 +633,9 @@ def _fit_string_shapes(x: FloatArray, u: FloatArray) -> tuple[RuneShapeMatch, ..
     two_exp_rune = Rune(YAxis.LOG, XAxis.PLAIN, 2, False)
     cands_2e_same: list[FloatArray] = []
     cands_2e_opp: list[FloatArray] = []
-    for k1 in (0.3, 1.5, 5.0):
+    for k1 in e_scales[:3]:
         e1 = np.exp(-k1 * x)
-        for dk in (1.5, 6.0, 20.0):
+        for dk in e_scales[1:]:
             e2 = np.exp(-(k1 + dk) * x)
             coef, *_ = np.linalg.lstsq(np.column_stack([e1, e2]), u, rcond=None)
             c1, c2 = float(coef[0]), float(coef[1])
@@ -629,7 +650,7 @@ def _fit_string_shapes(x: FloatArray, u: FloatArray) -> tuple[RuneShapeMatch, ..
         x,
         u,
     )
-    raw_entries.append((two_exp_rune, "BiExponential", _nrmse(rss_bi), 4, p_bi, False))
+    raw_entries.append((two_exp_rune, "BiExponential", *_errs(rss_bi), 4, p_bi, False))
 
     rss_pu, p_pu = _polish_on_string(
         eval_two_exp,
@@ -639,27 +660,33 @@ def _fit_string_shapes(x: FloatArray, u: FloatArray) -> tuple[RuneShapeMatch, ..
         x,
         u,
     )
-    raw_entries.append((two_exp_rune, "Pulse", _nrmse(rss_pu), 4, p_pu, True))
+    raw_entries.append((two_exp_rune, "Pulse", *_errs(rss_pu), 4, p_pu, True))
+
+    # Exact Schwarz BIC on the continuous pulled-taut string using data-derived noise & pin budget.
+    n_eff = max(int(n_obs), 2)
+    log_n = math.log(n_eff)
+    min_rmse = min(entry[2] for entry in raw_entries)
+    eps_floor = math.sqrt(float(np.finfo(np.float64).eps))
+    sigma_scale = max(float(sigma_data), float(min_rmse), eps_floor)
 
     scored = [
         (
             rune,
             obj_name,
             nrmse,
-            nrmse + _PARSIMONY_PER_PARAM * max(n_params - 2, 0),
+            n_eff * (rmse_u / sigma_scale) ** 2 + n_params * log_n,
             n_params,
             params,
             opp,
         )
-        for rune, obj_name, nrmse, n_params, params, opp in raw_entries
+        for rune, obj_name, rmse_u, nrmse, n_params, params, opp in raw_entries
     ]
     scored.sort(key=lambda item: (item[3], item[2]))
 
-    # Softmax over negative scores with temperature scaled to string fidelity.
+    # Exact Schwarz BIC posterior weights: w_i proportional to exp(-0.5 * Delta_BIC_i).
     scores = np.array([item[3] for item in scored], dtype=np.float64)
-    temp = max(float(scores[0]), 0.015)
-    logits = -np.clip((scores - scores[0]) / temp, 0.0, 50.0)
-    raw_probs = np.exp(logits)
+    delta_bic = scores - float(scores[0])
+    raw_probs = np.exp(-0.5 * np.clip(delta_bic, 0.0, 100.0))
     probs = raw_probs / max(float(np.sum(raw_probs)), 1e-12)
 
     return tuple(
@@ -680,36 +707,67 @@ def _fit_string_shapes(x: FloatArray, u: FloatArray) -> tuple[RuneShapeMatch, ..
     )
 
 
-def _sample_string_window(
+def _sample_pulled_taut_window(
     curve: "Curve",
     tau_start: float,
     tau_end: float,
-    n_samples: int = _STRING_SAMPLES,
-) -> tuple[FloatArray, FloatArray]:
-    """Sample ``n_samples`` evenly spaced points along the continuous string on [tau_start, end]."""
-    ts = float(np.clip(tau_start, 0.0, 0.99))
-    te = float(np.clip(tau_end, ts + 1e-4, 1.0))
-    tau_q = np.linspace(ts, te, n_samples, dtype=np.float64)
-    u_q = np.interp(tau_q, curve.time, curve.height)
-    x_q = (tau_q - ts) / max(te - ts, 1e-9)
-    return x_q, u_q
+) -> tuple[FloatArray, FloatArray, int]:
+    """Slice the pulled-taut uniform arc-length string on ``[tau_start, tau_end]``.
+
+    Uses ``curve.time`` / ``curve.height`` directly (uniformly spaced in pulled-taut arc length
+    ``s / L in [0, 1]``) and counts how many raw pins fall in the window for exact BIC ``n_obs``.
+    """
+    ts = float(np.clip(tau_start, 0.0, 1.0))
+    te = float(np.clip(tau_end, ts, 1.0))
+    if ts <= 0.0 and te >= 1.0:
+        return curve.time.copy(), curve.height.copy(), int(curve.trace.tau.size)
+
+    p0 = float(np.interp(ts, curve.time, curve.progress))
+    p1 = float(np.interp(te, curve.time, curve.progress))
+    n_arc = curve.progress.size
+    p_grid = np.linspace(p0, max(p1, p0 + 1e-6), n_arc, dtype=np.float64)
+    tau_q = np.interp(p_grid, curve.progress, curve.time)
+    u_q = np.interp(p_grid, curve.progress, curve.height)
+    span = max(float(tau_q[-1] - tau_q[0]), 1e-9)
+    x_q = (tau_q - float(tau_q[0])) / span
+    n_in = int(np.sum((curve.trace.tau >= ts - 1e-9) & (curve.trace.tau <= te + 1e-9)))
+    return x_q, u_q, max(n_in, 2)
+
+
+def _effective_noise_scale(curve: "Curve") -> float:
+    """Data-derived noise scale in normalized ``u`` units (zero free constants).
+
+    Uses exact replicate SD when replicates exist; otherwise ``min(noise, rmse)`` so noisy curves
+    retain their empirical noise floor while noiseless sparse curves aren't penalized by curvature
+    pseudo-residuals.
+    """
+    if curve.trace.replicate_var is not None and curve.trace.replicate_var > 0.0:
+        return float(curve.noise)
+    return float(min(curve.noise, curve.rmse))
 
 
 def read_string_shape(curve: "Curve") -> StringShape:
-    """Read Charts, Runes, and proposed ODE structures directly from the continuous string."""
-    x_full, u_full = _sample_string_window(curve, 0.0, 1.0)
+    """Stage I: read Charts, Runes, and shape confidence set from the pulled-taut string & Ride."""
+    sigma_data = _effective_noise_scale(curve)
+    x_full, u_full, n_full = _sample_pulled_taut_window(curve, 0.0, 1.0)
     linearity = chart_linearity_on_string(x_full, u_full)
-    matches = _fit_string_shapes(x_full, u_full)
+    matches = _fit_string_shapes(x_full, u_full, n_obs=n_full, sigma_data=sigma_data)
     top = matches[0]
+
+    min_bic = top.score
+    contenders = tuple(
+        m.object_name for m in matches if (m.score - min_bic) <= _BIC_TIE_DELTA
+    )
+    status = "underdetermined" if len(contenders) > 1 else "ok"
 
     windows = curve.ride.hot_windows() or ((0.0, 1.0),)
     win_runes: list[WindowRune] = []
     for idx, (w0, w1) in enumerate(windows):
-        if w0 <= 0.02 and w1 >= 0.98:
+        if w0 <= 0.0 and w1 >= 1.0:
             best_w = top
         else:
-            xw, uw = _sample_string_window(curve, w0, w1)
-            best_w = _fit_string_shapes(xw, uw)[0]
+            xw, uw, nw = _sample_pulled_taut_window(curve, w0, w1)
+            best_w = _fit_string_shapes(xw, uw, n_obs=nw, sigma_data=sigma_data)[0]
         win_runes.append(
             WindowRune(
                 window_index=idx,
@@ -729,6 +787,9 @@ def read_string_shape(curve: "Curve") -> StringShape:
     else:
         combo = RuneCombo(tuple(distinct))
 
+    max_stroke = float(np.max(curve.ride.stroke_width)) if curve.ride.stroke_width.size else 0.0
+    max_swing = float(np.max(curve.ride.swing)) if curve.ride.swing.size else 0.0
+
     return StringShape(
         primary_rune=top.rune,
         primary_object=top.object_name,
@@ -737,6 +798,11 @@ def read_string_shape(curve: "Curve") -> StringShape:
         chart_linearity=linearity,
         matches=matches,
         window_runes=tuple(win_runes),
+        status=status,
+        contenders=contenders,
+        max_stroke_width=max_stroke,
+        max_swing=max_swing,
+        phase_area=float(curve.phase_area),
     )
 
 

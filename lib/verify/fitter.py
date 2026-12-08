@@ -10,8 +10,6 @@ from lib.verify.metrics import check_sloppy_params, compute_aicc
 
 _SIM_POINTS = 120
 _HORIZON_MULT = 1.2
-_STRING_FIT_POINTS = 32
-_STRING_FIT_WEIGHT = 0.65
 
 
 def _eval_trial(
@@ -39,7 +37,12 @@ def fit_and_verify_object(
     *,
     noise_std: float | None = None,
 ) -> CandidateFit | None:
-    """Fit ODE parameters to the continuous string + pin anchors, then verify via Radau."""
+    """Stage II: fit ODE parameters strictly to raw measurements and verify via SciPy Radau.
+
+    ``curve`` is completely optional and used ONLY as a starting-point hint ``theta0`` (plus a
+    passive read-only ``string_nrmse`` diagnostic). The optimizer objective, AICc, and sloppiness
+    diagnostics depend strictly on the observed measurements ``(t_obs, y_obs)``.
+    """
     build = obj.build_ode(trace, curve)
     t_obs = trace.t
     y_obs = trace.scale.to_y(trace.u_mean)
@@ -60,41 +63,15 @@ def fit_and_verify_object(
     log_hi = np.log(build.upper)
     phi0 = np.clip(np.log(build.theta0), log_lo, log_hi)
 
-    t_str: FloatArray | None = None
-    y_str: FloatArray | None = None
-    if curve is not None:
-        tau_q = np.linspace(0.0, 1.0, _STRING_FIT_POINTS, dtype=np.float64)
-        t_str = trace.scale.to_t(tau_q)
-        y_str = trace.scale.to_y(np.interp(tau_q, curve.time, curve.height))
-        t_union, inv_idx = np.unique(np.concatenate([t_obs, t_str]), return_inverse=True)
-        obs_sel = inv_idx[: t_obs.size]
-        str_sel = inv_idx[t_obs.size :]
-        pin_scale = 1.0 / (y_scale * np.sqrt(max(t_obs.size, 1)))
-        str_scale = _STRING_FIT_WEIGHT / (y_scale * np.sqrt(max(t_str.size, 1)))
-        n_res = t_obs.size + t_str.size
-
-        def residuals(phi: FloatArray) -> FloatArray:
-            theta = np.exp(phi)
-            try:
-                pred = _eval_trial(build, t_union, theta, y_scale)
-            except Exception:
-                return np.full(n_res, 1e6, dtype=np.float64)
-            if not np.all(np.isfinite(pred)):
-                return np.full(n_res, 1e6, dtype=np.float64)
-            r_pin = (pred[obs_sel] - y_obs) * pin_scale
-            r_str = (pred[str_sel] - y_str) * str_scale
-            return np.concatenate([r_pin, r_str])
-    else:
-
-        def residuals(phi: FloatArray) -> FloatArray:
-            theta = np.exp(phi)
-            try:
-                pred = _eval_trial(build, t_obs, theta, y_scale)
-            except Exception:
-                return np.full_like(y_obs, 1e6)
-            if not np.all(np.isfinite(pred)):
-                return np.full_like(y_obs, 1e6)
-            return (pred - y_obs) / y_scale
+    def residuals(phi: FloatArray) -> FloatArray:
+        theta = np.exp(phi)
+        try:
+            pred = _eval_trial(build, t_obs, theta, y_scale)
+        except Exception:
+            return np.full_like(y_obs, 1e6)
+        if not np.all(np.isfinite(pred)):
+            return np.full_like(y_obs, 1e6)
+        return (pred - y_obs) / y_scale
 
     max_nfev = 65 if build.ode.fast_eval is not None else 30
     res = least_squares(
@@ -106,14 +83,10 @@ def fit_and_verify_object(
         max_nfev=max_nfev,
     )
     best_phi = res.x
+    best_cost = float(res.cost)
 
-    # Retry from midpoint of log-bounds when initial residual is still large.
-    err_check = (
-        float(np.sqrt(np.sum(res.fun[: t_obs.size] ** 2)))
-        if curve is not None
-        else float(np.sqrt(np.mean(res.fun**2)))
-    )
-    if build.ode.fast_eval is not None and err_check > 0.06:
+    # For analytic fast_eval ODEs, also try the log-bound midpoint (zero magic cutoff).
+    if build.ode.fast_eval is not None:
         phi_mid = 0.5 * (log_lo + log_hi)
         res2 = least_squares(
             residuals,
@@ -123,7 +96,7 @@ def fit_and_verify_object(
             x_scale="jac",
             max_nfev=max_nfev,
         )
-        if float(res2.cost) < float(res.cost):
+        if float(res2.cost) < best_cost:
             best_phi = res2.x
 
     theta_opt = np.exp(best_phi)
@@ -146,7 +119,9 @@ def fit_and_verify_object(
     n_params = theta_opt.size
     rmse = float(np.sqrt(rss / max(n_obs, 1)))
     nrmse = rmse / max(y_scale, 1e-9)
-    if t_str is not None and y_str is not None:
+    if curve is not None:
+        t_str = trace.scale.to_t(curve.time)
+        y_str = trace.scale.to_y(curve.height)
         y_sim_str = np.interp(t_str, t_sim, y_sim)
         string_nrmse = float(np.sqrt(np.mean((y_sim_str - y_str) ** 2)) / max(y_scale, 1e-9))
     else:
