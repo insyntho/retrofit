@@ -26,6 +26,7 @@ from src.gen import (
     generate_expert_dataset,
     is_nested_in,
     resolve_rune,
+    sample_truth_recipe,
 )
 
 
@@ -141,6 +142,15 @@ def test_all_sampling_styles_and_truth_metrics() -> None:
     assert rep["monotonic-rate"] == 1.0
     assert rep["ceiling-pass-rate"] == 1.0
     _assert_kebab_keys(rep)
+
+
+def test_plain_line_variant_never_delayed_ramp() -> None:
+    rng = np.random.default_rng(3)
+    t = np.linspace(0.0, 1.0, 8)
+    for _ in range(50):
+        rec = sample_truth_recipe(Rune("plain", "plain", 1, False), rng, t, t, variant="line")
+        assert rec["variant"] in ("rising", "falling")
+        assert rec["raw_boxes"][0][1:] == (0.0, 1.0, 0.5)
 
 
 def test_boxer_dataset_jsonl_roundtrip_and_determinism(tmp_path: Path) -> None:

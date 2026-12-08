@@ -11,6 +11,7 @@ Usage:
 
 import argparse
 import os
+from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from typing import Any
@@ -44,13 +45,21 @@ class EvalCaseSpec:
 
 
 def benchmark_cases() -> tuple[EvalCaseSpec, ...]:
-    """All frontier runes, splitting ``log:plain:m2`` into ``biexp`` and ``pulse`` sub-cases."""
+    """All frontier runes, splitting ``log:plain:m2`` into ``biexp`` and ``pulse`` sub-cases.
+
+    ``plain:plain:m1`` uses the pure-line variant: the delayed-ramp kink is only a plain rune
+    inside its own sub-window, so it is measured by the box-based ``ride_accuracy`` eval, not
+    by this full-curve matrix.
+    """
     two_exp = Rune(YAxis.LOG, XAxis.PLAIN, 2, False)
+    plain = Rune(YAxis.PLAIN, XAxis.PLAIN, 1, False)
     out: list[EvalCaseSpec] = []
     for r in frontier_runes():
         if r == two_exp:
             out.append(EvalCaseSpec("log:plain:m2(biexp)", r, variant="biexp"))
             out.append(EvalCaseSpec("log:plain:m2(pulse)", r, variant="pulse"))
+        elif r == plain:
+            out.append(EvalCaseSpec(r.key, r, variant="line"))
         else:
             out.append(EvalCaseSpec(r.key, r, variant=None))
     return tuple(out)
@@ -319,6 +328,90 @@ def format_report(
     return "\n".join(lines)
 
 
+@dataclass(frozen=True, slots=True)
+class GateRow:
+    """One acceptance check: a benchmark case at one dot count against quality thresholds."""
+
+    n_pts: int
+    case_name: str
+    rune_frac: float
+    invalid_frac: float
+    min_rune: float
+    max_invalid: float
+
+    @property
+    def rune_ok(self) -> bool:
+        return self.rune_frac >= self.min_rune
+
+    @property
+    def invalid_ok(self) -> bool:
+        return self.invalid_frac <= self.max_invalid
+
+    @property
+    def ok(self) -> bool:
+        return self.rune_ok and self.invalid_ok
+
+
+def check_acceptance(
+    results: dict[int, list[CurveOutcome]],
+    *,
+    min_rune: float = 0.0,
+    max_invalid: float = 0.10,
+) -> tuple[GateRow, ...]:
+    """Check the data-quality gate: every case must keep INVALID low, and RUNE high if required.
+
+    ``min_rune = 0`` disables the RUNE requirement. The INVALID check is always active because
+    INVALID means the answer key and the recipe disagree (a data-quality bug), unlike
+    UNDERDETERMINED, which is the honest "cannot tell" verdict.
+    """
+    rows: list[GateRow] = []
+    for n_pts, outcomes in results.items():
+        by_case: dict[str, list[CurveOutcome]] = {}
+        for outcome in outcomes:
+            by_case.setdefault(outcome.case_name, []).append(outcome)
+        for case_name, case_rows in by_case.items():
+            count = len(case_rows)
+            rows.append(
+                GateRow(
+                    n_pts=n_pts,
+                    case_name=case_name,
+                    rune_frac=sum(o.verdict is WindowLabel.RUNE for o in case_rows) / count,
+                    invalid_frac=sum(o.verdict is WindowLabel.INVALID for o in case_rows) / count,
+                    min_rune=min_rune,
+                    max_invalid=max_invalid,
+                )
+            )
+    return tuple(rows)
+
+
+def gate_failed(rows: Sequence[GateRow]) -> bool:
+    """True if any acceptance row fails."""
+    return any(not row.ok for row in rows)
+
+
+def format_gate(rows: Sequence[GateRow]) -> str:
+    """Format the acceptance gate as a compact markdown table."""
+    if not rows:
+        return "# Data-quality gate\n\n(no rows)"
+    lines = [
+        f"# Data-quality gate (min RUNE={rows[0].min_rune:.0%}, "
+        f"max INVALID={rows[0].max_invalid:.0%})",
+        "",
+        "| n | case | %RUNE | %INV | RUNE | INV | verdict |",
+        "|---:|---|---:|---:|---|---|---|",
+    ]
+    for row in rows:
+        lines.append(
+            f"| {row.n_pts} | `{row.case_name}` | {100 * row.rune_frac:5.1f}% | "
+            f"{100 * row.invalid_frac:5.1f}% | {'ok' if row.rune_ok else 'FAIL'} | "
+            f"{'ok' if row.invalid_ok else 'FAIL'} | {'PASS' if row.ok else 'FAIL'} |"
+        )
+    n_fail = sum(not row.ok for row in rows)
+    lines.append("")
+    lines.append(f"{len(rows) - n_fail}/{len(rows)} checks passed.")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> dict[str, Any]:
     parser = argparse.ArgumentParser(description="Compositional Rune(y, x, m, osc) separability")
     parser.add_argument("--curves-per-case", type=int, default=40)
@@ -327,6 +420,23 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--n-jobs", type=int, default=None)
     parser.add_argument("--n-csv", type=str, default="7,10,15,25")
+    parser.add_argument(
+        "--gate",
+        action="store_true",
+        help="Check acceptance thresholds after the run and exit 1 on failure.",
+    )
+    parser.add_argument(
+        "--min-rune",
+        type=float,
+        default=0.0,
+        help="Minimum %%RUNE per case for the gate (0 disables the RUNE check).",
+    )
+    parser.add_argument(
+        "--max-invalid",
+        type=float,
+        default=0.10,
+        help="Maximum %%INVALID per case for the gate (default 10%%).",
+    )
     args = parser.parse_args(argv)
 
     n_list = tuple(int(x.strip()) for x in args.n_csv.split(",") if x.strip())
@@ -339,7 +449,14 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
         n_jobs=args.n_jobs,
     )
     print(format_report(results, noise_frac=args.noise, delta=args.delta))
-    return {"n_list": n_list, "curves_per_case": args.curves_per_case}
+    out: dict[str, Any] = {"n_list": n_list, "curves_per_case": args.curves_per_case}
+    if args.gate:
+        gate_rows = check_acceptance(results, min_rune=args.min_rune, max_invalid=args.max_invalid)
+        print(format_gate(gate_rows))
+        out["gate_ok"] = not gate_failed(gate_rows)
+        if gate_failed(gate_rows):
+            raise SystemExit(1)
+    return out
 
 
 if __name__ == "__main__":

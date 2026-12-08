@@ -55,3 +55,31 @@ def test_eval_suite_curated_random_and_overlay_plot() -> None:
     fig = plot_eval_outcomes(outcomes)
     assert len(fig.axes) >= 6
     plt.close(fig)
+
+
+def test_rune_separability_gate_thresholds() -> None:
+    from types import SimpleNamespace
+
+    from eval.rune_separability import check_acceptance, format_gate, gate_failed
+    from src.gen.labeler.label import WindowLabel
+
+    def rows(case_name: str, verdicts: list[WindowLabel]) -> list[SimpleNamespace]:
+        return [SimpleNamespace(case_name=case_name, verdict=v) for v in verdicts]
+
+    rune, undet, inv = WindowLabel.RUNE, WindowLabel.UNDERDETERMINED, WindowLabel.INVALID
+    results = {
+        10: rows("good", [rune] * 9 + [undet]),
+        25: rows("bad", [inv] * 3 + [rune] * 7) + rows("low", [undet] * 5 + [rune] * 5),
+    }
+    gate = {
+        (r.n_pts, r.case_name): r for r in check_acceptance(results, min_rune=0.8, max_invalid=0.1)
+    }
+    assert gate[(10, "good")].ok
+    assert not gate[(25, "bad")].invalid_ok
+    assert not gate[(25, "low")].rune_ok
+    assert gate[(25, "low")].invalid_ok
+    assert gate_failed(tuple(gate.values()))
+    assert "FAIL" in format_gate(tuple(gate.values()))
+
+    relaxed = check_acceptance(results, min_rune=0.0, max_invalid=0.35)
+    assert not gate_failed(relaxed)

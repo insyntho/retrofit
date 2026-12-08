@@ -72,6 +72,11 @@ def sample_truth_recipe(
     if not osc and m == 1:
         if y_ax is YAxis.PLAIN and x_ax is XAxis.PLAIN:
             roll = float(rng.random())
+            if variant == "line":
+                # Pure line on [0, 1] for the full-curve benchmark: keep the rising/falling
+                # split but never emit the delayed-ramp kink, which is only a plain rune
+                # inside its own sub-window (measured by the box-based ride accuracy eval).
+                variant = "rising" if roll < 0.42 / 0.80 else "falling"
             if variant == "rising" or (variant is None and roll < 0.42):
                 vname = "rising"
                 y0 = float(rng.uniform(0.05, 0.45))
