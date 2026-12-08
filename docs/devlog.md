@@ -6,6 +6,52 @@ Newest entry first.
 
 ---
 
+## 2026-12-09: Canonical Stage-I workbench and strict two-stage separation
+
+**Context.** PR #2 (`strict-two-stage`) had already split `stage1_read_shape` (shape only) from
+`stage2_fit_parameters` (ODE parameters only) and named the pulled-taut strip. But the string
+itself was still built by the old dot-statistical path (Whittaker guide -> RDP knot order ->
+weighted B-spline refit to every dot -> Schwarz BIC over control counts). That is a fit *to the
+dots*, not the owner's workbench.
+
+**Decision (owner, 2026-12-09).** Stage I is exactly: raw dots -> link with straight lines ->
+smoothing and dropping nodes that are too close -> spline (overshoot allowed; simplest
+mechanism is "round the corners") -> Tracer ride (save data, params, meanings) -> pull the
+string taut (variable stroke width). Then and only then Runes. Stage II is a separate step:
+the optimiser tunes ODE parameters; the shape must be a shape regardless of its parameters
+(a steep or blunt parabola is still a parabola).
+
+**Implementation.**
+- `lib/curve/string.py`: `build_string` runs the workbench literally. Pins are the polyline.
+  A pin is dropped only when the polyline cannot distinguish it from its neighbours' chord by
+  more than the measured noise `sigma` (vertical RDP). The survivors are the control polygon
+  of a clamped cubic B-spline (chord-length Greville knots): C^2 corner rounding inside the
+  convex hull. The prune tolerance starts at `sigma` and is bisected downward until the
+  rounded string stays within `sigma` of the pin polyline; when even zero tolerance cannot
+  achieve that, every pin is kept and the honest `rounding_error` is reported.
+- `build_curve` now uses this workbench and the old `fit_adaptive_bspline` path is deleted.
+- `Curve` records `dropped_count`, `rounding_error`, `taut_progress`, `stroke_width`.
+- `lib/runes.py`: every family is fitted as `offset + amplitude * unit_shape(family)`, so the
+  Rune carries shape and only amplitude/offset are size. All bounds come from the normalized
+  domain (`x, u in [0, 1]`, rate in `[1/n, n]`); rates are optimized in log space; posterior
+  weights are exact BIC weights. No tuned penalty or softmax temperature remains.
+- Shape sampling is uniform in normalized time on the continuous string (not arc length), so
+  each family stays in its natural independent variable and an exponential is linear in the
+  log-y Chart. The pulled-taut coordinate is still used for the strip and feature windows.
+
+**Tests.** New `test/test_stage_separation.py` proves Stage I reads only the string (zeroing
+every raw dot height leaves the shape unchanged), Stage II runs with no Stage I curve, the
+Stage I verdict is independent of the Stage II object catalog, and the Rune is invariant to
+parameter values (logistic steepness, Hill exponent). The workbench test checks pins ->
+polyline identity, tolerance <= noise, kept nodes are real pins, C^2 rounding, and unit-free
+results. Suite: 42 passed locally.
+
+**Open.** Fast decays can still read as Logistic rather than Exponential: the initial slope is
+under-resolved by sparse pins, so the interpolating string cannot separate them. The honest
+output is the confidence set, not a forced single answer.
+
+---
+
 ## 2026-12-08: Rune grammar for feature types
 
 **Context.** Pulled `savant` (package restructure: `lib/`, `eval/`, `src/gen`, `src/model`, `test/`).

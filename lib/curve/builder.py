@@ -23,16 +23,10 @@ from lib.curve.geometry import (
     compute_phase_lens,
     compute_signature,
     resample_arc_length,
-    talbot_aspect,
 )
-from lib.curve.pen import (
-    check_flank_ceiling,
-    estimate_noise,
-    fit_adaptive_bspline,
-    schoenberg_bspline_path,
-    whittaker_smoother,
-)
+from lib.curve.pen import check_flank_ceiling
 from lib.curve.ride import Ride, ride_path
+from lib.curve.string import build_string
 from lib.types import FloatArray, TraceData
 
 PARAMETER_GLOSSARY: dict[str, str] = {
@@ -106,6 +100,8 @@ class Curve:
     ceiling_violation: float
     banking: float
     control_count: int
+    dropped_count: int
+    rounding_error: float
 
     # Length & arc parameterization
     length: float
@@ -145,6 +141,20 @@ class Curve:
     corridor_low: FloatArray
     corridor_high: FloatArray
 
+    @property
+    def taut_progress(self) -> FloatArray:
+        """Step 5: pulled-taut coordinate ``s / L`` in ``[0, 1]``."""
+        return self.progress
+
+    @property
+    def stroke_width(self) -> FloatArray:
+        """Step 5: variable felt-tip stroke width on the pulled-taut string.
+
+        Resampled onto this Curve's own arc grid (``progress``) so both pulled-taut
+        coordinates are directly comparable.
+        """
+        return np.interp(self.progress, self.ride.progress, self.ride.stroke_width)
+
     def summary_dict(self) -> dict[str, Any]:
         """Return full-curve plain-English / thing-hyphen summary dictionary."""
         return extract_window_summary(self, 0.0, 1.0)
@@ -155,6 +165,8 @@ class Curve:
             "ceiling-violation": round(self.ceiling_violation, 6),
             "banking": round(self.banking, 6),
             "control-count": self.control_count,
+            "dropped-count": self.dropped_count,
+            "rounding-error": round(self.rounding_error, 6),
             "summary": self.summary_dict(),
         }
         if include_series:
@@ -189,34 +201,12 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
     """Build a complete shape-first geometric Curve object from a TraceData table."""
     cfg = config if config is not None else CurveConfig()
 
-    noise = estimate_noise(trace.tau, trace.u_mean, replicate_var=trace.replicate_var)
-
-    if cfg.denoise:
-        y_raw_2d = np.atleast_2d(np.asarray(trace.y_raw, dtype=np.float64).T).T
-        counts = np.maximum(1.0, np.sum(np.isfinite(y_raw_2d), axis=1).astype(np.float64))
-        u_guide, _ = whittaker_smoother(trace.tau, trace.u_mean, noise, counts=counts)
-        banking = talbot_aspect(trace.tau, u_guide)
-        kx, ky = 1.0 / math.sqrt(banking), math.sqrt(banking)
-        spl_x, spl_y, tau_ctrl, u_ctrl = fit_adaptive_bspline(
-            trace.tau,
-            trace.u_mean,
-            noise,
-            kx=kx,
-            ky=ky,
-            counts=counts,
-            y_guide=u_guide,
-        )
-    else:
-        banking = talbot_aspect(trace.tau, trace.u_mean)
-        kx, ky = 1.0 / math.sqrt(banking), math.sqrt(banking)
-        tau_ctrl, u_ctrl = trace.tau, trace.u_mean
-        spl_x, spl_y = schoenberg_bspline_path(
-            tau_ctrl * kx,
-            u_ctrl * ky,
-            degree=3,
-            n_fine=cfg.n_fine,
-            return_splines=True,
-        )
+    string = build_string(trace, denoise=cfg.denoise)
+    noise = string.noise
+    banking = string.banking
+    kx, ky = 1.0 / math.sqrt(banking), math.sqrt(banking)
+    spl_x, spl_y = string.spline_x, string.spline_y
+    tau_ctrl, u_ctrl = string.kept_tau, string.kept_u
 
     qf = np.linspace(0.0, 1.0, cfg.n_fine, dtype=np.float64)
     x_fine = np.asarray(spl_x(qf), dtype=np.float64)
@@ -249,6 +239,8 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
         ceiling_violation=float(ceiling_viol),
         banking=banking,
         control_count=int(tau_ctrl.size),
+        dropped_count=int(string.dropped_count),
+        rounding_error=float(string.rounding_error),
         length=length,
         ds=ds,
         distance=distance,

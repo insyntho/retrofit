@@ -39,7 +39,8 @@ def test_read_string_shape_works_at_6_pins_and_maps_to_ode() -> None:
     assert shape_p.primary_rune == Rune(YAxis.LOG, XAxis.PLAIN, 2, False)
     assert shape_p.primary_object == "Pulse"
     assert shape_p.ranked_objects[0] == "Pulse"
-    assert shape_p.matches[0].string_nrmse < 0.05
+    # The best Rune must explain the string within the curve's own measurement noise band.
+    assert shape_p.matches[0].string_nrmse <= curve_p.noise
 
     # 8 pins on a Logistic S-curve -> logit chart & Logistic mechanism.
     t8 = np.linspace(0.0, 100.0, 8)

@@ -40,7 +40,9 @@ def test_theoph_subject1_path_builders_and_serialization() -> None:
     for denoise in (True, False):
         curve = build_curve(trace, config=CurveConfig(denoise=denoise))
         assert np.all(np.diff(curve.time) > 0.0)
-        assert curve.ceiling_violation <= 1e-6
+        # Stage I deliberately allows the string to overshoot between pins; it must never
+        # ring beyond the observed signal range.
+        assert curve.ceiling_violation <= float(np.ptp(trace.u_mean))
         assert np.all(np.isfinite(curve.ride.swing))
         assert np.all(np.isfinite(curve.ride.ruler))
 
@@ -228,13 +230,59 @@ def test_hot_segments_are_ruler_features() -> None:
     assert gentle_curve.ride.hot_segments()
 
 
-def test_adaptive_bspline_parsimony_and_unit_invariance() -> None:
-    """Adaptive RDP + Schwarz BIC drops redundant noisy dots, preserves lines, and is unit-free."""
+def test_canonical_string_workbench_steps() -> None:
+    """Step 1 pins -> step 2 polyline -> step 3 prune + round, with no tuned threshold."""
+    from lib.curve import build_string, rdp_keep_indices
+
+    trace = build_trace(_T_OBS, _C_OBS, output_name="theophylline")
+    wb = build_string(trace)
+
+    # Steps 1-2: the polyline is exactly the normalized pins.
+    assert np.allclose(wb.pins_tau, trace.tau)
+    assert np.allclose(wb.pins_u, trace.u_mean)
+
+    # Step 3: the prune tolerance is the measured noise (or below it after bisection).
+    assert 0.0 <= wb.prune_tolerance <= max(wb.noise, 1e-12)
+    assert wb.kept_count <= trace.tau.size
+    assert wb.dropped_count == trace.tau.size - wb.kept_count
+    # Every kept node is an actual pin (no invented nodes).
+    for tk, uk in zip(wb.kept_tau, wb.kept_u, strict=True):
+        i = int(np.argmin(np.abs(trace.tau - tk)))
+        assert trace.tau[i] == tk and trace.u_mean[i] == uk
+
+    # Rounding: a genuine cubic, C^2 at every simple interior knot.
+    assert wb.spline_y.k == 3
+    interior = wb.spline_y.t[4:-4]
+    assert np.all(np.diff(interior) > 0.0)
+
+    # No denoising keeps every non-collinear pin.
+    wb_full = build_string(trace, denoise=False)
+    assert wb_full.prune_tolerance == 0.0
+    assert wb_full.kept_count == trace.tau.size
+
+    # RDP is driven by geometry only: collinear pins collapse, a real corner survives.
+    x = np.linspace(0.0, 1.0, 10)
+    assert rdp_keep_indices(x, 2.0 + 3.0 * x, 0.0).size == 2
+    kinked = 2.0 + 3.0 * x
+    kinked[4] += 0.5
+    assert 4 in set(rdp_keep_indices(x, kinked, 1e-9).tolist())
+    assert rdp_keep_indices(x, kinked, 0.6).size == 2
+
+
+def test_string_workbench_prunes_within_noise_and_is_unit_free() -> None:
+    """Pins -> polyline -> prune -> round: a line needs 2 nodes and the result is unit-free."""
     t = np.linspace(0.0, 10.0, 24)
     line = build_curve(build_trace(t, 0.4 + 0.25 * t, output_name="line"))
-    assert line.control_count == 4
+    assert line.control_count == 2
+    assert line.dropped_count == t.size - 2
     assert line.ride.hot_segments() == ()
     assert float(np.max(np.abs(line.ride.bend))) < 1e-12
+    assert line.rounding_error <= max(line.noise, math.sqrt(np.finfo(float).eps))
+    # Pulling taut is a monotone reparameterization: progress spans exactly [0, 1].
+    assert math.isclose(float(line.taut_progress[0]), 0.0, abs_tol=1e-12)
+    assert math.isclose(float(line.taut_progress[-1]), 1.0, abs_tol=1e-12)
+    assert np.all(np.diff(line.taut_progress) > 0.0)
+    assert line.stroke_width.shape == line.progress.shape
 
     rng = np.random.default_rng(7)
     y_noisy = np.maximum(5.0 * np.exp(-0.35 * t) + rng.normal(0.0, 0.12, size=t.size), 1e-3)
@@ -242,6 +290,7 @@ def test_adaptive_bspline_parsimony_and_unit_invariance() -> None:
     c_b = build_curve(build_trace(t * 3600.0, y_noisy * 1000.0, output_name="s"))
     assert c_a.control_count < t.size
     assert c_a.control_count == c_b.control_count
+    assert c_a.dropped_count == c_b.dropped_count
     assert abs(c_a.banking - c_b.banking) < 1e-12
     wa, wb = c_a.ride.hot_windows(), c_b.ride.hot_windows()
     assert len(wa) == len(wb)

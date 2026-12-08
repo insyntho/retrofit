@@ -228,8 +228,21 @@ def eval_synthetic_chunk(tasks: list[tuple[str, int, int, float]]) -> bytes:
 
 
 @app.local_entrypoint()
-def main(per_object: int = 25, noise_frac: float = 0.025) -> None:
+def main(
+    per_object: int = 25,
+    noise_frac: float = 0.025,
+    pytest_only: bool = False,
+) -> None:
     """Run pytest + real PK + 8-class synthetic benchmark on Modal."""
+    if pytest_only:
+        rc, pytest_out = run_pytest.remote()
+        print("=== MODAL PYTEST ===")
+        print(f"exit_code={rc}")
+        print(pytest_out)
+        if rc != 0:
+            raise SystemExit(rc)
+        return
+
     object_names = [
         "Linear",
         "Exponential",

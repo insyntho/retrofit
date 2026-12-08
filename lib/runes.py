@@ -377,33 +377,41 @@ def _line_r2(xv: FloatArray, yv: FloatArray) -> float:
     return float(np.clip(1.0 - float(np.sum(resid * resid)) / ss_tot, 0.0, 1.0))
 
 
+def _positive_floor(v: FloatArray) -> float:
+    """Smallest resolvable positive value of ``v`` (half its smallest positive entry)."""
+    pos = v[v > 0.0]
+    if pos.size == 0:
+        return 1.0
+    return max(0.5 * float(np.min(pos)), float(np.finfo(np.float64).tiny))
+
+
 def chart_linearity_on_string(
     x: FloatArray,
     u: FloatArray,
 ) -> dict[Chart, float]:
-    """Measure how straight the string ``(x, u)`` looks in each of the 5 Savant Charts."""
-    u_pos = np.maximum(u, 1e-4)
-    log_u = np.log(u_pos)
+    """Measure how straight the string ``(x, u)`` looks in each of the 5 Savant Charts.
+
+    Log-x uses the canonical zero-preserving offset ``log1p`` (x is already normalized to
+    ``[0, 1]``), and the logit view uses every point with ``p`` clipped to the open interval
+    by half a sample - no hand-picked shifts or interior cut-offs.
+    """
+    n = max(int(x.size), 2)
+    u_floor = _positive_floor(u)
+    log_u = np.log(np.maximum(u, u_floor))
+    log_x = np.log1p(np.maximum(x, 0.0))
 
     plain_r2 = _line_r2(x, u)
     log_y_r2 = _line_r2(x, log_u)
-
-    log_x_r2 = max(_line_r2(np.log(x + shift), u) for shift in (0.01, 0.05, 0.2))
-    log_log_r2 = max(_line_r2(np.log(x + shift), log_u) for shift in (0.01, 0.05, 0.2))
+    log_x_r2 = _line_r2(log_x, u)
+    log_log_r2 = _line_r2(log_x, log_u)
 
     u_lo = float(np.min(u))
-    u_hi = float(np.max(u))
-    span = u_hi - u_lo
+    span = float(np.max(u)) - u_lo
     logit_r2 = 0.0
-    if span > 1e-6:
-        p = (u - u_lo) / span
-        interior = (p >= 0.06) & (p <= 0.94)
-        if int(np.sum(interior)) >= 5:
-            z = np.log(p[interior] / (1.0 - p[interior]))
-            logit_r2 = max(
-                _line_r2(x[interior], z),
-                _line_r2(np.log(x[interior] + 0.02), z),
-            )
+    if span > 0.0:
+        p = np.clip((u - u_lo) / span, 1.0 / (2.0 * n), 1.0 - 1.0 / (2.0 * n))
+        z = np.log(p / (1.0 - p))
+        logit_r2 = max(_line_r2(x, z), _line_r2(log_x, z))
 
     return {
         Chart.PLAIN: plain_r2,
@@ -479,13 +487,26 @@ def _g_power(x: FloatArray, b: float, p: float) -> FloatArray:
 
 
 def _g_logit(x: FloatArray, r: float, mid: float) -> FloatArray:
+    # 60 is the numerical saturation of exp (well below the float64 overflow at ~709).
     return 1.0 / (1.0 + np.exp(-np.clip(r * (x - mid), -60.0, 60.0)))
 
 
-def _g_log_logit(x: FloatArray, n: float, mid: float, c: float) -> FloatArray:
-    xs = np.maximum(x + c, 1e-12)
-    ms = max(mid + c, 1e-12)
+def _g_log_logit(x: FloatArray, n: float, mid: float) -> FloatArray:
+    xs = np.maximum(x, _positive_floor(x))
+    ms = max(mid, float(np.min(xs)))
     return 1.0 / (1.0 + np.exp(-np.clip(n * np.log(xs / ms), -60.0, 60.0)))
+
+
+def _unit_shape(g: FloatArray) -> FloatArray:
+    """Normalize a family's shape to span exactly [0, 1] on the data domain.
+
+    This is the shape/size split made literal: the normalized shape carries the Rune, while
+    amplitude and offset are the two linear parameters every family shares.
+    """
+    lo, hi = float(np.min(g)), float(np.max(g))
+    if not (np.isfinite(lo) and np.isfinite(hi)) or hi - lo <= 0.0:
+        return np.zeros_like(g)
+    return (g - lo) / (hi - lo)
 
 
 def _fit_string_shapes(
@@ -510,9 +531,19 @@ def _fit_string_shapes(
         rmse_u = float(np.sqrt(max(rss, 0.0) / n_pts))
         return rmse_u, rmse_u / u_amp
 
-    # Dimensionless e-folding scales on unit [0, 1] domain (e^-1 .. e^3).
-    e_scales = tuple(float(v) for v in np.geomspace(1.0 / math.e, math.e**3, 4))
-    e_wide = tuple(float(v) for v in np.geomspace(1.0 / math.e, math.e**5, 4))
+    # All bounds come from the normalized data domain, never from a tuned number:
+    # x in [0, 1] (per-window normalized time) and u in [0, 1] (zero-preserving height scale).
+    # A rate below 1/n is indistinguishable from a straight line at this resolution; a rate
+    # above n is already a step. Intercepts may leave the window's u-range by one full
+    # normalized amplitude, which is the entire height domain.
+    u_lo, u_hi = float(np.min(u)), float(np.max(u))
+    a_lo, a_hi = u_lo - 1.0, u_hi + 1.0
+    b_lo, b_hi = -1.0, 1.0
+    rate_lo, rate_hi = 1.0 / n_pts, float(n_pts)
+    # Profile-scan resolution (a compute knob, not a verdict threshold): how many geometric
+    # starts each scale parameter gets inside its data-derived bounds.
+    n_starts = 4
+    rates = tuple(float(v) for v in np.geomspace(rate_lo, rate_hi, n_starts))
     quartiles = (0.25, 0.5, 0.75)
 
     # 1. plain:plain:m1 -> Linear
@@ -523,143 +554,177 @@ def _fit_string_shapes(
         (Rune(YAxis.PLAIN, XAxis.PLAIN, 1, False), "Linear", *_errs(rss_plain), 2, p_plain, False)
     )
 
+    # Rates are optimized in log space (positive by construction and well scaled over the
+    # many decades between 1/n and n); the stored params are transformed back to data units.
+    log_rate_lo, log_rate_hi = math.log(rate_lo), math.log(rate_hi)
+
     # 2. plain:log:m1 -> Log
     def eval_log_x(xv: FloatArray, p: FloatArray) -> FloatArray:
-        return p[0] + p[1] * _g_log(xv, max(float(p[2]), 1e-9))
+        return p[0] + p[1] * _unit_shape(_g_log(xv, math.exp(float(p[2]))))
 
     cands_lx = [
-        np.array([*_ols_affine(_g_log(x, b), u), b], dtype=np.float64) for b in e_wide
+        np.array([*_ols_affine(_unit_shape(_g_log(x, k)), u), math.log(k)], dtype=np.float64)
+        for k in rates
     ]
-    rss_lx, p_lx = _polish_on_string(
+    rss_lx, q_lx = _polish_on_string(
         eval_log_x,
         _best_profile_start(eval_log_x, cands_lx, x, u),
-        np.array([-5.0, -1e4, 1e-6]),
-        np.array([5.0, 1e4, 1e4]),
+        np.array([a_lo, b_lo, log_rate_lo]),
+        np.array([a_hi, b_hi, log_rate_hi]),
         x,
         u,
     )
+    p_lx = q_lx.copy()
+    p_lx[2] = math.exp(float(q_lx[2]))
     raw_entries.append(
         (Rune(YAxis.PLAIN, XAxis.LOG, 1, False), "Log", *_errs(rss_lx), 3, p_lx, False)
     )
 
     # 3. log:plain:m1 -> Exponential
     def eval_log_y(xv: FloatArray, p: FloatArray) -> FloatArray:
-        return p[0] + p[1] * _g_exp(xv, max(float(p[2]), 1e-9))
+        return p[0] + p[1] * _unit_shape(_g_exp(xv, math.exp(float(p[2]))))
 
     cands_ly = [
-        np.array([*_ols_affine(_g_exp(x, k), u), k], dtype=np.float64) for k in e_scales
+        np.array([*_ols_affine(_unit_shape(_g_exp(x, k)), u), math.log(k)], dtype=np.float64)
+        for k in rates
     ]
-    rss_ly, p_ly = _polish_on_string(
+    rss_ly, q_ly = _polish_on_string(
         eval_log_y,
         _best_profile_start(eval_log_y, cands_ly, x, u),
-        np.array([-5.0, -1e3, 1e-6]),
-        np.array([5.0, 1e3, 150.0]),
+        np.array([a_lo, b_lo, log_rate_lo]),
+        np.array([a_hi, b_hi, log_rate_hi]),
         x,
         u,
     )
+    p_ly = q_ly.copy()
+    p_ly[2] = math.exp(float(q_ly[2]))
     raw_entries.append(
         (Rune(YAxis.LOG, XAxis.PLAIN, 1, False), "Exponential", *_errs(rss_ly), 3, p_ly, False)
     )
 
     # 4. log:log:m1 -> Sqrt (power family)
     def eval_log_log(xv: FloatArray, p: FloatArray) -> FloatArray:
-        return p[0] + p[1] * _g_power(xv, max(float(p[2]), 1e-9), float(p[3]))
+        return p[0] + p[1] * _unit_shape(_g_power(xv, math.exp(float(p[2])), float(p[3])))
 
+    powers = tuple(float(v) for v in np.linspace(-1.0, 1.0, n_starts))
     cands_ll = [
-        np.array([*_ols_affine(_g_power(x, b, pv), u), b, pv], dtype=np.float64)
-        for b in e_wide[:3]
-        for pv in (-0.5, 0.25, 0.5, 0.75)
+        np.array(
+            [*_ols_affine(_unit_shape(_g_power(x, k, pv)), u), math.log(k), pv],
+            dtype=np.float64,
+        )
+        for k in rates[:2]
+        for pv in powers
     ]
-    rss_ll, p_ll = _polish_on_string(
+    rss_ll, q_ll = _polish_on_string(
         eval_log_log,
         _best_profile_start(eval_log_log, cands_ll, x, u),
-        np.array([-5.0, -1e4, 1e-6, -1.5]),
-        np.array([5.0, 1e4, 1e5, 0.95]),
+        np.array([a_lo, b_lo, log_rate_lo, -1.0]),
+        np.array([a_hi, b_hi, log_rate_hi, 1.0]),
         x,
         u,
     )
+    p_ll = q_ll.copy()
+    p_ll[2] = math.exp(float(q_ll[2]))
     raw_entries.append(
         (Rune(YAxis.LOG, XAxis.LOG, 1, False), "Sqrt", *_errs(rss_ll), 4, p_ll, False)
     )
 
     # 5. logit:plain:m1 -> Logistic
     def eval_logit(xv: FloatArray, p: FloatArray) -> FloatArray:
-        return p[0] + p[1] * _g_logit(xv, float(p[2]), float(p[3]))
+        return p[0] + p[1] * _unit_shape(_g_logit(xv, math.exp(float(p[2])), float(p[3])))
 
     cands_sg = [
-        np.array([*_ols_affine(_g_logit(x, r, mid), u), r, mid], dtype=np.float64)
-        for r in (math.e**2, math.e**3)
+        np.array(
+            [*_ols_affine(_unit_shape(_g_logit(x, r, mid)), u), math.log(r), mid],
+            dtype=np.float64,
+        )
+        for r in rates
         for mid in quartiles
     ]
-    rss_sg, p_sg = _polish_on_string(
+    rss_sg, q_sg = _polish_on_string(
         eval_logit,
         _best_profile_start(eval_logit, cands_sg, x, u),
-        np.array([-5.0, -10.0, 0.5, -1.5]),
-        np.array([5.0, 10.0, 300.0, 2.5]),
+        np.array([a_lo, b_lo, log_rate_lo, 0.0]),
+        np.array([a_hi, b_hi, log_rate_hi, 1.0]),
         x,
         u,
     )
+    p_sg = q_sg.copy()
+    p_sg[2] = math.exp(float(q_sg[2]))
     raw_entries.append(
         (Rune(YAxis.LOGIT, XAxis.PLAIN, 1, False), "Logistic", *_errs(rss_sg), 4, p_sg, False)
     )
 
-    # 6. logit:log:m1 -> Hill (4 params: a, b, n, mid — symmetric with 4-param Logistic)
+    # 6. logit:log:m1 -> Hill (4 params: a, b, n, mid - symmetric with 4-param Logistic)
     def eval_log_logit(xv: FloatArray, p: FloatArray) -> FloatArray:
-        return p[0] + p[1] * _g_log_logit(xv, float(p[2]), float(p[3]), 0.0)
+        return p[0] + p[1] * _unit_shape(_g_log_logit(xv, math.exp(float(p[2])), float(p[3])))
 
     cands_hl = [
-        np.array([*_ols_affine(_g_log_logit(x, nv, mid, 0.0), u), nv, mid], dtype=np.float64)
-        for nv in (2.0, math.e**1.5, math.e**2.5)
+        np.array(
+            [*_ols_affine(_unit_shape(_g_log_logit(x, nv, mid)), u), math.log(nv), mid],
+            dtype=np.float64,
+        )
+        for nv in rates
         for mid in quartiles
     ]
-    rss_hl, p_hl = _polish_on_string(
+    rss_hl, q_hl = _polish_on_string(
         eval_log_logit,
         _best_profile_start(eval_log_logit, cands_hl, x, u),
-        np.array([-5.0, -10.0, 1.0, 0.02]),
-        np.array([5.0, 10.0, 30.0, 2.0]),
+        np.array([a_lo, b_lo, log_rate_lo, 0.0]),
+        np.array([a_hi, b_hi, log_rate_hi, 1.0]),
         x,
         u,
     )
+    p_hl = q_hl.copy()
+    p_hl[2] = math.exp(float(q_hl[2]))
     raw_entries.append(
         (Rune(YAxis.LOGIT, XAxis.LOG, 1, False), "Hill", *_errs(rss_hl), 4, p_hl, False)
     )
 
     # 7. log:plain:m2 -> BiExponential (same sign c1*c2 >= 0) or Pulse (opposite sign c1*c2 < 0)
     def eval_two_exp(xv: FloatArray, p: FloatArray) -> FloatArray:
-        k1 = float(p[2])
-        k2 = k1 + float(p[3])
+        k1 = math.exp(float(p[2]))
+        k2 = k1 + math.exp(float(p[3]))
         return p[0] * np.exp(-k1 * xv) + p[1] * np.exp(-k2 * xv)
 
     two_exp_rune = Rune(YAxis.LOG, XAxis.PLAIN, 2, False)
     cands_2e_same: list[FloatArray] = []
     cands_2e_opp: list[FloatArray] = []
-    for k1 in e_scales[:3]:
+    for k1 in rates:
         e1 = np.exp(-k1 * x)
-        for dk in e_scales[1:]:
+        for dk in rates:
             e2 = np.exp(-(k1 + dk) * x)
             coef, *_ = np.linalg.lstsq(np.column_stack([e1, e2]), u, rcond=None)
             c1, c2 = float(coef[0]), float(coef[1])
-            cands_2e_same.append(np.array([max(c1, 1e-3), max(c2, 1e-3), k1, dk], dtype=np.float64))
-            cands_2e_opp.append(np.array([max(c1, 1e-3), min(c2, -1e-3), k1, dk], dtype=np.float64))
+            cands_2e_same.append(
+                np.array([max(c1, 0.0), max(c2, 0.0), math.log(k1), math.log(dk)])
+            )
+            cands_2e_opp.append(
+                np.array([max(c1, 0.0), min(c2, 0.0), math.log(k1), math.log(dk)])
+            )
 
-    rss_bi, p_bi = _polish_on_string(
+    rss_bi, q_bi = _polish_on_string(
         eval_two_exp,
         _best_profile_start(eval_two_exp, cands_2e_same, x, u),
-        np.array([0.0, 0.0, 0.0, 0.2]),
-        np.array([50.0, 50.0, 60.0, 400.0]),
+        np.array([a_lo, 0.0, log_rate_lo, log_rate_lo]),
+        np.array([a_hi, b_hi, log_rate_hi, log_rate_hi]),
         x,
         u,
     )
+    p_bi = q_bi.copy()
+    p_bi[2], p_bi[3] = math.exp(float(q_bi[2])), math.exp(float(q_bi[3]))
     raw_entries.append((two_exp_rune, "BiExponential", *_errs(rss_bi), 4, p_bi, False))
 
-    rss_pu, p_pu = _polish_on_string(
+    rss_pu, q_pu = _polish_on_string(
         eval_two_exp,
         _best_profile_start(eval_two_exp, cands_2e_opp, x, u),
-        np.array([0.0, -50.0, 0.0, 0.2]),
-        np.array([50.0, 0.0, 60.0, 400.0]),
+        np.array([a_lo, b_lo, log_rate_lo, log_rate_lo]),
+        np.array([a_hi, 0.0, log_rate_hi, log_rate_hi]),
         x,
         u,
     )
+    p_pu = q_pu.copy()
+    p_pu[2], p_pu[3] = math.exp(float(q_pu[2])), math.exp(float(q_pu[3]))
     raw_entries.append((two_exp_rune, "Pulse", *_errs(rss_pu), 4, p_pu, True))
 
     # Exact Schwarz BIC on the continuous pulled-taut string using data-derived noise & pin budget.
@@ -707,27 +772,24 @@ def _fit_string_shapes(
     )
 
 
-def _sample_pulled_taut_window(
+def _sample_string_window(
     curve: "Curve",
     tau_start: float,
     tau_end: float,
 ) -> tuple[FloatArray, FloatArray, int]:
-    """Slice the pulled-taut uniform arc-length string on ``[tau_start, tau_end]``.
+    """Dense uniform-time samples of the continuous string on ``[tau_start, tau_end]``.
 
-    Uses ``curve.time`` / ``curve.height`` directly (uniformly spaced in pulled-taut arc length
-    ``s / L in [0, 1]``) and counts how many raw pins fall in the window for exact BIC ``n_obs``.
+    Reads ``curve.time`` / ``curve.height`` (the fitted string, never the raw jagged dots),
+    reparameterizes the window to ``x in [0, 1]``, and counts how many pins fall inside for
+    the exact BIC sample size ``n_obs``. Uniform in normalized time keeps each family in its
+    own natural independent variable, so e.g. an exponential is exactly linear in the log-y
+    Chart instead of being distorted by arc-length clustering near steep flanks.
     """
     ts = float(np.clip(tau_start, 0.0, 1.0))
     te = float(np.clip(tau_end, ts, 1.0))
-    if ts <= 0.0 and te >= 1.0:
-        return curve.time.copy(), curve.height.copy(), int(curve.trace.tau.size)
-
-    p0 = float(np.interp(ts, curve.time, curve.progress))
-    p1 = float(np.interp(te, curve.time, curve.progress))
-    n_arc = curve.progress.size
-    p_grid = np.linspace(p0, max(p1, p0 + 1e-6), n_arc, dtype=np.float64)
-    tau_q = np.interp(p_grid, curve.progress, curve.time)
-    u_q = np.interp(p_grid, curve.progress, curve.height)
+    n_arc = int(curve.time.size)
+    tau_q = np.linspace(ts, te, n_arc, dtype=np.float64)
+    u_q = np.interp(tau_q, curve.time, curve.height)
     span = max(float(tau_q[-1] - tau_q[0]), 1e-9)
     x_q = (tau_q - float(tau_q[0])) / span
     n_in = int(np.sum((curve.trace.tau >= ts - 1e-9) & (curve.trace.tau <= te + 1e-9)))
@@ -749,7 +811,7 @@ def _effective_noise_scale(curve: "Curve") -> float:
 def read_string_shape(curve: "Curve") -> StringShape:
     """Stage I: read Charts, Runes, and shape confidence set from the pulled-taut string & Ride."""
     sigma_data = _effective_noise_scale(curve)
-    x_full, u_full, n_full = _sample_pulled_taut_window(curve, 0.0, 1.0)
+    x_full, u_full, n_full = _sample_string_window(curve, 0.0, 1.0)
     linearity = chart_linearity_on_string(x_full, u_full)
     matches = _fit_string_shapes(x_full, u_full, n_obs=n_full, sigma_data=sigma_data)
     top = matches[0]
@@ -766,7 +828,7 @@ def read_string_shape(curve: "Curve") -> StringShape:
         if w0 <= 0.0 and w1 >= 1.0:
             best_w = top
         else:
-            xw, uw, nw = _sample_pulled_taut_window(curve, w0, w1)
+            xw, uw, nw = _sample_string_window(curve, w0, w1)
             best_w = _fit_string_shapes(xw, uw, n_obs=nw, sigma_data=sigma_data)[0]
         win_runes.append(
             WindowRune(
