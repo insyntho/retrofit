@@ -129,12 +129,12 @@ def _eval_one_curve(args: tuple[RuneSpec, int, float, float, int]) -> CurveOutco
     if t_fit is None or not np.isfinite(t_fit.aicc):
         verdict = WindowLabel.UNDERDETERMINED
         reason = "target-not-evaluable"
-    elif t_fit.rss / (max(n_pts - t_fit.n_params, 1) * sigma2) > 3.0:
-        verdict = WindowLabel.INVALID
-        reason = "target-misfit"
     elif any(not np.isfinite(m) for m in margins.values()):
         verdict = WindowLabel.UNDERDETERMINED
         reason = "rival-not-evaluable"
+    elif t_fit.rss / (max(n_pts - t_fit.n_params, 1) * sigma2) > 3.0:
+        verdict = WindowLabel.INVALID
+        reason = "target-misfit"
     else:
         verdict = verdict_from_margins(true_rune, margins, delta)
         reason = {
@@ -212,7 +212,6 @@ def _short(r: RuneSpec) -> str:
         "log-height-2-pos": "lh-2+",
         "log-height-2-neg": "lh-2-",
         "logit": "logit",
-        "logit-log-x": "lgt-lx",
     }[r.key]
 
 

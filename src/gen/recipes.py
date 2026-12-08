@@ -12,7 +12,6 @@ from src.gen.types import (
     LOG_HEIGHT_X,
     LOG_HEIGHT_X2_NEG,
     LOG_HEIGHT_X2_POS,
-    LOGIT_LOG_X,
     LOGIT_X,
     PLAIN_LOG_X,
     PLAIN_X,
@@ -44,9 +43,8 @@ CONFUSABLE_NEIGHBORS: dict[RuneSpec, tuple[RuneSpec, ...]] = _RuneKeyDict(
         LOG_HEIGHT_X: (LOG_HEIGHT_X2_POS, LOG_HEIGHT_LOG_X, PLAIN_LOG_X, PLAIN_X),
         LOG_HEIGHT_LOG_X: (PLAIN_LOG_X, LOG_HEIGHT_X, PLAIN_X),
         LOG_HEIGHT_X2_POS: (LOG_HEIGHT_X, LOG_HEIGHT_X2_NEG, LOG_HEIGHT_LOG_X),
-        LOG_HEIGHT_X2_NEG: (LOG_HEIGHT_X2_POS, LOGIT_X, LOGIT_LOG_X),
-        LOGIT_X: (LOGIT_LOG_X, LOG_HEIGHT_X, PLAIN_X),
-        LOGIT_LOG_X: (LOGIT_X, LOG_HEIGHT_X, LOG_HEIGHT_X2_NEG),
+        LOG_HEIGHT_X2_NEG: (LOG_HEIGHT_X2_POS, LOGIT_X, LOG_HEIGHT_X),
+        LOGIT_X: (LOG_HEIGHT_X, LOG_HEIGHT_X2_NEG, PLAIN_X),
     }
 )
 
@@ -295,7 +293,8 @@ def sample_truth_recipe(
             "raw_boxes": boxes,
         }
 
-    if rune == LOGIT_X:
+    # LOGIT_X: covers both symmetric logistic (~60%) and skewed log-logistic (~40%) switches.
+    if rng.random() < 0.60:
         k_cap = float(rng.uniform(0.9, 2.2))
         ratio = float(rng.uniform(8.0, 75.0))
         t_inflect = float(rng.uniform(0.24, 0.72)) * span
@@ -320,7 +319,6 @@ def sample_truth_recipe(
             "raw_boxes": [(LOGIT_X, t_start, t_end, tau_inf)],
         }
 
-    # LOGIT_LOG_X: pure analytic log-logistic (Hill in shifted log-time)
     n_coeff = float(rng.uniform(2.2, 7.5))
     tau_mid = float(rng.uniform(0.18, 0.52))
     tau_shift = float(rng.uniform(0.0, 0.06)) if rng.random() < 0.4 else 0.0
@@ -362,7 +360,7 @@ def sample_truth_recipe(
             "offset": base_off,
         },
         "variant": variant,
-        "raw_boxes": [(LOGIT_LOG_X, t_start, t_end, tau_inf)],
+        "raw_boxes": [(LOGIT_X, t_start, t_end, tau_inf)],
     }
 
 

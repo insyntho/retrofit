@@ -12,7 +12,7 @@ from src.gen import (
     CONFERENCE_RUNES,
     LOG_HEIGHT_LOG_X,
     LOG_HEIGHT_X2_NEG,
-    LOGIT_LOG_X,
+    LOGIT_X,
     PLAIN_X,
     VALID_SHAPE_TYPES,
     GeneratorConfig,
@@ -43,8 +43,8 @@ def _assert_kebab_keys(obj: Any, prefix: str = "") -> None:
 
 
 def test_rune_spec_grammar_and_aliases() -> None:
-    assert len(CONFERENCE_RUNES) == 8
-    assert len(VALID_SHAPE_TYPES) == 8
+    assert len(CONFERENCE_RUNES) == 7
+    assert len(VALID_SHAPE_TYPES) == 7
     assert not hasattr(ShapeType, "MICHAELIS_MENTEN")
     assert not hasattr(ShapeType, "DAMPED_WAVE")
 
@@ -53,13 +53,16 @@ def test_rune_spec_grammar_and_aliases() -> None:
     assert resolve_rune("power") == LOG_HEIGHT_LOG_X
     assert resolve_rune("sqrt") == LOG_HEIGHT_LOG_X
     assert resolve_rune("pulse") == LOG_HEIGHT_X2_NEG
-    assert resolve_rune("log-logistic") == LOGIT_LOG_X
-    assert resolve_rune(ShapeType.HILL) == LOGIT_LOG_X
+    assert resolve_rune("log-logistic") == LOGIT_X
+    assert resolve_rune("logit-log-x") == LOGIT_X
+    assert resolve_rune(ShapeType.HILL) == LOGIT_X
 
     with pytest.raises(ValueError):
         RuneSpec(Nucleus.PLAIN, XAxis.X, components=2)
     with pytest.raises(ValueError):
         RuneSpec(Nucleus.LOG_HEIGHT, XAxis.X, components=1, sign=-1)
+    with pytest.raises(ValueError):
+        RuneSpec(Nucleus.LOGIT, XAxis.LOG_X)
     with pytest.raises(ValueError):
         resolve_rune("damped-wave")
 

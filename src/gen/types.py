@@ -55,6 +55,8 @@ class RuneSpec:
             raise ValueError("components=2 is only defined for log-height on linear x")
         if self.components == 1 and self.sign != 1:
             raise ValueError("sign=-1 is only a shape modifier when components=2")
+        if self.nucleus is Nucleus.LOGIT and self.x_axis is XAxis.LOG_X:
+            raise ValueError("logit collapses x and log-x into one rune (Nucleus.LOGIT, XAxis.X)")
 
     @property
     def key(self) -> str:
@@ -80,7 +82,8 @@ class RuneSpec:
         }
 
 
-# Canonical conference rune set: 3 nuclei + modifiers, all pure analytic shapes.
+# Canonical conference rune set: 3 nuclei + modifiers, 7 pure analytic runes.
+# Logit covers both symmetric (x) and skewed (log-x / Hill) S-switches as two forms of one rune.
 PLAIN_X = RuneSpec(Nucleus.PLAIN, XAxis.X)
 PLAIN_LOG_X = RuneSpec(Nucleus.PLAIN, XAxis.LOG_X)
 LOG_HEIGHT_X = RuneSpec(Nucleus.LOG_HEIGHT, XAxis.X, components=1, sign=1)
@@ -88,7 +91,6 @@ LOG_HEIGHT_LOG_X = RuneSpec(Nucleus.LOG_HEIGHT, XAxis.LOG_X, components=1, sign=
 LOG_HEIGHT_X2_POS = RuneSpec(Nucleus.LOG_HEIGHT, XAxis.X, components=2, sign=1)
 LOG_HEIGHT_X2_NEG = RuneSpec(Nucleus.LOG_HEIGHT, XAxis.X, components=2, sign=-1)
 LOGIT_X = RuneSpec(Nucleus.LOGIT, XAxis.X)
-LOGIT_LOG_X = RuneSpec(Nucleus.LOGIT, XAxis.LOG_X)
 
 CONFERENCE_RUNES: tuple[RuneSpec, ...] = (
     PLAIN_X,
@@ -98,7 +100,6 @@ CONFERENCE_RUNES: tuple[RuneSpec, ...] = (
     LOG_HEIGHT_X2_POS,
     LOG_HEIGHT_X2_NEG,
     LOGIT_X,
-    LOGIT_LOG_X,
 )
 
 
@@ -124,16 +125,19 @@ RUNE_TO_ALIAS: dict[RuneSpec, ShapeType] = {
     LOG_HEIGHT_X2_POS: ShapeType.BIEXPONENTIAL,
     LOG_HEIGHT_X2_NEG: ShapeType.PULSE,
     LOGIT_X: ShapeType.LOGISTIC,
-    LOGIT_LOG_X: ShapeType.HILL,
 }
 
-ALIAS_TO_RUNE: dict[ShapeType, RuneSpec] = {v: k for k, v in RUNE_TO_ALIAS.items()}
+ALIAS_TO_RUNE: dict[ShapeType, RuneSpec] = {
+    **{v: k for k, v in RUNE_TO_ALIAS.items()},
+    ShapeType.HILL: LOGIT_X,
+}
 
 _STR_TO_RUNE: dict[str, RuneSpec] = {
     **{r.key: r for r in CONFERENCE_RUNES},
-    **{alias.value: r for r, alias in RUNE_TO_ALIAS.items()},
+    **{alias.value: r for alias, r in ALIAS_TO_RUNE.items()},
     "power": LOG_HEIGHT_LOG_X,
-    "log-logistic": LOGIT_LOG_X,
+    "log-logistic": LOGIT_X,
+    "logit-log-x": LOGIT_X,
 }
 
 VALID_SHAPE_TYPES: tuple[ShapeType, ...] = tuple(RUNE_TO_ALIAS[r] for r in CONFERENCE_RUNES)

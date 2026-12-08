@@ -131,6 +131,7 @@ def expected_window(
         if warm is not None:
             warm.setdefault(target_rune, {})[t_fit.form] = t_fit.params
         d_t = float(t_fit.rss / sigma2)
+        k_t = t_fit.n_params
     aicc_t = _expected_aicc(max(n - k_t, 1) + d_t, n, k_t)
     margins: dict[RuneSpec, float] = {}
     for rival in rivals:
@@ -144,7 +145,7 @@ def expected_window(
         if warm is not None:
             warm.setdefault(rival, {})[fit.form] = fit.params
         d_sum = float(fit.rss / sigma2)
-        aicc_r = _expected_aicc(max(n - k_r, 1) + d_sum, n, k_r)
+        aicc_r = _expected_aicc(max(n - fit.n_params, 1) + d_sum, n, fit.n_params)
         margins[rival] = aicc_r - aicc_t
     return ExpectedWindow(tau_start, tau_end, n, target_rune, margins)
 

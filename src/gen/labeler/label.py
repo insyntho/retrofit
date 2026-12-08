@@ -211,12 +211,12 @@ def label_window(
     if not np.isfinite(t_fit.aicc):
         return verdict(WindowLabel.UNDERDETERMINED, "target-not-evaluable", float("nan"), fits)
 
+    if any(not np.isfinite(f.aicc) for f in rival_fits):
+        return verdict(WindowLabel.UNDERDETERMINED, "rival-not-evaluable", float("nan"), fits)
+
     dof = max(n - t_fit.n_params, 1)
     if t_fit.rss / (dof * sigma2) > misfit_chi2:
         return verdict(WindowLabel.INVALID, "target-misfit", float("nan"), fits)
-
-    if any(not np.isfinite(f.aicc) for f in rival_fits):
-        return verdict(WindowLabel.UNDERDETERMINED, "rival-not-evaluable", float("nan"), fits)
 
     margins = {f.rune: float(f.aicc - t_fit.aicc) for f in rival_fits}
     margin = min(margins.values()) if margins else float("inf")

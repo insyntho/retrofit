@@ -20,7 +20,6 @@ from src.gen.types import (
     LOG_HEIGHT_X,
     LOG_HEIGHT_X2_NEG,
     LOG_HEIGHT_X2_POS,
-    LOGIT_LOG_X,
     LOGIT_X,
     PLAIN_LOG_X,
     PLAIN_X,
@@ -250,11 +249,12 @@ _INF = 1e3
 
 # Exact nesting partial order: target -> richer rivals that contain target as a boundary limit.
 # For these pairs the simpler target passes by parsimony when its AICc margin is >= 0.
+# - PLAIN_X sits in LOGIT_X as r -> 0 around the inflection point.
+# - LOG_HEIGHT_X sits in LOGIT_X in the tail (m << 0 or m >> 1).
 NESTED_IN: dict[RuneSpec, frozenset[RuneSpec]] = {
-    PLAIN_X: frozenset({PLAIN_LOG_X, LOG_HEIGHT_X, LOG_HEIGHT_LOG_X}),
+    PLAIN_X: frozenset({PLAIN_LOG_X, LOG_HEIGHT_X, LOG_HEIGHT_LOG_X, LOGIT_X}),
     PLAIN_LOG_X: frozenset({LOG_HEIGHT_LOG_X}),
-    LOG_HEIGHT_X: frozenset({LOG_HEIGHT_LOG_X, LOG_HEIGHT_X2_POS, LOG_HEIGHT_X2_NEG}),
-    LOGIT_X: frozenset({LOGIT_LOG_X}),
+    LOG_HEIGHT_X: frozenset({LOG_HEIGHT_LOG_X, LOG_HEIGHT_X2_POS, LOG_HEIGHT_X2_NEG, LOGIT_X}),
 }
 
 FAMILIES: dict[RuneSpec, tuple[Form, ...]] = {
@@ -312,8 +312,6 @@ FAMILIES: dict[RuneSpec, tuple[Form, ...]] = {
             _arr(5.0, 10.0, 300.0, 2.5),
             _logit_x_starts,
         ),
-    ),
-    LOGIT_LOG_X: (
         Form(
             "logit-log-x",
             _logit_log_x,
