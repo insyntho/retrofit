@@ -179,12 +179,21 @@ def verdict_from_margins(
     margins: dict[Rune, float],
     delta: float,
 ) -> WindowLabel:
-    """Three-way verdict from per-rival margins (rival AICc minus target AICc)."""
+    """Three-way verdict from per-rival margins (rival AICc minus target AICc).
+
+    A rival that wins by ``delta`` makes the target INVALID only when the rival is *not*
+    nested in the target. When a simpler nested rival wins, the extra parameters of the
+    target are merely unsupported by the data (the target still contains the rival as a
+    special case), so the honest verdict is UNDERDETERMINED, not INVALID.
+    """
     t_rune = resolve_rune(target)
     if any(not np.isfinite(m) for m in margins.values()):
         return WindowLabel.UNDERDETERMINED
-    if any(m <= -delta for m in margins.values()):
+    beaten = tuple(r for r, m in margins.items() if m <= -delta)
+    if any(not is_nested_in(r, t_rune) for r in beaten):
         return WindowLabel.INVALID
+    if beaten:
+        return WindowLabel.UNDERDETERMINED
     if all(m >= required_margin(t_rune, r, delta) for r, m in margins.items()):
         return WindowLabel.RUNE
     return WindowLabel.UNDERDETERMINED

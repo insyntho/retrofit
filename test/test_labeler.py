@@ -12,6 +12,7 @@ from src.gen.labeler import (
     fit_rune,
     label_window,
     observations,
+    verdict_from_margins,
 )
 
 NOISE = 0.01
@@ -218,6 +219,22 @@ def test_evidence_box_reaches_into_where_rival_deviates() -> None:
     )
     assert few.n_obs == 5
     assert few.margin == float("-inf")
+
+
+def test_nested_rival_win_is_underdetermined_not_invalid() -> None:
+    """A simpler nested rival winning only rejects the target's extra params, not the target."""
+    rich = Rune(YAxis.LOG, XAxis.PLAIN, 2, False)
+    simple = Rune(YAxis.LOG, XAxis.PLAIN, 1, False)
+    # simple is a special case of rich: its win cannot invalidate rich.
+    assert verdict_from_margins(rich, {simple: -8.0}, 4.0) is WindowLabel.UNDERDETERMINED
+    # A richer rival winning does reject the target.
+    logit = Rune(YAxis.LOGIT, XAxis.PLAIN, 1, False)
+    assert verdict_from_margins(simple, {logit: -8.0}, 4.0) is WindowLabel.INVALID
+    # Non-nested rival winning also rejects the target.
+    wave = Rune(YAxis.PLAIN, XAxis.PLAIN, 1, True)
+    assert verdict_from_margins(simple, {wave: -8.0}, 4.0) is WindowLabel.INVALID
+    # Within delta nothing is rejected.
+    assert verdict_from_margins(rich, {simple: -2.0}, 4.0) is WindowLabel.UNDERDETERMINED
 
 
 def test_worksheets_kinds_and_minimality() -> None:
