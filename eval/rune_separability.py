@@ -1,11 +1,12 @@
-"""Monte-Carlo separability matrix across all 8 runes built from the 5 charts.
+"""Monte-Carlo separability matrix for compositional ``Rune(y, x, m, osc)`` over the frontier.
 
-Measures pairwise AICc separation, full-catalog 3-way verdicts (type / underdetermined /
-invalid), and chart-level separability at sparse sample counts (n = 6, 10, 15, 25) and
-realistic observation noise (default 4.5% of amplitude).
+Measures full-frontier 3-way verdicts (``rune`` / ``underdetermined`` / ``invalid``),
+per-factor identifiability (``y``, ``x``, ``m``, ``osc``, ``chart``) from AICc confidence sets,
+and pairwise separation at sparse sample counts (default ``n = 7, 10, 15, 25``) and realistic
+observation noise (default 4.5% of amplitude).
 
 Usage:
-    uv run python eval/rune_separability.py --curves-per-rune 40 --noise 0.045
+    uv run python eval/rune_separability.py --curves-per-case 40 --noise 0.045
 """
 
 import argparse
@@ -17,9 +18,10 @@ from typing import Any
 import numpy as np
 
 from lib.io.contract import build_trace
-from src.gen.labeler.families import FAMILIES
+from src.gen.labeler.families import build_form, frontier_runes
 from src.gen.labeler.label import (
     WindowLabel,
+    factor_confidence_sets,
     fit_rune,
     observations,
     required_margin,
@@ -27,24 +29,49 @@ from src.gen.labeler.label import (
 )
 from src.gen.recipes import sample_truth_recipe
 from src.gen.sampling import _strictly_increasing_tau, add_observation_noise
-from src.gen.types import RUNES, Chart, Rune
+from src.gen.types import Chart, Rune, XAxis, YAxis
 
-DEFAULT_N_LIST: tuple[int, ...] = (6, 10, 15, 25)
+DEFAULT_N_LIST: tuple[int, ...] = (7, 10, 15, 25)
+
+
+@dataclass(frozen=True, slots=True)
+class EvalCaseSpec:
+    """One synthetic benchmark case mapped to its true compositional ``Rune(y, x, m, osc)``."""
+
+    name: str
+    rune: Rune
+    variant: str | None = None
+
+
+def benchmark_cases() -> tuple[EvalCaseSpec, ...]:
+    """All frontier runes, splitting ``log:plain:m2`` into ``biexp`` and ``pulse`` sub-cases."""
+    two_exp = Rune(YAxis.LOG, XAxis.PLAIN, 2, False)
+    out: list[EvalCaseSpec] = []
+    for r in frontier_runes():
+        if r == two_exp:
+            out.append(EvalCaseSpec("log:plain:m2(biexp)", r, variant="biexp"))
+            out.append(EvalCaseSpec("log:plain:m2(pulse)", r, variant="pulse"))
+        else:
+            out.append(EvalCaseSpec(r.key, r, variant=None))
+    return tuple(out)
 
 
 @dataclass(frozen=True, slots=True)
 class CurveOutcome:
-    """Fits and verdicts for one synthetic curve evaluated against all runes."""
+    """Fits, verdicts, and factor-level identifiability for one synthetic curve."""
 
+    case_name: str
     true_rune: Rune
     verdict: WindowLabel
     reason: str
-    # rival -> "pass" | "tie" | "rival-wins" | "undef"
     pair_status: dict[Rune, str]
-    # True if best fit in true chart beats best fit in every foreign chart
     chart_separated: bool
-    # Set of runes within delta of the best finite AICc (confidence set proxy)
     plausible_set: tuple[Rune, ...]
+    y_identified: bool
+    x_identified: bool
+    m_identified: bool
+    osc_identified: bool
+    sign_correct: bool | None = None
 
 
 def _sample_n_timestamps(rng: np.random.Generator, n_pts: int) -> np.ndarray:
@@ -68,14 +95,16 @@ def _sample_n_timestamps(rng: np.random.Generator, n_pts: int) -> np.ndarray:
     return t0 + tau * span
 
 
-def _eval_one_curve(args: tuple[Rune, int, float, float, int]) -> CurveOutcome:
-    true_rune, n_pts, noise_frac, delta, seed = args
+def _eval_one_curve(args: tuple[EvalCaseSpec, int, float, float, int]) -> CurveOutcome:
+    spec, n_pts, noise_frac, delta, seed = args
+    true_rune = spec.rune
     rng = np.random.default_rng(seed)
+    frontier = frontier_runes()
 
     for _ in range(25):
         t_obs = _sample_n_timestamps(rng, n_pts)
         t_dense = np.linspace(float(t_obs[0]), float(t_obs[-1]), 128, dtype=np.float64)
-        rec = sample_truth_recipe(true_rune, rng, t_obs, t_dense)
+        rec = sample_truth_recipe(true_rune, rng, t_obs, t_dense, variant=spec.variant)
         y_clean = np.asarray(rec["y_obs"], dtype=np.float64)
         if not np.all(np.isfinite(y_clean)) or float(np.max(y_clean)) <= 1e-6:
             continue
@@ -87,21 +116,21 @@ def _eval_one_curve(args: tuple[Rune, int, float, float, int]) -> CurveOutcome:
         sigma_u = float(noise_frac * amp / max(trace.scale.y_scale, 1e-9))
         break
     else:
-        raise RuntimeError(f"Failed to sample valid trace for {true_rune}")
+        raise RuntimeError(f"Failed to sample valid trace for {spec.name}")
 
     tau_obs, u_obs = observations(trace)
     sigma2 = max(sigma_u * sigma_u, 1e-8)
     var_floor = 0.1 * sigma2
 
     def _evaluable(r: Rune) -> bool:
-        return any(n_pts - (f.n_params + 1) - 1 > 0 for f in FAMILIES[r])
+        return n_pts - (build_form(r).n_params + 1) - 1 > 0
 
-    fits = {r: fit_rune(r, tau_obs, u_obs, var_floor) for r in RUNES if _evaluable(r)}
+    fits = {r: fit_rune(r, tau_obs, u_obs, var_floor) for r in frontier if _evaluable(r)}
     t_fit = fits.get(true_rune)
 
     pair_status: dict[Rune, str] = {}
     margins: dict[Rune, float] = {}
-    for rival in RUNES:
+    for rival in frontier:
         if rival == true_rune:
             continue
         r_fit = fits.get(rival)
@@ -124,7 +153,6 @@ def _eval_one_curve(args: tuple[Rune, int, float, float, int]) -> CurveOutcome:
         else:
             pair_status[rival] = "tie"
 
-    # Full-catalog verdict: small-n unevaluable rivals always yield underdetermined.
     if t_fit is None or not np.isfinite(t_fit.aicc):
         verdict = WindowLabel.UNDERDETERMINED
         reason = "target-not-evaluable"
@@ -137,18 +165,13 @@ def _eval_one_curve(args: tuple[Rune, int, float, float, int]) -> CurveOutcome:
     else:
         verdict = verdict_from_margins(true_rune, margins, delta)
         reason = {
-            WindowLabel.TYPE: "target-wins",
+            WindowLabel.RUNE: "target-wins",
             WindowLabel.INVALID: "rival-wins",
             WindowLabel.UNDERDETERMINED: "too-close",
         }[verdict]
 
+    conf = factor_confidence_sets(tuple(fits.values()), delta=delta)
     finite_fits = {r: f.aicc for r, f in fits.items() if np.isfinite(f.aicc)}
-    if finite_fits:
-        best_aicc = min(finite_fits.values())
-        plausible = tuple(r for r, sc in finite_fits.items() if sc - best_aicc <= delta)
-    else:
-        plausible = ()
-
     same_chart = [sc for r, sc in finite_fits.items() if r.chart is true_rune.chart]
     other_chart = [sc for r, sc in finite_fits.items() if r.chart is not true_rune.chart]
     if same_chart and other_chart:
@@ -157,20 +180,31 @@ def _eval_one_curve(args: tuple[Rune, int, float, float, int]) -> CurveOutcome:
     else:
         chart_sep = False
 
+    sign_ok: bool | None = None
+    if spec.variant in ("biexp", "pulse") and t_fit is not None and t_fit.size_params.size >= 2:
+        same_sign = float(t_fit.size_params[0]) * float(t_fit.size_params[1]) > 0.0
+        sign_ok = same_sign == (spec.variant == "biexp")
+
     return CurveOutcome(
+        case_name=spec.name,
         true_rune=true_rune,
         verdict=verdict,
         reason=reason,
         pair_status=pair_status,
         chart_separated=chart_sep,
-        plausible_set=plausible,
+        plausible_set=conf.runes,
+        y_identified=conf.y_axes == {true_rune.y},
+        x_identified=conf.x_axes == {true_rune.x},
+        m_identified=conf.m_values == {true_rune.m},
+        osc_identified=conf.osc_values == {true_rune.osc},
+        sign_correct=sign_ok,
     )
 
 
 def run_separability_study(
     *,
     n_list: tuple[int, ...] = DEFAULT_N_LIST,
-    curves_per_rune: int = 40,
+    curves_per_case: int = 40,
     noise_frac: float = 0.045,
     delta: float = 4.0,
     seed: int = 2026,
@@ -178,17 +212,18 @@ def run_separability_study(
 ) -> dict[int, list[CurveOutcome]]:
     """Run Monte-Carlo separability matrix across all n in n_list."""
     workers = n_jobs if n_jobs is not None else max(1, os.cpu_count() or 2)
+    cases = benchmark_cases()
     results: dict[int, list[CurveOutcome]] = {}
     root_ss = np.random.SeedSequence(seed)
 
     for n_pts in n_list:
-        child_seeds = root_ss.spawn(len(RUNES) * curves_per_rune)
-        tasks: list[tuple[Rune, int, float, float, int]] = []
+        child_seeds = root_ss.spawn(len(cases) * curves_per_case)
+        tasks: list[tuple[EvalCaseSpec, int, float, float, int]] = []
         idx = 0
-        for rune in RUNES:
-            for _ in range(curves_per_rune):
+        for spec in cases:
+            for _ in range(curves_per_case):
                 s = int(child_seeds[idx].generate_state(1)[0])
-                tasks.append((rune, n_pts, noise_frac, delta, s))
+                tasks.append((spec, n_pts, noise_frac, delta, s))
                 idx += 1
         if workers == 1:
             outcomes = [_eval_one_curve(t) for t in tasks]
@@ -201,15 +236,16 @@ def run_separability_study(
 
 def _short(r: Rune) -> str:
     return {
-        "plain": "plain",
-        "log-x": "log-x",
-        "log-log": "loglog",
-        "log-y": "log-y",
-        "log-y-m2-pos": "ly2+",
-        "log-y-m2-neg": "ly2-",
-        "log-y-m2-osc": "ly-osc",
-        "logit": "logit",
-    }[r.key]
+        "plain:plain:m1": "p:p:1",
+        "plain:log:m1": "p:l:1",
+        "log:plain:m1": "l:p:1",
+        "log:log:m1": "l:l:1",
+        "logit:plain:m1": "s:p:1",
+        "logit:log:m1": "s:l:1",
+        "log:plain:m2": "l:p:2",
+        "plain:plain:m1:osc": "p:osc",
+        "log:plain:m1:osc": "l:osc",
+    }.get(r.key, r.key)
 
 
 def format_report(
@@ -218,92 +254,92 @@ def format_report(
     noise_frac: float,
     delta: float,
 ) -> str:
-    """Format a compact markdown-friendly separability report."""
+    """Format a compact markdown report with verdicts, factor ID, and pairwise separation."""
+    frontier = frontier_runes()
+    cases = benchmark_cases()
     lines: list[str] = [
-        f"# Rune Separability Matrix (noise={noise_frac * 100:.1f}%, delta={delta:g})",
+        f"# Compositional Rune(y, x, m, osc) Separability "
+        f"(noise={noise_frac * 100:.1f}%, delta={delta:g})",
         "",
     ]
     for n_pts, outcomes in results.items():
-        by_rune: dict[Rune, list[CurveOutcome]] = {r: [] for r in RUNES}
+        by_case: dict[str, list[CurveOutcome]] = {c.name: [] for c in cases}
         for o in outcomes:
-            by_rune[o.true_rune].append(o)
+            by_case[o.case_name].append(o)
 
-        lines.append(f"## n = {n_pts} dots ({len(outcomes) // len(RUNES)} curves/rune)")
+        lines.append(f"## n = {n_pts} dots ({len(outcomes) // len(cases)} curves/case)")
         lines.append("")
-        lines.append("### Full-catalog verdicts & chart separation")
+        lines.append("### Full-frontier verdicts & factor-level identifiability")
         lines.append(
-            "| true rune | %TYPE | %UNDET | %INV | %undef-rival | %chart-sep | avg |set| |"
+            "| case | %RUNE | %UNDET | %INV | `y` ID | `x` ID | "
+            "`m` ID | `osc` ID | %chart | avg |S| | c1*c2 |"
         )
-        lines.append("|---|---:|---:|---:|---:|---:|---:|")
-        for r in RUNES:
-            rows = by_rune[r]
-            m = len(rows)
-            p_type = 100.0 * sum(o.verdict is WindowLabel.TYPE for o in rows) / m
-            p_und = 100.0 * sum(o.verdict is WindowLabel.UNDERDETERMINED for o in rows) / m
-            p_inv = 100.0 * sum(o.verdict is WindowLabel.INVALID for o in rows) / m
-            p_undef = (
-                100.0
-                * sum(o.reason in ("target-not-evaluable", "rival-not-evaluable") for o in rows)
-                / m
-            )
-            p_chart = 100.0 * sum(o.chart_separated for o in rows) / m
-            avg_set = float(np.mean([len(o.plausible_set) for o in rows]))
+        lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for spec in cases:
+            rows = by_case[spec.name]
+            cnt = len(rows)
+            p_rune = 100.0 * sum(o.verdict is WindowLabel.RUNE for o in rows) / cnt
+            p_und = 100.0 * sum(o.verdict is WindowLabel.UNDERDETERMINED for o in rows) / cnt
+            p_inv = 100.0 * sum(o.verdict is WindowLabel.INVALID for o in rows) / cnt
+            p_y = 100.0 * sum(o.y_identified for o in rows) / cnt
+            p_x = 100.0 * sum(o.x_identified for o in rows) / cnt
+            p_m = 100.0 * sum(o.m_identified for o in rows) / cnt
+            p_osc = 100.0 * sum(o.osc_identified for o in rows) / cnt
+            p_ch = 100.0 * sum(o.chart_separated for o in rows) / cnt
+            avg_s = float(np.mean([len(o.plausible_set) for o in rows]))
+            signs = [o.sign_correct for o in rows if o.sign_correct is not None]
+            s_col = f"{100.0 * sum(signs) / len(signs):5.1f}%" if signs else "  —  "
             lines.append(
-                f"| `{r.key}` | {p_type:5.1f}% | {p_und:5.1f}% | {p_inv:5.1f}% | "
-                f"{p_undef:5.1f}% | {p_chart:5.1f}% | {avg_set:4.2f} |"
+                f"| `{spec.name}` | {p_rune:5.1f}% | {p_und:5.1f}% | {p_inv:5.1f}% | "
+                f"{p_y:5.1f}% | {p_x:5.1f}% | {p_m:5.1f}% | {p_osc:5.1f}% | "
+                f"{p_ch:5.1f}% | {avg_s:4.2f} | {s_col} |"
             )
 
         lines.append("")
         lines.append("### Pairwise % separation P(row beats col by required margin)")
-        hdr = "| true \\\\ rival | " + " | ".join(_short(r) for r in RUNES) + " |"
-        sep = "|---|" + "|".join("---:" for _ in RUNES) + "|"
-        lines.append(hdr)
-        lines.append(sep)
-        for r_true in RUNES:
-            rows = by_rune[r_true]
-            m = len(rows)
+        hdr = "| true \\\\ rival | " + " | ".join(_short(r) for r in frontier) + " |"
+        sep = "|---|" + "|".join("---:" for _ in frontier) + "|"
+        lines.extend([hdr, sep])
+        for spec in cases:
+            rows = by_case[spec.name]
             cells: list[str] = []
-            for r_riv in RUNES:
-                if r_riv == r_true:
+            for rival in frontier:
+                if rival == spec.rune:
                     cells.append("—")
                 else:
-                    n_undef = sum(o.pair_status[r_riv] == "undef" for o in rows)
-                    if n_undef == m:
+                    statuses = [o.pair_status[rival] for o in rows]
+                    n_undef = sum(s == "undef" for s in statuses)
+                    if n_undef == len(statuses):
                         cells.append("undef")
                     else:
-                        pct = 100.0 * sum(o.pair_status[r_riv] == "pass" for o in rows) / m
-                        cells.append(f"{pct:4.0f}%")
-            lines.append(f"| `{_short(r_true)}` | " + " | ".join(cells) + " |")
+                        p_pass = 100.0 * sum(s == "pass" for s in statuses) / len(statuses)
+                        cells.append(f"{p_pass:4.0f}%")
+            lines.append(f"| `{spec.name}` | " + " | ".join(cells) + " |")
         lines.append("")
     return "\n".join(lines)
 
 
 def main(argv: list[str] | None = None) -> dict[str, Any]:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--curves-per-rune", type=int, default=40)
+    parser = argparse.ArgumentParser(description="Compositional Rune(y, x, m, osc) separability")
+    parser.add_argument("--curves-per-case", type=int, default=40)
     parser.add_argument("--noise", type=float, default=0.045)
     parser.add_argument("--delta", type=float, default=4.0)
     parser.add_argument("--seed", type=int, default=2026)
-    parser.add_argument("--jobs", type=int, default=None)
-    parser.add_argument(
-        "--n",
-        type=int,
-        nargs="+",
-        default=list(DEFAULT_N_LIST),
-        help="Dot counts to evaluate (default: 6 10 15 25)",
-    )
+    parser.add_argument("--n-jobs", type=int, default=None)
+    parser.add_argument("--n-csv", type=str, default="7,10,15,25")
     args = parser.parse_args(argv)
+
+    n_list = tuple(int(x.strip()) for x in args.n_csv.split(",") if x.strip())
     results = run_separability_study(
-        n_list=tuple(args.n),
-        curves_per_rune=args.curves_per_rune,
+        n_list=n_list,
+        curves_per_case=args.curves_per_case,
         noise_frac=args.noise,
         delta=args.delta,
         seed=args.seed,
-        n_jobs=args.jobs,
+        n_jobs=args.n_jobs,
     )
-    report = format_report(results, noise_frac=args.noise, delta=args.delta)
-    print(report)
-    return {"report": report, "results": results}
+    print(format_report(results, noise_frac=args.noise, delta=args.delta))
+    return {"n_list": n_list, "curves_per_case": args.curves_per_case}
 
 
 if __name__ == "__main__":

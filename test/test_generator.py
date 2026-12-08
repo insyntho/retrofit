@@ -1,4 +1,4 @@
-"""Tests for src.gen Chart + Rune synthetic curve & feature-box generation."""
+"""Tests for pure compositional Chart + Rune(y, x, m, osc) generator."""
 
 import json
 from pathlib import Path
@@ -7,26 +7,24 @@ from typing import Any
 import numpy as np
 import pytest
 
+import src.gen as gen_mod
 from lib.curve import CurveConfig
 from src.gen import (
-    LOG_LOG,
-    LOG_Y_DIFF,
-    LOG_Y_OSC,
-    LOGIT,
-    PLAIN,
-    RUNES,
-    VALID_SHAPE_TYPES,
     Chart,
     GeneratorConfig,
     InvalidReason,
     Rune,
+    RuneCombo,
     RuneGenerator,
     SamplingStyle,
-    ShapeType,
+    XAxis,
+    YAxis,
     evaluate_pipeline_on_truth,
     export_samples_jsonl,
+    frontier_runes,
     generate_boxer_dataset,
     generate_expert_dataset,
+    is_nested_in,
     resolve_rune,
 )
 
@@ -42,45 +40,61 @@ def _assert_kebab_keys(obj: Any, prefix: str = "") -> None:
             _assert_kebab_keys(item, f"{prefix}[{idx}]")
 
 
-def test_chart_and_rune_grammar_and_aliases() -> None:
+def test_compositional_rune_grammar_combos_and_nesting() -> None:
     assert len(Chart) == 5
-    assert len(RUNES) == 8
-    assert len(VALID_SHAPE_TYPES) == 8
-    assert not hasattr(ShapeType, "MICHAELIS_MENTEN")
-    assert not hasattr(ShapeType, "DAMPED_WAVE")
+    # No preset rune constants, no ShapeType, no TypeGenerator shims.
+    assert not hasattr(gen_mod, "ShapeType")
+    assert not hasattr(gen_mod, "RUNES")
+    assert not hasattr(gen_mod, "PLAIN")
+    assert not hasattr(gen_mod, "TypeGenerator")
 
-    assert resolve_rune("plain") == PLAIN
-    assert resolve_rune("linear") == PLAIN
-    assert resolve_rune("power") == LOG_LOG
-    assert resolve_rune("sqrt") == LOG_LOG
-    assert resolve_rune("pulse") == LOG_Y_DIFF
-    assert resolve_rune("wave") == LOG_Y_OSC
-    assert resolve_rune("osc") == LOG_Y_OSC
-    assert resolve_rune("log-logistic") == LOGIT
-    assert resolve_rune(ShapeType.HILL) == LOGIT
+    r_plain = Rune("plain", "plain", 1, False)
+    r_log_y = Rune("log", "plain", 1, False)
+    r_two_exp = r_log_y + r_log_y
+    assert r_two_exp == Rune(YAxis.LOG, XAxis.PLAIN, 2, False)
+    assert r_two_exp.chart is Chart.LOG_Y
 
-    # Every field of Rune(chart, m, s, osc) has a real concrete value.
-    for r in RUNES:
+    # Different runes combine into a RuneCombo and report the chart(s) they fall inside.
+    r_osc = Rune("log", "plain", 1, True)
+    same_chart_combo = r_log_y + r_osc
+    assert isinstance(same_chart_combo, RuneCombo)
+    assert same_chart_combo.chart is Chart.LOG_Y
+
+    cross_chart_combo = r_plain + r_osc
+    assert isinstance(cross_chart_combo, RuneCombo)
+    assert cross_chart_combo.chart is None
+    assert cross_chart_combo.charts == frozenset({Chart.PLAIN, Chart.LOG_Y})
+
+    # Round-trip canonical key parsing.
+    for r in frontier_runes():
+        assert resolve_rune(r.key) == r
         assert isinstance(r.chart, Chart)
-        assert r.m in (1, 2)
-        assert r.s in (-1, 1)
+        assert r.m >= 1
         assert isinstance(r.osc, bool)
 
+    # Mathematical partial order derived directly from (y, x, m, osc).
+    assert is_nested_in(r_plain, r_log_y)
+    assert is_nested_in(r_log_y, r_two_exp)
+    assert is_nested_in(Rune("logit", "plain", 1, False), Rune("logit", "log", 1, False))
+    assert is_nested_in(Rune("plain", "plain", 1, True), Rune("log", "plain", 1, True))
+    assert not is_nested_in(r_plain, r_osc)
+    assert not is_nested_in(r_log_y, r_osc)
+
     with pytest.raises(ValueError):
-        Rune(Chart.PLAIN, m=3)
+        Rune(YAxis.PLAIN, XAxis.PLAIN, m=0)
     with pytest.raises(ValueError):
-        Rune(Chart.LOG_Y, m=1, s=0)
+        Rune(YAxis.PLAIN, XAxis.PLAIN, m=True)
     with pytest.raises(ValueError):
-        resolve_rune("michaelis-menten")
+        resolve_rune("not-a-rune")
 
 
-def test_all_runes_positive_and_all_negative_reasons() -> None:
+def test_all_frontier_runes_positive_and_all_negative_reasons() -> None:
     fast_cfg = GeneratorConfig(
         curve_config=CurveConfig(n_fine=256, n_arc=64),
     )
     rng = np.random.default_rng(123)
 
-    for rune in RUNES:
+    for rune in frontier_runes():
         gen = RuneGenerator(rune, config=fast_cfg)
         pos = gen.sample_positive(rng)
         assert pos.rune == rune
@@ -91,14 +105,11 @@ def test_all_runes_positive_and_all_negative_reasons() -> None:
         box0 = pos.truth.ideal_boxes[0]
         assert box0.rune == rune
         assert 0.0 <= box0.time_start < box0.time_end <= 1.0
-        # The pen smooths through denoised controls, so a flank ray may be exceeded by a small
-        # fraction of sigma (worst observed 0.08); a quarter of the noise is the guarantee.
         assert pos.curve.ceiling_violation <= max(1e-6, 0.25 * pos.curve.noise)
 
         for reason in InvalidReason:
             neg = gen.sample_negative(rng, reason=reason)
             assert neg.rune is None
-            assert neg.label is ShapeType.INVALID
             assert neg.valid is False
             assert neg.invalid_reason is reason
             assert neg.curve.ceiling_violation <= max(1e-6, 0.25 * neg.curve.noise)
@@ -110,17 +121,18 @@ def test_all_sampling_styles_and_truth_metrics() -> None:
     cfg = GeneratorConfig(
         curve_config=CurveConfig(n_fine=256, n_arc=64),
     )
+    two_exp = Rune(YAxis.LOG, XAxis.PLAIN, 2, False)
     samples = generate_expert_dataset(
-        LOG_Y_DIFF,
+        two_exp,
         n_positive=12,
         n_negative=12,
         seed=42,
         config=cfg,
     )
     rng_noise = np.random.default_rng(77)
-    gen_pulse = RuneGenerator(LOG_Y_DIFF, config=cfg)
+    gen_two = RuneGenerator(two_exp, config=cfg)
     samples.extend(
-        gen_pulse.sample_negative(rng_noise, reason=InvalidReason.PURE_NOISE) for _ in range(4)
+        gen_two.sample_negative(rng_noise, reason=InvalidReason.PURE_NOISE) for _ in range(4)
     )
     styles = {s.truth.sampling_style for s in samples}
     assert styles == set(SamplingStyle)
@@ -135,9 +147,9 @@ def test_boxer_dataset_jsonl_roundtrip_and_determinism(tmp_path: Path) -> None:
     fast_cfg = GeneratorConfig(
         curve_config=CurveConfig(n_fine=256, n_arc=64),
     )
-    ds_a = generate_boxer_dataset(samples_per_type=2, seed=99, config=fast_cfg)
-    ds_b = generate_boxer_dataset(samples_per_type=2, seed=99, config=fast_cfg)
-    assert len(ds_a) == 2 * len(RUNES)
+    ds_a = generate_boxer_dataset(samples_per_rune=2, seed=99, config=fast_cfg)
+    ds_b = generate_boxer_dataset(samples_per_rune=2, seed=99, config=fast_cfg)
+    assert len(ds_a) == 2 * len(frontier_runes())
     assert [s.rune for s in ds_a] == [s.rune for s in ds_b]
     assert np.allclose(ds_a[0].curve.height, ds_b[0].curve.height)
 
@@ -148,5 +160,4 @@ def test_boxer_dataset_jsonl_roundtrip_and_determinism(tmp_path: Path) -> None:
         rec = json.loads(line)
         _assert_kebab_keys(rec)
         assert rec["valid"] is True
-        assert rec["label"] == rec["target-type"]
         assert rec["rune"] == rec["target-rune"]

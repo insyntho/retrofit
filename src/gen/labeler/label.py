@@ -1,18 +1,16 @@
-"""Rune-agnostic window labeler: the answer key comes from model comparison, not shape rules.
+"""Compositional window labeler: the answer key comes from AICc model comparison.
 
-For a window on a sample whose true rune is known (evidence log E-003 C1):
+For a window on a sample whose true ``Rune(y, x, m, osc)`` is known (evidence log E-003 C1):
 
-1. Fit the true rune and each confusable neighbor to the raw observations inside the window.
+1. Fit the target rune and each structurally confusable rival directly on raw observations.
 2. Score each fit with small-sample AICc.
 3. Label the window:
-   - ``invalid``: the true rune does not fit within the noise (misfit), or a neighbor beats it
+   - ``invalid``: the target rune does not fit within the noise (misfit), or a rival beats it
      by at least ``delta``;
-   - ``underdetermined``: too few observations to evaluate every competitor, or the margin is
+   - ``underdetermined``: too few observations to evaluate every rival, or the margin is
      within ``delta``;
-   - ``type``: the true rune fits and beats every neighbor by at least ``delta``.
-
-The minimal box is the smallest window labeled ``type``. Window edges only matter where an
-observation enters or leaves, so candidate windows are enumerated over observation indices.
+   - ``rune``: the target rune fits and beats every rival by at least the required margin
+     (``0`` for nested supersets by parsimony, ``delta`` for non-nested rivals).
 """
 
 from collections.abc import Sequence
@@ -23,20 +21,19 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from lib.types import FloatArray, TraceData
-from src.gen.labeler.families import FAMILIES, NESTED_IN, Form
-from src.gen.recipes import CONFUSABLE_NEIGHBORS
-from src.gen.types import RUNE_TO_ALIAS, Rune, ShapeType, resolve_rune
+from src.gen.labeler.families import Form, build_form, rivals_for
+from src.gen.types import Chart, Rune, XAxis, YAxis, is_nested_in, resolve_rune
 
 
 class WindowLabel(StrEnum):
-    TYPE = "type"
+    RUNE = "rune"
     UNDERDETERMINED = "underdetermined"
     INVALID = "invalid"
 
 
 @dataclass(frozen=True, slots=True)
-class RuneFit:
-    """Measured analytic fit of one rune on one window, split into linear size & shape."""
+class Fit:
+    """Internal labeler score record for one rune fitted to one window of dots."""
 
     rune: Rune
     form: str
@@ -48,23 +45,26 @@ class RuneFit:
     params: FloatArray
 
     @property
-    def shape_type(self) -> ShapeType:
-        """Legacy ShapeType alias for this fit's rune."""
-        return RUNE_TO_ALIAS[self.rune]
-
-    @property
     def size_params(self) -> FloatArray:
-        """Linear size parameters (offset/amplitude, component amplitudes, or wave A/B)."""
+        """Unconstrained linear size parameters solved by OLS."""
         return self.params[: self.n_size]
 
     @property
     def shape_params(self) -> FloatArray:
-        """Dimensionless shape parameters (rate, power, steepness, damping/frequency, shift)."""
+        """Dimensionless shape parameters."""
         return self.params[self.n_size :]
 
 
-# Transition alias for legacy callers.
-TypeFit = RuneFit
+@dataclass(frozen=True, slots=True)
+class FactorConfidence:
+    """AICc confidence set projected onto each factor of ``Rune(y, x, m, osc)``."""
+
+    runes: tuple[Rune, ...]
+    charts: frozenset[Chart]
+    y_axes: frozenset[YAxis]
+    x_axes: frozenset[XAxis]
+    m_values: frozenset[int]
+    osc_values: frozenset[bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,12 +78,7 @@ class LabeledWindow:
     label: WindowLabel
     reason: str
     margin: float
-    fits: tuple[RuneFit, ...]
-
-    @property
-    def target(self) -> ShapeType:
-        """Legacy ShapeType alias for target_rune."""
-        return RUNE_TO_ALIAS[self.target_rune]
+    fits: tuple[Fit, ...]
 
     @property
     def width(self) -> float:
@@ -116,16 +111,15 @@ def _fit_form(
     warm: FloatArray | None = None,
 ) -> tuple[float, FloatArray]:
     """Multi-start bounded least squares; ``warm`` (if given) is tried first."""
-    starts: list[tuple[FloatArray, int]] = []
+    starts: list[FloatArray] = []
     if warm is not None:
-        starts.append((warm, 400))
-    default_budget = 60 if (warm is not None and form.expensive) else 400
-    starts.extend((p0, default_budget) for p0 in form.starts(x, u))
+        starts.append(warm)
+    starts.extend(form.starts(x, u))
 
     upper = form.upper_for(int(x.size))
     best_rss = float("inf")
     best_p = form.lower.copy()
-    for p0, budget in starts:
+    for p0 in starts:
         p0 = np.clip(p0, form.lower + 1e-9, upper - 1e-9)
 
         def resid(p: FloatArray, form: Form = form) -> FloatArray:
@@ -133,9 +127,7 @@ def _fit_form(
             return np.where(np.isfinite(r), r, 1e3)
 
         try:
-            sol = least_squares(
-                resid, p0, bounds=(form.lower, upper), method="trf", max_nfev=budget
-            )
+            sol = least_squares(resid, p0, bounds=(form.lower, upper), method="trf", max_nfev=400)
         except FloatingPointError:
             continue
         rss = float(np.sum(sol.fun * sol.fun))
@@ -145,55 +137,77 @@ def _fit_form(
 
 
 def fit_rune(
-    rune_spec: Rune | ShapeType | str,
+    rune_spec: Rune | str,
     x: FloatArray,
     u: FloatArray,
     var_floor: float,
     *,
-    warm: dict[str, FloatArray] | None = None,
-) -> RuneFit:
-    """Fit every form of a rune on time x and keep the lowest-AICc form.
-
-    ``warm`` maps form name -> parameters from a previous fit in the same coordinates.
-    """
+    warm: FloatArray | None = None,
+) -> Fit:
+    """Fit ``Rune(y, x, m, osc)`` on window-local time ``x`` and return its score record."""
     rune = resolve_rune(rune_spec)
-    best: RuneFit | None = None
-    for form in FAMILIES[rune]:
-        rss, p = _fit_form(form, x, u, None if warm is None else warm.get(form.name))
-        score = aicc(rss, x.size, form.n_params, var_floor)
-        cand = RuneFit(rune, form.name, int(x.size), form.n_params, form.n_size, rss, score, p)
-        if best is None or (cand.aicc, cand.rss) < (best.aicc, best.rss):
-            best = cand
-    assert best is not None
-    return best
+    form = build_form(rune)
+    rss, p = _fit_form(form, x, u, warm)
+    score = aicc(rss, int(x.size), form.n_params, var_floor)
+    return Fit(rune, form.name, int(x.size), form.n_params, form.n_size, rss, score, p)
 
 
-# Transition alias for legacy callers.
-fit_type = fit_rune
+def factor_confidence_sets(fits: Sequence[Fit], *, delta: float = 4.0) -> FactorConfidence:
+    """Return all unrejected runes (within ``delta`` AICc of best) and per-factor projections."""
+    finite = [f for f in fits if np.isfinite(f.aicc)]
+    if not finite:
+        return FactorConfidence((), frozenset(), frozenset(), frozenset(), frozenset(), frozenset())
+    best = min(f.aicc for f in finite)
+    kept = tuple(f.rune for f in finite if f.aicc <= best + delta)
+    return FactorConfidence(
+        runes=kept,
+        charts=frozenset(r.chart for r in kept),
+        y_axes=frozenset(r.y for r in kept),
+        x_axes=frozenset(r.x for r in kept),
+        m_values=frozenset(r.m for r in kept),
+        osc_values=frozenset(r.osc for r in kept),
+    )
+
+
+def required_margin(target: Rune | str, rival: Rune | str, delta: float) -> float:
+    """AICc margin target must reach against rival: 0 when nested (parsimony), else ``delta``."""
+    return 0.0 if is_nested_in(resolve_rune(target), resolve_rune(rival)) else delta
+
+
+def verdict_from_margins(
+    target: Rune | str,
+    margins: dict[Rune, float],
+    delta: float,
+) -> WindowLabel:
+    """Three-way verdict from per-rival margins (rival AICc minus target AICc)."""
+    t_rune = resolve_rune(target)
+    if any(not np.isfinite(m) for m in margins.values()):
+        return WindowLabel.UNDERDETERMINED
+    if any(m <= -delta for m in margins.values()):
+        return WindowLabel.INVALID
+    if all(m >= required_margin(t_rune, r, delta) for r, m in margins.items()):
+        return WindowLabel.RUNE
+    return WindowLabel.UNDERDETERMINED
 
 
 def label_window(
     tau_obs: FloatArray,
     u_obs: FloatArray,
-    target: Rune | ShapeType | str,
+    target: Rune | str,
     tau_start: float,
     tau_end: float,
     *,
     noise: float,
-    neighbors: Sequence[Rune | ShapeType | str] | None = None,
+    neighbors: Sequence[Rune | str] | None = None,
     delta: float = 4.0,
     misfit_chi2: float = 3.0,
 ) -> LabeledWindow:
-    """Label one window on raw observations against the target's confusable neighbors.
-
-    ``noise`` is the observation standard deviation in normalized units (the generator knows
-    it). ``delta`` is the AICc margin; it is a convention, not a theorem (evidence log E-001 C3).
-    """
+    """Label one window on raw observations against the target's confusable rivals."""
     target_rune = resolve_rune(target)
     rivals = (
         tuple(resolve_rune(r) for r in neighbors)
         if neighbors is not None
-        else CONFUSABLE_NEIGHBORS[target_rune]
+        else rivals_for(target_rune)
     )
     mask = (tau_obs >= tau_start - 1e-12) & (tau_obs <= tau_end + 1e-12)
     n = int(np.sum(mask))
@@ -203,7 +217,7 @@ def label_window(
     sigma2 = max(noise * noise, 1e-8)
     var_floor = 0.1 * sigma2
 
-    def verdict(label: WindowLabel, reason: str, margin: float, fits: tuple[TypeFit, ...]):
+    def verdict(label: WindowLabel, reason: str, margin: float, fits: tuple[Fit, ...]):
         return LabeledWindow(tau_start, tau_end, n, target_rune, label, reason, margin, fits)
 
     if n < 3:
@@ -227,42 +241,11 @@ def label_window(
     margin = min(margins.values()) if margins else float("inf")
     label = verdict_from_margins(target_rune, margins, delta)
     reason = {
-        WindowLabel.TYPE: "target-wins",
+        WindowLabel.RUNE: "target-wins",
         WindowLabel.INVALID: "rival-wins",
         WindowLabel.UNDERDETERMINED: "too-close",
     }[label]
     return verdict(label, reason, margin, fits)
-
-
-def required_margin(
-    target: Rune | ShapeType | str,
-    rival: Rune | ShapeType | str,
-    delta: float,
-) -> float:
-    """AICc margin the target must reach against this rival to count as TYPE.
-
-    ``delta`` for non-nested rivals; 0 (parsimony) when the rival contains the target as a
-    special or limiting case, because then the margin is capped near 2 (Arnold 2010).
-    """
-    t_rune = resolve_rune(target)
-    r_rune = resolve_rune(rival)
-    return 0.0 if r_rune in NESTED_IN.get(t_rune, frozenset()) else delta
-
-
-def verdict_from_margins(
-    target: Rune | ShapeType | str,
-    margins: dict[Rune, float],
-    delta: float,
-) -> WindowLabel:
-    """Three-way verdict from per-rival margins (rival AICc minus target AICc)."""
-    t_rune = resolve_rune(target)
-    if any(not np.isfinite(m) for m in margins.values()):
-        return WindowLabel.UNDERDETERMINED
-    if any(m <= -delta for m in margins.values()):
-        return WindowLabel.INVALID
-    if all(m >= required_margin(t_rune, r, delta) for r, m in margins.items()):
-        return WindowLabel.TYPE
-    return WindowLabel.UNDERDETERMINED
 
 
 def candidate_windows(tau_obs: FloatArray, *, min_dots: int = 5) -> list[tuple[float, float]]:
@@ -279,12 +262,12 @@ def candidate_windows(tau_obs: FloatArray, *, min_dots: int = 5) -> list[tuple[f
 
 def label_all_windows(
     trace: TraceData,
-    target: Rune | ShapeType | str,
+    target: Rune | str,
     *,
     noise: float,
     min_dots: int = 5,
     delta: float = 4.0,
-    neighbors: Sequence[Rune | ShapeType | str] | None = None,
+    neighbors: Sequence[Rune | str] | None = None,
 ) -> list[LabeledWindow]:
     """Label every candidate window of a trace (the full answer key for one worksheet)."""
     tau_obs, u_obs = observations(trace)
@@ -294,9 +277,9 @@ def label_all_windows(
     ]
 
 
-def minimal_type_window(windows: Sequence[LabeledWindow]) -> LabeledWindow | None:
-    """Return the narrowest window labeled TYPE (ties: larger margin), or None."""
-    hits = [w for w in windows if w.label is WindowLabel.TYPE]
+def minimal_rune_window(windows: Sequence[LabeledWindow]) -> LabeledWindow | None:
+    """Return the narrowest window labeled RUNE (ties: larger margin), or None."""
+    hits = [w for w in windows if w.label is WindowLabel.RUNE]
     if not hits:
         return None
     return min(hits, key=lambda w: (w.width, -w.margin))

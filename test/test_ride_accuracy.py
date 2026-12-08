@@ -13,7 +13,7 @@ from eval.ride_accuracy import (
 
 
 def test_run_case_rows_and_summary() -> None:
-    args = [a for a in all_case_args(1) if a[1] in ("linear", "sqrt")]
+    args = [a for a in all_case_args(1) if a[1] in ("plain:plain:m1", "log:log:m1")]
     rows = [row for seed, typ in args for row in run_case(seed, typ)]
     assert rows and all(r["ok"] for r in rows), [r.get("error") for r in rows]
     versions = {r["version"] for r in rows}

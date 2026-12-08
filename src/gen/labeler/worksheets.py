@@ -24,16 +24,9 @@ from src.gen.labeler.evidence import (
     rival_deviation,
     window_edges,
 )
+from src.gen.labeler.families import frontier_runes, rivals_for
 from src.gen.labeler.label import WindowLabel, observations, verdict_from_margins
-from src.gen.recipes import CONFUSABLE_NEIGHBORS
-from src.gen.types import (
-    RUNE_TO_ALIAS,
-    RUNES,
-    GeneratedSample,
-    Rune,
-    ShapeType,
-    resolve_rune,
-)
+from src.gen.types import GeneratedSample, Rune, resolve_rune
 
 
 class WorksheetKind(StrEnum):
@@ -41,7 +34,7 @@ class WorksheetKind(StrEnum):
     WIDER = "wider"
     NARROWER = "narrower"
     FEATURELESS = "featureless"
-    OTHER_TYPE = "other-type"
+    OTHER_RUNE = "other-rune"
     NON_SEPARABLE = "non-separable"
 
 
@@ -61,22 +54,12 @@ class EvidenceWorksheet:
     margins: dict[str, float]
     sample: GeneratedSample = field(repr=False)
 
-    @property
-    def target(self) -> ShapeType:
-        return RUNE_TO_ALIAS[self.target_rune]
-
-    @property
-    def source_type(self) -> ShapeType:
-        return RUNE_TO_ALIAS[self.source_rune]
-
     def to_dict(self) -> dict[str, Any]:
         tau, u = observations(self.sample.trace)
         return {
             "id": self.sample_id,
             "target-rune": self.target_rune.to_dict(),
             "source-rune": self.source_rune.to_dict(),
-            "target": str(self.target_rune),
-            "source-type": str(self.source_rune),
             "kind": str(self.kind),
             "label": str(self.label),
             "box": {
@@ -151,7 +134,7 @@ def _run_window(weights: FloatArray, k: int, *, lowest: bool) -> tuple[int, int]
 
 
 def worksheets_for_curve(
-    target: Rune | ShapeType | str,
+    target: Rune | str,
     seed: int,
     *,
     delta: float = 4.0,
@@ -159,30 +142,104 @@ def worksheets_for_curve(
     config: GeneratorConfig | None = None,
     sample_prefix: str = "",
 ) -> list[EvidenceWorksheet]:
-    """Draw one target curve (+ one other-rune curve) and emit all worksheet kinds for it."""
+    """Generate the evidence worksheets from one curve of ``target`` plus one rival curve."""
     target_rune = resolve_rune(target)
-    cfg = config or GeneratorConfig(curve_config=CurveConfig())
+    cfg = config if config is not None else GeneratorConfig(curve_config=CurveConfig())
     rng = np.random.default_rng(seed)
-    rivals = CONFUSABLE_NEIGHBORS[target_rune]
-    sample = RuneGenerator(target_rune, config=cfg).sample_positive(rng)
-    tau_obs, _ = observations(sample.trace)
-    dots = np.unique(tau_obs)
-    td, ut, sig = sample.truth.time, sample.truth.height, sample.truth.noise
-    pid = f"{sample_prefix}{target_rune.key}-{seed}"
+    prefix = sample_prefix or f"{target_rune.key}-s{seed}"
+    rivals = rivals_for(target_rune)
 
-    def ev(i: int, j: int) -> ExpectedWindow:
-        lo, hi = window_edges(dots, i, j)
-        return expected_window(td, ut, dots, target_rune, lo, hi, noise=sig)
+    sample = RuneGenerator(target_rune, config=cfg).sample_positive(rng, sample_id=f"{prefix}-pos")
+    tau, _ = observations(sample.trace)
+    dots = np.unique(tau)
+    sig = sample.truth.noise
+    t_dense, u_true = sample.truth.time, sample.truth.height
 
-    out: list[EvidenceWorksheet] = []
-    best, ij = minimal_evidence_window(
-        td, ut, dots, target_rune, noise=sig, delta=delta, min_dots=min_dots
+    best, best_ij = minimal_evidence_window(
+        t_dense,
+        u_true,
+        dots,
+        target_rune,
+        noise=sig,
+        delta=delta,
+        min_dots=min_dots,
+        neighbors=rivals,
     )
-    if best is None or ij is None:
-        full = ev(0, dots.size - 1)
+    out: list[EvidenceWorksheet] = []
+
+    if best is not None and best_ij is not None:
+        i0, j0 = best_ij
         out.append(
             _sheet(
-                f"{pid}-nonsep",
+                f"{prefix}-exact",
+                target_rune,
+                target_rune,
+                WorksheetKind.EXACT,
+                best,
+                sample,
+                delta,
+            )
+        )
+
+        # Wider: expand toward the full graph if not already spanning every dot.
+        if i0 > 0 or j0 < dots.size - 1:
+            iw = max(0, i0 - max(1, (dots.size - (j0 - i0 + 1)) // 2))
+            jw = min(dots.size - 1, j0 + max(1, (dots.size - (j0 - i0 + 1) + 1) // 2))
+            lo, hi = window_edges(dots, iw, jw)
+            w = expected_window(
+                t_dense, u_true, dots, target_rune, lo, hi, noise=sig, neighbors=rivals
+            )
+            out.append(
+                _sheet(
+                    f"{prefix}-wider",
+                    target_rune,
+                    target_rune,
+                    WorksheetKind.WIDER,
+                    w,
+                    sample,
+                    delta,
+                )
+            )
+
+        # Narrower: trim the edge dot carrying less evidence; guaranteed non-RUNE by minimality.
+        if j0 - i0 + 1 > min_dots:
+            left = expected_window(
+                t_dense,
+                u_true,
+                dots,
+                target_rune,
+                *window_edges(dots, i0 + 1, j0),
+                noise=sig,
+                neighbors=rivals,
+            )
+            right = expected_window(
+                t_dense,
+                u_true,
+                dots,
+                target_rune,
+                *window_edges(dots, i0, j0 - 1),
+                noise=sig,
+                neighbors=rivals,
+            )
+            narrow = left if left.margin <= right.margin else right
+            out.append(
+                _sheet(
+                    f"{prefix}-narrower",
+                    target_rune,
+                    target_rune,
+                    WorksheetKind.NARROWER,
+                    narrow,
+                    sample,
+                    delta,
+                )
+            )
+    else:
+        full = expected_window(
+            t_dense, u_true, dots, target_rune, 0.0, 1.0, noise=sig, neighbors=rivals
+        )
+        out.append(
+            _sheet(
+                f"{prefix}-nonsep",
                 target_rune,
                 target_rune,
                 WorksheetKind.NON_SEPARABLE,
@@ -191,56 +248,20 @@ def worksheets_for_curve(
                 delta,
             )
         )
-        k = max(min_dots, dots.size // 2)
-    else:
-        i, j = ij
-        k = j - i + 1
-        out.append(
-            _sheet(
-                f"{pid}-exact", target_rune, target_rune, WorksheetKind.EXACT, best, sample, delta
-            )
-        )
-        gl, gr = (int(rng.integers(0, 4)) for _ in range(2))
-        if gl + gr == 0:
-            gl = 1
-        wi, wj = max(0, i - gl), min(dots.size - 1, j + gr)
-        if (wi, wj) != (i, j):
-            out.append(
-                _sheet(
-                    f"{pid}-wider",
-                    target_rune,
-                    target_rune,
-                    WorksheetKind.WIDER,
-                    ev(wi, wj),
-                    sample,
-                    delta,
-                )
-            )
-        sl, sr = (int(rng.integers(0, 3)) for _ in range(2))
-        if sl + sr == 0:
-            sr = 1
-        ni, nj = i + sl, j - sr
-        if nj - ni + 1 >= 3:
-            out.append(
-                _sheet(
-                    f"{pid}-narrower",
-                    target_rune,
-                    target_rune,
-                    WorksheetKind.NARROWER,
-                    ev(ni, nj),
-                    sample,
-                    delta,
-                )
-            )
 
-    weights = _evidence_weights(sample, dots, rivals)
-    for kk in range(min(k, dots.size), min_dots - 1, -1):
-        fi, fj = _run_window(weights, kk, lowest=True)
-        fw = ev(fi, fj)
-        if np.isfinite(fw.margin) and fw.label(delta) is not WindowLabel.TYPE:
+    # Featureless: the quietest k-dot stretch of this same curve (where rivals barely deviate).
+    if dots.size > min_dots:
+        weights = _evidence_weights(sample, dots, rivals)
+        k = min(max(min_dots, dots.size // 3), dots.size - 1)
+        fi, fj = _run_window(weights, k, lowest=True)
+        lo, hi = window_edges(dots, fi, fj)
+        fw = expected_window(
+            t_dense, u_true, dots, target_rune, lo, hi, noise=sig, neighbors=rivals
+        )
+        if np.isfinite(fw.margin) and fw.label(delta) is not WindowLabel.RUNE:
             out.append(
                 _sheet(
-                    f"{pid}-featureless",
+                    f"{prefix}-featureless",
                     target_rune,
                     target_rune,
                     WorksheetKind.FEATURELESS,
@@ -249,77 +270,82 @@ def worksheets_for_curve(
                     delta,
                 )
             )
-            break
 
-    pool = [r for r in RUNES if r != target_rune]
-    other = (
-        rivals[int(rng.integers(0, len(rivals)))]
-        if rng.random() < 0.72
-        else pool[int(rng.integers(0, len(pool)))]
+    # Other-rune: a curve from a confusable rival, evaluated as if it were target_rune.
+    rival_pool = rivals or tuple(r for r in frontier_runes() if r != target_rune)
+    rival = rival_pool[int(rng.integers(0, len(rival_pool)))]
+    rsample = RuneGenerator(rival, config=cfg).sample_positive(rng, sample_id=f"{prefix}-other")
+    rtau, _ = observations(rsample.trace)
+    rdots = np.unique(rtau)
+    rsig = rsample.truth.noise
+    eval_rivals = tuple(dict.fromkeys((*rivals, rival)))
+    rb = rsample.target_box
+    if int(np.sum((rdots >= rb.time_start - 1e-12) & (rdots <= rb.time_end + 1e-12))) >= min_dots:
+        lo, hi = rb.time_start, rb.time_end
+    else:
+        lo, hi = 0.0, 1.0
+    rw = expected_window(
+        rsample.truth.time,
+        rsample.truth.height,
+        rdots,
+        target_rune,
+        lo,
+        hi,
+        noise=rsig,
+        neighbors=eval_rivals,
     )
-    o_sample = RuneGenerator(other, config=cfg).sample_positive(rng)
-    o_tau, _ = observations(o_sample.trace)
-    o_dots = np.unique(o_tau)
-    ko = min(max(k, min_dots), o_dots.size)
-    best_o: ExpectedWindow | None = None
-    o_warm: dict[Rune, dict[str, FloatArray]] = {}
-    for oi in range(o_dots.size - ko + 1):
-        lo, hi = window_edges(o_dots, oi, oi + ko - 1)
-        cand = expected_window(
-            o_sample.truth.time,
-            o_sample.truth.height,
-            o_dots,
-            other,
-            lo,
-            hi,
-            noise=o_sample.truth.noise,
-            neighbors=(target_rune,),
-            warm=o_warm,
-        )
-        if best_o is None or cand.margin > best_o.margin:
-            best_o = cand
-    assert best_o is not None
-    m_true = best_o.margin
-    o_label = verdict_from_margins(target_rune, {other: -m_true}, delta)
+    other_label = verdict_from_margins(target_rune, rw.margins, delta)
     out.append(
         _sheet(
-            f"{pid}-other-{other.key}",
+            f"{prefix}-other",
             target_rune,
-            other,
-            WorksheetKind.OTHER_TYPE,
-            best_o,
-            o_sample,
+            rival,
+            WorksheetKind.OTHER_RUNE,
+            rw,
+            rsample,
             delta,
-            margin=-m_true,
-            label=o_label,
+            label=other_label,
         )
     )
     return out
 
 
-def _job(args: tuple[Rune, int, float, int, str]) -> list[EvidenceWorksheet]:
-    target, seed, delta, min_dots, prefix = args
-    return worksheets_for_curve(target, seed, delta=delta, min_dots=min_dots, sample_prefix=prefix)
+def _worker(args: tuple[Rune, int, float, int, GeneratorConfig, str]) -> list[EvidenceWorksheet]:
+    target, seed, delta, min_dots, cfg, prefix = args
+    return worksheets_for_curve(
+        target, seed, delta=delta, min_dots=min_dots, config=cfg, sample_prefix=prefix
+    )
 
 
 def generate_evidence_worksheets(
-    target: Rune | ShapeType | str,
+    target: Rune | str,
     n_curves: int,
     *,
     seed: int = 0,
     delta: float = 4.0,
     min_dots: int = 5,
+    config: GeneratorConfig | None = None,
     n_jobs: int | None = None,
 ) -> list[EvidenceWorksheet]:
-    """Emit evidence worksheets for ``n_curves`` curves of ``target`` (parallel over curves)."""
+    """Generate evidence worksheets from ``n_curves`` draws of ``target`` (deterministic)."""
     target_rune = resolve_rune(target)
-    child = np.random.SeedSequence([seed, RUNES.index(target_rune)]).spawn(n_curves)
-    seeds = [int(c.generate_state(1)[0]) for c in child]
-    jobs = [(target_rune, s, delta, min_dots, "") for s in seeds]
-    workers = n_jobs if n_jobs is not None else max(1, (os.cpu_count() or 2) - 1)
-    if workers == 1:
-        results = [_job(j) for j in jobs]
+    cfg = config if config is not None else GeneratorConfig(curve_config=CurveConfig())
+    child_seeds = np.random.SeedSequence(seed).spawn(n_curves)
+    tasks = [
+        (
+            target_rune,
+            int(s.generate_state(1)[0]),
+            delta,
+            min_dots,
+            cfg,
+            f"{target_rune.key}-c{i:04d}",
+        )
+        for i, s in enumerate(child_seeds)
+    ]
+    workers = n_jobs if n_jobs is not None else max(1, os.cpu_count() or 1)
+    if workers == 1 or n_curves <= 1:
+        batches = [_worker(t) for t in tasks]
     else:
-        with ProcessPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(_job, jobs))
-    return [ws for batch in results for ws in batch]
+        with ProcessPoolExecutor(max_workers=min(workers, n_curves)) as pool:
+            batches = list(pool.map(_worker, tasks))
+    return [w for batch in batches for w in batch]

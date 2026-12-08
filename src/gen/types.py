@@ -1,19 +1,18 @@
-"""Chart + Rune grammar and data structures for synthetic curve generation.
+"""Compositional Chart + Rune grammar for synthetic curve generation and window labeling.
 
-Three cleanly separated layers:
+Three real domain concepts — no preset rune enums, no ``ShapeType``, no ``RuneFit``:
 
-1. ``Chart`` — the 5 authoritative coordinate charts where 1-mode curves straighten into lines:
-   ``plain``, ``log-x``, ``log-y``, ``log-log``, ``logit``.
-2. ``Rune`` — a flat, total structural template ``Rune(chart, m, s, osc)`` with no null or
-   conditional fields:
-   - ``chart``: which of the 5 coordinate charts
-   - ``m``: multiplier / component count (``1`` or ``2``)
-   - ``s``: mode sign (``+1`` or ``-1``)
-   - ``osc``: complex-eigenvalue oscillation flag (``False`` or ``True``)
-3. ``RuneFit`` (in ``src.gen.labeler``) — a ``Rune`` plus its measured continuous ``size`` and
-   ``shape`` parameters on a window of dots.
-
-Legacy ``ShapeType`` eponyms remain as transition aliases for downstream code until migrated.
+1. ``Chart`` — Savant's 5 linearizing coordinate planes (``plain``, ``log-x``, ``log-y``,
+   ``log-log``, ``logit``), derived directly from a rune's ``(y, x)`` axes.
+2. ``Rune(y, x, m, osc)`` — pure compositional shape constructor:
+   - ``y``: vertical shape / envelope (``plain``, ``log``, ``logit``)
+   - ``x``: horizontal clock / time warp (``plain``, ``log``)
+   - ``m``: number of linearly superposed terms (``m >= 1``; signed weights are linear size,
+     so no separate ``s`` flag is needed)
+   - ``osc``: monotone (``False``) vs true oscillation with >= 1 full cycle (``True``)
+   Multiple runes combine via ``+`` into a ``RuneCombo``; runes sharing ``(y, x)`` fall
+   inside the same ``Chart``.
+3. ``Object`` (in ``lib/objects/``) — a concrete parameterized curve or runnable Antimony ODE.
 """
 
 from dataclasses import dataclass
@@ -26,8 +25,23 @@ from lib.curve.builder import Curve
 from lib.types import FloatArray, TraceData
 
 
+class YAxis(StrEnum):
+    """Vertical coordinate / amplitude-envelope axis of a Rune."""
+
+    PLAIN = "plain"
+    LOG = "log"
+    LOGIT = "logit"
+
+
+class XAxis(StrEnum):
+    """Horizontal time-warp axis of a Rune."""
+
+    PLAIN = "plain"
+    LOG = "log"
+
+
 class Chart(StrEnum):
-    """The 5 authoritative linearizing coordinate charts."""
+    """Savant's 5 linearizing coordinate planes; runes and combos fall inside a chart."""
 
     PLAIN = "plain"
     LOG_X = "log-x"
@@ -36,132 +50,197 @@ class Chart(StrEnum):
     LOGIT = "logit"
 
 
+_YX_TO_CHART: dict[tuple[YAxis, XAxis], Chart] = {
+    (YAxis.PLAIN, XAxis.PLAIN): Chart.PLAIN,
+    (YAxis.PLAIN, XAxis.LOG): Chart.LOG_X,
+    (YAxis.LOG, XAxis.PLAIN): Chart.LOG_Y,
+    (YAxis.LOG, XAxis.LOG): Chart.LOG_LOG,
+    (YAxis.LOGIT, XAxis.PLAIN): Chart.LOGIT,
+    (YAxis.LOGIT, XAxis.LOG): Chart.LOGIT,
+}
+
+
 @dataclass(frozen=True, slots=True)
 class Rune:
-    """Flat, total rune struct: one chart plus explicit structural modifiers (m, s, osc)."""
+    """Pure compositional rune ``Rune(y, x, m, osc)`` — no preset catalog, no null fields."""
 
-    chart: Chart
+    y: YAxis
+    x: XAxis = XAxis.PLAIN
     m: int = 1
-    s: int = 1
     osc: bool = False
 
     def __post_init__(self) -> None:
-        if self.m not in (1, 2):
-            raise ValueError(f"m must be 1 or 2, got {self.m}")
-        if self.s not in (-1, 1):
-            raise ValueError(f"s must be +1 or -1, got {self.s}")
+        y_val = self.y if isinstance(self.y, YAxis) else YAxis(str(self.y).strip().lower())
+        x_val = self.x if isinstance(self.x, XAxis) else XAxis(str(self.x).strip().lower())
+        object.__setattr__(self, "y", y_val)
+        object.__setattr__(self, "x", x_val)
+        if isinstance(self.m, bool) or not isinstance(self.m, int) or self.m < 1:
+            raise ValueError(f"m must be an int >= 1, got {self.m!r}")
         if not isinstance(self.osc, bool):
             raise ValueError(f"osc must be bool, got {self.osc!r}")
 
     @property
+    def chart(self) -> Chart:
+        """The Savant coordinate chart that this rune falls inside."""
+        return _YX_TO_CHART[(self.y, self.x)]
+
+    @property
     def key(self) -> str:
-        """Canonical kebab-case identifier for this rune."""
-        if self.osc:
-            return f"{self.chart.value}-m{self.m}-osc"
-        if self.m == 2:
-            tag = "pos" if self.s > 0 else "neg"
-            return f"{self.chart.value}-m2-{tag}"
-        return self.chart.value
+        """Canonical lossless string representation ``y:x:m<m>[:osc]``."""
+        base = f"{self.y.value}:{self.x.value}:m{self.m}"
+        return f"{base}:osc" if self.osc else base
 
     def __str__(self) -> str:
         return self.key
+
+    def __add__(self, other: "Rune | RuneCombo") -> "Rune | RuneCombo":
+        """Combine two runes; identical (y, x, osc) terms merge by summing ``m``."""
+        if isinstance(other, Rune):
+            if (self.y, self.x, self.osc) == (other.y, other.x, other.osc):
+                return Rune(self.y, self.x, self.m + other.m, self.osc)
+            return RuneCombo((self, other))
+        if isinstance(other, RuneCombo):
+            return RuneCombo((self, *other.terms))
+        return NotImplemented
+
+    @classmethod
+    def parse(cls, text: str) -> "Rune":
+        """Parse a canonical rune key ``y:x:m<m>[:osc]`` back into a ``Rune``."""
+        parts = text.strip().lower().split(":")
+        if len(parts) not in (3, 4) or not parts[2].startswith("m"):
+            raise ValueError(f"Invalid rune key: {text!r}")
+        y_ax = YAxis(parts[0])
+        x_ax = XAxis(parts[1])
+        m_val = int(parts[2][1:])
+        if len(parts) == 4:
+            if parts[3] != "osc":
+                raise ValueError(f"Invalid rune modifier in key: {text!r}")
+            osc_val = True
+        else:
+            osc_val = False
+        return cls(y_ax, x_ax, m_val, osc_val)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize rune using kebab-case keys."""
         return {
             "key": self.key,
             "chart": str(self.chart),
+            "y": str(self.y),
+            "x": str(self.x),
             "m": self.m,
-            "s": self.s,
             "osc": self.osc,
         }
 
 
-# The 8 active runes built from the 5 charts (complete 1st/2nd-order analytic basis).
-PLAIN = Rune(Chart.PLAIN, m=1, s=1, osc=False)
-LOG_X = Rune(Chart.LOG_X, m=1, s=1, osc=False)
-LOG_LOG = Rune(Chart.LOG_LOG, m=1, s=1, osc=False)
-LOG_Y = Rune(Chart.LOG_Y, m=1, s=1, osc=False)
-LOG_Y_SUM = Rune(Chart.LOG_Y, m=2, s=1, osc=False)
-LOG_Y_DIFF = Rune(Chart.LOG_Y, m=2, s=-1, osc=False)
-LOG_Y_OSC = Rune(Chart.LOG_Y, m=2, s=1, osc=True)
-LOGIT = Rune(Chart.LOGIT, m=1, s=1, osc=False)
+@dataclass(frozen=True, slots=True)
+class RuneCombo:
+    """Linear combination of distinct runes (e.g. drift + oscillation, or multi-chart sum)."""
 
-RUNES: tuple[Rune, ...] = (
-    PLAIN,
-    LOG_X,
-    LOG_LOG,
-    LOG_Y,
-    LOG_Y_SUM,
-    LOG_Y_DIFF,
-    LOG_Y_OSC,
-    LOGIT,
-)
+    terms: tuple[Rune, ...]
 
+    def __post_init__(self) -> None:
+        if not self.terms:
+            raise ValueError("RuneCombo requires at least one Rune term")
+        merged: dict[tuple[YAxis, XAxis, bool], int] = {}
+        for term in self.terms:
+            k = (term.y, term.x, term.osc)
+            merged[k] = merged.get(k, 0) + term.m
+        canonical = tuple(
+            Rune(y, x, m, osc)
+            for (y, x, osc), m in sorted(
+                merged.items(), key=lambda kv: (kv[0][0].value, kv[0][1].value, kv[0][2])
+            )
+        )
+        object.__setattr__(self, "terms", canonical)
 
-class ShapeType(StrEnum):
-    """Transition aliases mapping legacy eponyms to RUNES (plus invalid sink)."""
+    @property
+    def charts(self) -> frozenset[Chart]:
+        """All coordinate charts spanned by this combination."""
+        return frozenset(r.chart for r in self.terms)
 
-    LINEAR = "linear"
-    EXPONENTIAL = "exponential"
-    BIEXPONENTIAL = "biexponential"
-    LOGISTIC = "logistic"
-    HILL = "hill"
-    SQRT = "sqrt"
-    LOG = "log"
-    PULSE = "pulse"
-    WAVE = "wave"
-    INVALID = "invalid"
+    @property
+    def chart(self) -> Chart | None:
+        """The single chart containing this combination, or None if it spans multiple charts."""
+        cs = self.charts
+        return next(iter(cs)) if len(cs) == 1 else None
 
+    @property
+    def key(self) -> str:
+        return " + ".join(r.key for r in self.terms)
 
-RUNE_TO_ALIAS: dict[Rune, ShapeType] = {
-    PLAIN: ShapeType.LINEAR,
-    LOG_X: ShapeType.LOG,
-    LOG_LOG: ShapeType.SQRT,
-    LOG_Y: ShapeType.EXPONENTIAL,
-    LOG_Y_SUM: ShapeType.BIEXPONENTIAL,
-    LOG_Y_DIFF: ShapeType.PULSE,
-    LOG_Y_OSC: ShapeType.WAVE,
-    LOGIT: ShapeType.LOGISTIC,
-}
+    def __str__(self) -> str:
+        return self.key
 
-ALIAS_TO_RUNE: dict[ShapeType, Rune] = {
-    **{v: k for k, v in RUNE_TO_ALIAS.items()},
-    ShapeType.HILL: LOGIT,
-}
+    def __add__(self, other: "Rune | RuneCombo") -> "RuneCombo":
+        if isinstance(other, Rune):
+            return RuneCombo((*self.terms, other))
+        if isinstance(other, RuneCombo):
+            return RuneCombo((*self.terms, *other.terms))
+        return NotImplemented
 
-_STR_TO_RUNE: dict[str, Rune] = {
-    **{r.key: r for r in RUNES},
-    **{alias.value: r for alias, r in ALIAS_TO_RUNE.items()},
-    "line": PLAIN,
-    "power": LOG_LOG,
-    "log-height": LOG_Y,
-    "log-height-log-x": LOG_LOG,
-    "log-height-2-pos": LOG_Y_SUM,
-    "log-height-2-neg": LOG_Y_DIFF,
-    "plain-log-x": LOG_X,
-    "log-logistic": LOGIT,
-    "logit-log-x": LOGIT,
-    "sigmoid": LOGIT,
-    "osc": LOG_Y_OSC,
-    "damped-wave": LOG_Y_OSC,
-}
-
-VALID_SHAPE_TYPES: tuple[ShapeType, ...] = tuple(RUNE_TO_ALIAS[r] for r in RUNES)
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "key": self.key,
+            "chart": str(self.chart) if self.chart is not None else None,
+            "terms": [r.to_dict() for r in self.terms],
+        }
 
 
-def resolve_rune(spec: Rune | ShapeType | str) -> Rune:
-    """Resolve a ``Rune``, legacy ``ShapeType``, rune key, or alias string to a ``Rune``."""
+def resolve_rune(spec: Rune | str) -> Rune:
+    """Resolve a ``Rune`` or canonical rune key string ``y:x:m<m>[:osc]`` to a ``Rune``."""
     if isinstance(spec, Rune):
         return spec
-    if isinstance(spec, ShapeType):
-        if spec not in ALIAS_TO_RUNE:
-            raise ValueError(f"ShapeType {spec!r} is not in RUNES")
-        return ALIAS_TO_RUNE[spec]
-    key = spec.strip().lower()
-    if key in _STR_TO_RUNE:
-        return _STR_TO_RUNE[key]
-    raise ValueError(f"Unknown rune or legacy shape alias: {spec!r}")
+    return Rune.parse(spec)
+
+
+def is_nested_in(target: Rune, rival: Rune) -> bool:
+    """Return True iff ``target`` is a mathematical boundary/special case of ``rival``.
+
+    Derived directly from the partial order on ``(y, x, m, osc)`` — no hand-maintained
+    preset table:
+
+    - ``osc=False`` and ``osc=True`` never nest in each other (``osc=True`` enforces
+      ``omega >= 2*pi``, >= 1 full cycle).
+    - For ``osc=True``: constant envelope (``y=plain``, zeta=0) nests in exponential
+      envelope (``y=log``, zeta>=0), and smaller ``m`` nests in larger ``m``.
+    - For ``osc=False``:
+      * ``(plain, plain, m=1)`` is the zero-curvature tangent limit of every smooth rune;
+      * smaller ``m`` nests in larger ``m`` on the same ``(y, x)``;
+      * ``x=plain`` nests in ``x=log`` for the same ``y`` (exp in power, logistic in Hill);
+      * ``(plain, log, 1)`` nests in ``(log, log, 1)`` (power p -> 0);
+      * ``(log, plain, 1)`` nests in ``y=logit`` (exponential tail of a sigmoid).
+    """
+    if target == rival or target.osc != rival.osc:
+        return False
+
+    if target.osc:
+        if target.x != rival.x or target.m > rival.m:
+            return False
+        if target.y == rival.y:
+            return target.m < rival.m
+        return target.y is YAxis.PLAIN and rival.y is YAxis.LOG
+
+    # Both non-oscillatory.
+    if target == Rune(YAxis.PLAIN, XAxis.PLAIN, 1, False):
+        return True
+    if target.y == rival.y and target.x == rival.x and target.m < rival.m:
+        return True
+    if (
+        target.y == rival.y
+        and target.x is XAxis.PLAIN
+        and rival.x is XAxis.LOG
+        and target.m <= rival.m
+    ):
+        return True
+    if (
+        target == Rune(YAxis.PLAIN, XAxis.LOG, 1, False)
+        and rival.y is YAxis.LOG
+        and rival.x is XAxis.LOG
+    ):
+        return True
+    if target == Rune(YAxis.LOG, XAxis.PLAIN, 1, False) and rival.y is YAxis.LOGIT:
+        return True
+    return False
 
 
 class SamplingStyle(StrEnum):
@@ -176,7 +255,7 @@ class SamplingStyle(StrEnum):
 class InvalidReason(StrEnum):
     """Reason why a generated sample or feature box is tagged invalid."""
 
-    OTHER_TYPE = "other-type"
+    OTHER_RUNE = "other-rune"
     BAD_BOX = "bad-box"
     PURE_NOISE = "pure-noise"
     STEP_JUMP = "step-jump"
@@ -197,13 +276,6 @@ class FeatureBox:
     landmark_time: float | None = None
     valid: bool = True
     invalid_reason: InvalidReason | None = None
-
-    @property
-    def shape_type(self) -> ShapeType:
-        """Legacy ShapeType alias for this box's rune (or INVALID when rune is None)."""
-        if self.rune is None:
-            return ShapeType.INVALID
-        return RUNE_TO_ALIAS[self.rune]
 
     def iou_1d(self, other: "FeatureBox") -> float:
         """Compute 1D normalized time intersection-over-union with another box."""
@@ -235,7 +307,6 @@ class FeatureBox:
         """Serialize FeatureBox using kebab-case keys."""
         return {
             "rune": self.rune.to_dict() if self.rune is not None else None,
-            "type": str(self.rune) if self.rune is not None else str(ShapeType.INVALID),
             "time-start": round(self.time_start, 5),
             "time-end": round(self.time_end, 5),
             "height-min": round(self.height_min, 5),
@@ -298,26 +369,12 @@ class GeneratedSample:
     target_box: FeatureBox
     box_metrics: dict[str, Any]
 
-    @property
-    def target_type(self) -> ShapeType:
-        """Legacy ShapeType alias for target_rune."""
-        return RUNE_TO_ALIAS[self.target_rune]
-
-    @property
-    def label(self) -> ShapeType:
-        """Legacy ShapeType alias for rune (or INVALID when rune is None)."""
-        if self.rune is None:
-            return ShapeType.INVALID
-        return RUNE_TO_ALIAS[self.rune]
-
     def to_dict(self, *, include_series: bool = False) -> dict[str, Any]:
         """Serialize generated training/eval example using kebab-case keys."""
         return {
             "id": self.sample_id,
             "target-rune": self.target_rune.to_dict(),
             "rune": self.rune.to_dict() if self.rune is not None else None,
-            "target-type": str(self.target_rune),
-            "label": str(self.rune) if self.rune is not None else str(ShapeType.INVALID),
             "valid": self.valid,
             "reason": str(self.invalid_reason) if self.invalid_reason is not None else None,
             "box": self.target_box.to_dict(),

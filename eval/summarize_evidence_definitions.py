@@ -15,7 +15,8 @@ path = Path(sys.argv[1] if len(sys.argv) > 1 else "out/evidence_worksheets.jsonl
 rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 by_target: dict[str, list[dict]] = collections.defaultdict(list)
 for r in rows:
-    by_target[r["target"]].append(r)
+    key = r["target-rune"]["key"] if "target-rune" in r else r["target"]
+    by_target[key].append(r)
 
 
 def binding(margins: dict[str, float | None]) -> str:

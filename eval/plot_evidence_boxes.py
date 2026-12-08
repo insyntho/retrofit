@@ -1,9 +1,4 @@
-"""Show where the evidence for a Type lives and the box that covers it (evidence log E-006).
-
-Top: dots, true curve, the generator's box (grey dashes) and the evidence box (green).
-Bottom: for each rival, |true curve - rival's best fit| in noise units. Where those curves
-rise above ~1-2 at the dots is where a box must reach to separate the Type from that rival.
-"""
+"""Show where the evidence for a Rune lives and the box that covers it (evidence log E-006)."""
 
 import sys
 
@@ -16,34 +11,40 @@ from matplotlib.patches import Rectangle
 
 from lib.curve import CurveConfig
 from src.gen import (
-    CONFUSABLE_NEIGHBORS,
-    VALID_SHAPE_TYPES,
     GeneratorConfig,
-    TypeGenerator,
+    Rune,
+    RuneGenerator,
+    XAxis,
+    YAxis,
+    frontier_runes,
+    rivals_for,
 )
-from src.gen import ShapeType as S
 from src.gen.labeler import observations
 from src.gen.labeler.evidence import evidence_box, rival_deviation
 
 out_path = sys.argv[1] if len(sys.argv) > 1 else "out/evidence_boxes.png"
 seed = int(sys.argv[2]) if len(sys.argv) > 2 else 7
-show = (S.PULSE, S.LOGISTIC, S.BIEXPONENTIAL, S.EXPONENTIAL)
+show = (
+    Rune(YAxis.LOG, XAxis.PLAIN, 2, False),
+    Rune(YAxis.LOGIT, XAxis.PLAIN, 1, False),
+    Rune(YAxis.LOG, XAxis.PLAIN, 1, True),
+    Rune(YAxis.LOG, XAxis.PLAIN, 1, False),
+)
 
-# Replay the same draw order as plot_generator_boxes.py so the samples match.
 cfg = GeneratorConfig(curve_config=CurveConfig())
 rng = np.random.default_rng(seed)
-samples = {t: TypeGenerator(t, config=cfg).sample_positive(rng) for t in VALID_SHAPE_TYPES}
+samples = {r: RuneGenerator(r, config=cfg).sample_positive(rng) for r in frontier_runes()}
 
 fig, axes = plt.subplots(
     2, len(show), figsize=(5.0 * len(show), 8.0), gridspec_kw={"height_ratios": [2.2, 1.2]}
 )
-rival_colors = ("#7b3294", "#e66101", "#0571b0", "#1b9e77")
-for col, t in enumerate(show):
-    s = samples[t]
+rival_colors = ("#7b3294", "#e66101", "#0571b0", "#1b9e77", "#d95f02")
+for col, r in enumerate(show):
+    s = samples[r]
     tau, u = observations(s.trace)
     dots = np.unique(tau)
     sig = s.truth.noise
-    best, _ = evidence_box(s.truth.time, s.truth.height, dots, t, noise=sig)
+    best, _ = evidence_box(s.truth.time, s.truth.height, dots, r, noise=sig)
     ax, ax2 = axes[0, col], axes[1, col]
 
     ax.plot(s.truth.time, s.truth.height, color="0.55", ls="--", lw=1.2, label="truth")
@@ -83,21 +84,21 @@ for col, t in enumerate(show):
                 lw=2.2,
             )
         )
-        per = ", ".join(f"{r} {m:+.0f}" for r, m in best.margins.items())
+        per = ", ".join(f"{rv} {m:+.0f}" for rv, m in best.margins.items())
         verdict = f"evidence box: {best.n_obs} dots, expected margins\n{per}"
     else:
         verdict = "no window reaches the margin:\nthe dots cannot separate it from a rival"
-    ax.set_title(f"{t.value} ({s.truth.variant})\n{verdict}", fontsize=9)
+    ax.set_title(f"{r.key} ({s.truth.variant})\n{verdict}", fontsize=9)
     ax.set_xlim(-0.03, 1.03)
     ax.set_ylim(-0.05, 1.08)
     ax.tick_params(labelsize=7)
     if col == 0:
         ax.legend(fontsize=8, loc="upper right")
 
-    for r, c in zip(CONFUSABLE_NEIGHBORS[t], rival_colors, strict=False):
-        dev = rival_deviation(s.truth.time, s.truth.height, r)
+    for rv, c in zip(rivals_for(r), rival_colors, strict=False):
+        dev = rival_deviation(s.truth.time, s.truth.height, rv)
         z = np.abs(dev) / sig
-        ax2.plot(s.truth.time, z, color=c, lw=1.5, label=f"vs {r}")
+        ax2.plot(s.truth.time, z, color=c, lw=1.5, label=f"vs {rv}")
         ax2.scatter(dots, np.interp(dots, s.truth.time, z), color=c, s=10, zorder=3)
     ax2.axhline(1.0, color="0.5", lw=0.8, ls=":")
     ax2.set_yscale("symlog", linthresh=1.0)

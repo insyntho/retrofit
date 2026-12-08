@@ -2,7 +2,7 @@
 
 from src.model.checkpoint import load_moe, save_moe
 from src.model.dataset import (
-    OBJECT_TO_SHAPE_TYPE,
+    OBJECT_TO_RUNE,
     SymmetricDataset,
     generate_symmetric_dataset,
     soft_targets_from_label_window,
@@ -26,7 +26,7 @@ __all__ = [
     "N_CONTEXT_FEATURES",
     "N_CURVE_CHANNELS",
     "N_SAMPLES",
-    "OBJECT_TO_SHAPE_TYPE",
+    "OBJECT_TO_RUNE",
     "ObjectExpert",
     "ObjectMoE",
     "SharedCurveEncoder",

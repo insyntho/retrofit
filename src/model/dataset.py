@@ -13,18 +13,18 @@ from lib.curve.builder import build_curve
 from lib.io.contract import build_trace
 from lib.objects.base import Object
 from src.gen.labeler.label import LabeledWindow, WindowLabel, label_window, observations
-from src.gen.types import ShapeType
+from src.gen.types import Rune, XAxis, YAxis
 from src.model.features import extract_curve_features
 
-OBJECT_TO_SHAPE_TYPE: dict[str, ShapeType] = {
-    "Linear": ShapeType.LINEAR,
-    "Exponential": ShapeType.EXPONENTIAL,
-    "BiExponential": ShapeType.BIEXPONENTIAL,
-    "Logistic": ShapeType.LOGISTIC,
-    "Hill": ShapeType.HILL,
-    "Sqrt": ShapeType.SQRT,
-    "Log": ShapeType.LOG,
-    "Pulse": ShapeType.PULSE,
+OBJECT_TO_RUNE: dict[str, Rune] = {
+    "Linear": Rune(YAxis.PLAIN, XAxis.PLAIN, 1, False),
+    "Exponential": Rune(YAxis.LOG, XAxis.PLAIN, 1, False),
+    "BiExponential": Rune(YAxis.LOG, XAxis.PLAIN, 2, False),
+    "Logistic": Rune(YAxis.LOGIT, XAxis.PLAIN, 1, False),
+    "Hill": Rune(YAxis.LOGIT, XAxis.LOG, 1, False),
+    "Sqrt": Rune(YAxis.LOG, XAxis.LOG, 1, False),
+    "Log": Rune(YAxis.PLAIN, XAxis.LOG, 1, False),
+    "Pulse": Rune(YAxis.LOG, XAxis.PLAIN, 2, False),
 }
 
 
@@ -48,7 +48,7 @@ def soft_targets_from_label_window(
 ) -> tuple[np.ndarray, float]:
     """Convert a rival-fit LabeledWindow into (soft_target_probs, is_identifiable).
 
-    - When ``lw.label == TYPE``: ``is_identifiable = 1.0`` and Akaike weights concentrate on
+    - When ``lw.label == RUNE``: ``is_identifiable = 1.0`` and Akaike weights concentrate on
       the target (with honest residual mass on any runner-up).
     - When ``lw.label == UNDERDETERMINED``: ``is_identifiable = 0.0`` and mass spreads across
       the plausible contenders (via Akaike weights when finite, or uniform over contenders when
@@ -58,24 +58,33 @@ def soft_targets_from_label_window(
       uniform over evaluated contenders on target misfit).
     """
     n_cls = len(object_names)
-    shape_to_idx = {
-        OBJECT_TO_SHAPE_TYPE[name]: i
-        for i, name in enumerate(object_names)
-        if name in OBJECT_TO_SHAPE_TYPE
-    }
+    rune_to_indices: dict[Rune, list[int]] = {}
+    for i, name in enumerate(object_names):
+        if name in OBJECT_TO_RUNE:
+            rune_to_indices.setdefault(OBJECT_TO_RUNE[name], []).append(i)
+    name_to_idx = {name: i for i, name in enumerate(object_names)}
     probs = np.zeros(n_cls, dtype=np.float32)
-    is_ident = 1.0 if lw.label is WindowLabel.TYPE else 0.0
+    is_ident = 1.0 if lw.label is WindowLabel.RUNE else 0.0
 
     if not lw.fits:
         probs[:] = 1.0 / n_cls
         return probs, 0.0
 
+    two_exp_rune = Rune(YAxis.LOG, XAxis.PLAIN, 2, False)
     eval_idx: list[int] = []
     eval_aicc: list[float] = []
     for fit in lw.fits:
-        idx = shape_to_idx.get(fit.shape_type)
-        if idx is not None:
-            eval_idx.append(idx)
+        indices = rune_to_indices.get(fit.rune, [])
+        if not indices:
+            continue
+        if fit.rune == two_exp_rune and len(indices) > 1 and fit.size_params.size >= 2:
+            same_sign = float(fit.size_params[0]) * float(fit.size_params[1]) >= 0.0
+            chosen_name = "BiExponential" if same_sign else "Pulse"
+            chosen_idx = name_to_idx.get(chosen_name, indices[0])
+            eval_idx.append(chosen_idx)
+            eval_aicc.append(float(fit.aicc))
+        else:
+            eval_idx.append(indices[0])
             eval_aicc.append(float(fit.aicc))
 
     if not eval_idx:
@@ -85,13 +94,11 @@ def soft_targets_from_label_window(
     arr = np.asarray(eval_aicc, dtype=np.float64)
     finite = np.isfinite(arr)
     if lw.reason == "target-misfit" or not np.any(finite):
-        # Either target failed to fit or AICc is undefined for all contenders: spread uniformly.
         for idx in eval_idx:
             probs[idx] += 1.0 / len(eval_idx)
         return probs, 0.0
 
     if lw.label is WindowLabel.UNDERDETERMINED and not np.all(finite):
-        # Some higher-parameter contender has undefined AICc -> cannot rule it out.
         for idx in eval_idx:
             probs[idx] += 1.0 / len(eval_idx)
         return probs, 0.0
@@ -140,8 +147,10 @@ def _generate_object_chunk(
     ident_list: list[float] = []
     verdict_list: list[str] = []
 
-    stype = OBJECT_TO_SHAPE_TYPE.get(obj.name)
-    avail_shapes = tuple(OBJECT_TO_SHAPE_TYPE[n] for n in object_names if n in OBJECT_TO_SHAPE_TYPE)
+    target_rune = OBJECT_TO_RUNE.get(obj.name)
+    avail_runes = tuple(
+        dict.fromkeys(OBJECT_TO_RUNE[n] for n in object_names if n in OBJECT_TO_RUNE)
+    )
 
     while len(curves) < samples_per_object:
         n_pts = int(rng.integers(7, 26))
@@ -163,11 +172,13 @@ def _generate_object_chunk(
         except Exception:
             continue
 
-        if use_labeler and stype is not None:
+        if use_labeler and target_rune is not None:
             sigma_u = noise_frac * amp / max(float(trace.scale.y_scale), 1e-12)
             tau_obs, u_obs = observations(trace)
-            neighbors = tuple(s for s in avail_shapes if s != stype)
-            lw = label_window(tau_obs, u_obs, stype, 0.0, 1.0, noise=sigma_u, neighbors=neighbors)
+            neighbors = tuple(r for r in avail_runes if r != target_rune)
+            lw = label_window(
+                tau_obs, u_obs, target_rune, 0.0, 1.0, noise=sigma_u, neighbors=neighbors
+            )
             soft_p, is_ident = soft_targets_from_label_window(lw, object_names, label_idx)
             soft_list.append(soft_p)
             ident_list.append(is_ident)

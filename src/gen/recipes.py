@@ -1,4 +1,4 @@
-"""Pure analytic rune recipes, ideal feature boxes, and hard negatives for all 8 runes."""
+"""Pure analytic recipes, ideal feature boxes, and hard negatives for ``Rune(y, x, m, osc)``."""
 
 import math
 from typing import Any
@@ -8,51 +8,17 @@ import numpy as np
 from lib.curve.builder import Curve
 from lib.types import FloatArray
 from src.gen.types import (
-    LOG_LOG,
-    LOG_X,
-    LOG_Y,
-    LOG_Y_DIFF,
-    LOG_Y_OSC,
-    LOG_Y_SUM,
-    LOGIT,
-    PLAIN,
     FeatureBox,
     InvalidReason,
     Rune,
-    ShapeType,
+    XAxis,
+    YAxis,
     resolve_rune,
 )
 
 
-class _RuneKeyDict(dict[Rune, tuple[Rune, ...]]):
-    """Dict keyed by Rune that also accepts legacy ShapeType / str keys during transition."""
-
-    def __getitem__(self, key: Rune | ShapeType | str) -> tuple[Rune, ...]:
-        return super().__getitem__(resolve_rune(key))
-
-    def get(self, key: Rune | ShapeType | str, default: Any = None) -> Any:
-        try:
-            return super().__getitem__(resolve_rune(key))
-        except ValueError:
-            return default
-
-
-CONFUSABLE_NEIGHBORS: dict[Rune, tuple[Rune, ...]] = _RuneKeyDict(
-    {
-        PLAIN: (LOG_LOG, LOG_Y, LOG_X),
-        LOG_X: (LOG_LOG, LOG_Y, PLAIN),
-        LOG_Y: (LOG_Y_SUM, LOG_LOG, LOG_X, PLAIN),
-        LOG_LOG: (LOG_X, LOG_Y, PLAIN),
-        LOG_Y_SUM: (LOG_Y, LOG_Y_DIFF, LOG_LOG),
-        LOG_Y_DIFF: (LOG_Y_OSC, LOG_Y_SUM, LOGIT),
-        LOG_Y_OSC: (LOG_Y_DIFF, LOGIT, LOG_Y),
-        LOGIT: (LOG_Y, LOG_Y_DIFF, PLAIN),
-    }
-)
-
-
 def _bateman_eval(dt: FloatArray, y0: float, u0: float, k1: float, k2: float) -> FloatArray:
-    """Two-exponential difference (opposite-sign 2-component log-y), including k1 == k2."""
+    """Two-exponential difference (opposite-sign ``log:plain:m2``), including k1 == k2."""
     e2 = np.exp(-k2 * dt)
     if abs(k1 - k2) < 1e-5 * (k1 + k2 + 1e-12):
         return y0 * e2 + u0 * k1 * dt * np.exp(-k1 * dt)
@@ -87,186 +53,260 @@ def _window_05_95(tau_dense: FloatArray, y_dense: FloatArray) -> tuple[float, fl
 
 
 def sample_truth_recipe(
-    rune_spec: Rune | ShapeType | str,
+    rune_spec: Rune | str,
     rng: np.random.Generator,
     t_obs: FloatArray,
     t_dense: FloatArray,
+    *,
+    variant: str | None = None,
 ) -> dict[str, Any]:
-    """Sample pure analytic parameters, clean curves, and ideal box bounds for one rune."""
+    """Sample pure analytic parameters, clean curves, and ideal boxes for ``Rune(y, x, m, osc)``."""
     rune = resolve_rune(rune_spec)
     t0 = float(t_obs[0])
     span = max(float(t_obs[-1] - t0), 1e-6)
     dt_obs = t_obs - t0
     dt_den = t_dense - t0
     tau_dense = dt_den / span
+    y_ax, x_ax, m, osc = rune.y, rune.x, rune.m, rune.osc
 
-    if rune == PLAIN:
-        roll = float(rng.random())
-        if roll < 0.42:
-            variant = "rising"
-            y0 = float(rng.uniform(0.05, 0.45))
-            k0 = float(rng.uniform(0.6, 3.0)) / span
-            y_obs = y0 + k0 * dt_obs
-            y_den = y0 + k0 * dt_den
-            params = {"y0": y0, "k0": k0}
-            raw_boxes = [(PLAIN, 0.0, 1.0, 0.5)]
-        elif roll < 0.80:
-            variant = "falling"
-            y0 = float(rng.uniform(1.2, 4.0))
-            k0 = float(rng.uniform(0.35, 0.85)) * y0 / span
-            y_obs = np.maximum(y0 - k0 * dt_obs, 0.0)
-            y_den = np.maximum(y0 - k0 * dt_den, 0.0)
-            params = {"y0": y0, "k0": -k0}
-            raw_boxes = [(PLAIN, 0.0, 1.0, 0.5)]
-        else:
-            variant = "delayed-ramp"
-            y0 = float(rng.uniform(0.08, 0.30))
-            tau_on = float(rng.uniform(0.18, 0.42))
-            k0 = float(rng.uniform(1.2, 3.2)) / (span * (1.0 - tau_on))
-            y_obs = y0 + k0 * np.maximum(dt_obs - tau_on * span, 0.0)
-            y_den = y0 + k0 * np.maximum(dt_den - tau_on * span, 0.0)
-            params = {"y0": y0, "k0": k0, "tau_onset": tau_on}
-            raw_boxes = [(PLAIN, tau_on, 1.0, 0.5 * (tau_on + 1.0))]
-        return {
-            "y_obs": y_obs,
-            "y_dense": y_den,
-            "params": params,
-            "variant": variant,
-            "raw_boxes": raw_boxes,
-        }
+    if not osc and m == 1:
+        if y_ax is YAxis.PLAIN and x_ax is XAxis.PLAIN:
+            roll = float(rng.random())
+            if variant == "rising" or (variant is None and roll < 0.42):
+                vname = "rising"
+                y0 = float(rng.uniform(0.05, 0.45))
+                k0 = float(rng.uniform(0.6, 3.0)) / span
+                y_obs = y0 + k0 * dt_obs
+                y_den = y0 + k0 * dt_den
+                params = {"y0": y0, "k0": k0}
+                raw_boxes = [(rune, 0.0, 1.0, 0.5)]
+            elif variant == "falling" or (variant is None and roll < 0.80):
+                vname = "falling"
+                y0 = float(rng.uniform(1.2, 4.0))
+                k0 = float(rng.uniform(0.35, 0.85)) * y0 / span
+                y_obs = np.maximum(y0 - k0 * dt_obs, 0.0)
+                y_den = np.maximum(y0 - k0 * dt_den, 0.0)
+                params = {"y0": y0, "k0": -k0}
+                raw_boxes = [(rune, 0.0, 1.0, 0.5)]
+            else:
+                vname = "delayed-ramp"
+                y0 = float(rng.uniform(0.08, 0.30))
+                tau_on = float(rng.uniform(0.18, 0.42))
+                k0 = float(rng.uniform(1.2, 3.2)) / (span * (1.0 - tau_on))
+                y_obs = y0 + k0 * np.maximum(dt_obs - tau_on * span, 0.0)
+                y_den = y0 + k0 * np.maximum(dt_den - tau_on * span, 0.0)
+                params = {"y0": y0, "k0": k0, "tau_onset": tau_on}
+                raw_boxes = [(rune, tau_on, 1.0, 0.5 * (tau_on + 1.0))]
+            return {
+                "y_obs": y_obs,
+                "y_dense": y_den,
+                "params": params,
+                "variant": vname,
+                "raw_boxes": raw_boxes,
+            }
 
-    if rune == LOG_X:
-        y0 = float(rng.uniform(0.0, 0.22))
-        alpha = float(rng.uniform(2.5, 11.0))
-        k0 = float(rng.uniform(1.2, 14.0)) / span
-        b = alpha * k0 * math.exp(-alpha * y0)
-        y_obs = y0 + np.log1p(b * dt_obs) / alpha
-        y_den = y0 + np.log1p(b * dt_den) / alpha
-        mid_val = 0.5 * (float(y_den[0]) + float(y_den[-1]))
-        tau_half = float(tau_dense[int(np.argmin(np.abs(y_den - mid_val)))])
-        variant = "steep-log" if alpha >= 7.0 else "logarithmic"
-        return {
-            "y_obs": y_obs,
-            "y_dense": y_den,
-            "params": {"y0": y0, "alpha": alpha, "b": b * span},
-            "variant": variant,
-            "raw_boxes": [(LOG_X, 0.0, 1.0, tau_half)],
-        }
+        if y_ax is YAxis.PLAIN and x_ax is XAxis.LOG:
+            y0 = float(rng.uniform(0.0, 0.22))
+            alpha = float(rng.uniform(2.5, 11.0))
+            k0 = float(rng.uniform(1.2, 14.0)) / span
+            b = alpha * k0 * math.exp(-alpha * y0)
+            y_obs = y0 + np.log1p(b * dt_obs) / alpha
+            y_den = y0 + np.log1p(b * dt_den) / alpha
+            mid_val = 0.5 * (float(y_den[0]) + float(y_den[-1]))
+            tau_half = float(tau_dense[int(np.argmin(np.abs(y_den - mid_val)))])
+            vname = "steep-log" if alpha >= 7.0 else "logarithmic"
+            return {
+                "y_obs": y_obs,
+                "y_dense": y_den,
+                "params": {"y0": y0, "alpha": alpha, "b": b * span},
+                "variant": vname,
+                "raw_boxes": [(rune, 0.0, 1.0, tau_half)],
+            }
 
-    if rune == LOG_Y:
-        k = float(rng.uniform(1.5, 7.5)) / span
-        if rng.random() < 0.55:
-            variant = "pure-decay"
-            y0 = float(rng.uniform(1.0, 5.0))
-            y_obs = y0 * np.exp(-k * dt_obs)
-            y_den = y0 * np.exp(-k * dt_den)
-            params = {"y0": y0, "k": k}
-        else:
-            variant = "approach-equilibrium"
-            y0 = float(rng.uniform(0.02, 0.30))
-            y_ss = y0 + float(rng.uniform(0.9, 3.2))
-            y_obs = y0 * np.exp(-k * dt_obs) + y_ss * (1.0 - np.exp(-k * dt_obs))
-            y_den = y0 * np.exp(-k * dt_den) + y_ss * (1.0 - np.exp(-k * dt_den))
-            params = {"y0": y0, "y_ss": y_ss, "k": k}
-        tau_95 = min(1.0, max(0.32, 3.0 / (k * span)))
-        tau_half = min(tau_95, math.log(2.0) / (k * span))
-        return {
-            "y_obs": y_obs,
-            "y_dense": y_den,
-            "params": params,
-            "variant": variant,
-            "raw_boxes": [(LOG_Y, 0.0, tau_95, tau_half)],
-        }
+        if y_ax is YAxis.LOG and x_ax is XAxis.PLAIN:
+            k = float(rng.uniform(1.5, 7.5)) / span
+            if rng.random() < 0.55:
+                vname = "pure-decay"
+                y0 = float(rng.uniform(1.0, 5.0))
+                y_obs = y0 * np.exp(-k * dt_obs)
+                y_den = y0 * np.exp(-k * dt_den)
+                params = {"y0": y0, "k": k}
+            else:
+                vname = "approach-equilibrium"
+                y0 = float(rng.uniform(0.02, 0.30))
+                y_ss = y0 + float(rng.uniform(0.9, 3.2))
+                y_obs = y0 * np.exp(-k * dt_obs) + y_ss * (1.0 - np.exp(-k * dt_obs))
+                y_den = y0 * np.exp(-k * dt_den) + y_ss * (1.0 - np.exp(-k * dt_den))
+                params = {"y0": y0, "y_ss": y_ss, "k": k}
+            tau_95 = min(1.0, max(0.32, 3.0 / (k * span)))
+            tau_half = min(tau_95, math.log(2.0) / (k * span))
+            return {
+                "y_obs": y_obs,
+                "y_dense": y_den,
+                "params": params,
+                "variant": vname,
+                "raw_boxes": [(rune, 0.0, tau_95, tau_half)],
+            }
 
-    if rune == LOG_LOG:
-        roll = float(rng.random())
-        if roll < 0.50:
-            p_exp = 0.5
-            y0 = float(rng.uniform(0.0, 0.25))
-            eps = float(rng.uniform(0.008, 0.14))
-            k = float(rng.uniform(0.8, 6.0)) / span
-            y_obs = np.sqrt((y0 + eps) ** 2 + 2.0 * k * dt_obs) - eps
-            y_den = np.sqrt((y0 + eps) ** 2 + 2.0 * k * dt_den) - eps
-            b_norm = 2.0 * k * span / ((y0 + eps) ** 2)
-            variant = "sharp-sqrt" if eps < 0.04 else "diffusive-sqrt"
-        elif roll < 0.80:
-            p_exp = float(rng.uniform(0.22, 0.72))
-            b_norm = float(10.0 ** rng.uniform(0.8, 2.8))
-            y0 = float(rng.uniform(0.02, 0.25))
-            amp = float(rng.uniform(1.0, 2.8))
-            g_end = math.expm1(p_exp * math.log1p(b_norm)) / (b_norm * p_exp)
-            scale = amp / max(g_end, 1e-9)
-            y_obs = y0 + scale * np.expm1(p_exp * np.log1p(b_norm * dt_obs / span)) / (
-                b_norm * p_exp
+        if y_ax is YAxis.LOG and x_ax is XAxis.LOG:
+            roll = float(rng.random())
+            if roll < 0.50:
+                p_exp = 0.5
+                y0 = float(rng.uniform(0.0, 0.25))
+                eps = float(rng.uniform(0.008, 0.14))
+                k = float(rng.uniform(0.8, 6.0)) / span
+                y_obs = np.sqrt((y0 + eps) ** 2 + 2.0 * k * dt_obs) - eps
+                y_den = np.sqrt((y0 + eps) ** 2 + 2.0 * k * dt_den) - eps
+                b_norm = 2.0 * k * span / ((y0 + eps) ** 2)
+                vname = "sharp-sqrt" if eps < 0.04 else "diffusive-sqrt"
+            elif roll < 0.80:
+                p_exp = float(rng.uniform(0.22, 0.72))
+                b_norm = float(10.0 ** rng.uniform(0.8, 2.8))
+                y0 = float(rng.uniform(0.02, 0.25))
+                amp = float(rng.uniform(1.0, 2.8))
+                g_end = math.expm1(p_exp * math.log1p(b_norm)) / (b_norm * p_exp)
+                scale = amp / max(g_end, 1e-9)
+                y_obs = y0 + scale * np.expm1(p_exp * np.log1p(b_norm * dt_obs / span)) / (
+                    b_norm * p_exp
+                )
+                y_den = y0 + scale * np.expm1(p_exp * np.log1p(b_norm * dt_den / span)) / (
+                    b_norm * p_exp
+                )
+                vname = "sublinear-power"
+            else:
+                p_exp = float(rng.uniform(-1.2, -0.45))
+                b_norm = float(rng.uniform(2.0, 14.0))
+                y0 = float(rng.uniform(1.0, 3.5))
+                y_obs = y0 * np.power(1.0 + b_norm * (dt_obs / span), p_exp)
+                y_den = y0 * np.power(1.0 + b_norm * (dt_den / span), p_exp)
+                vname = "power-decay"
+
+            mid_val = 0.5 * (float(y_den[0]) + float(y_den[-1]))
+            tau_half = float(tau_dense[int(np.argmin(np.abs(y_den - mid_val)))])
+            return {
+                "y_obs": y_obs,
+                "y_dense": y_den,
+                "params": {"y0": y0, "b": b_norm, "power": p_exp},
+                "variant": vname,
+                "raw_boxes": [(rune, 0.0, 1.0, tau_half)],
+            }
+
+        if y_ax is YAxis.LOGIT and x_ax is XAxis.PLAIN:
+            k_cap = float(rng.uniform(0.9, 2.2))
+            ratio = float(rng.uniform(8.0, 75.0))
+            t_inflect = float(rng.uniform(0.24, 0.72)) * span
+            r = math.log(ratio) / t_inflect
+            base_off = float(rng.uniform(0.0, 0.15)) if rng.random() < 0.4 else 0.0
+            rise_obs = k_cap / (1.0 + ratio * np.exp(-r * dt_obs))
+            rise_den = k_cap / (1.0 + ratio * np.exp(-r * dt_den))
+            if rng.random() < 0.72:
+                vname = "steep-sigmoid" if ratio >= 30.0 else "classic-sigmoid"
+                y_obs = base_off + rise_obs
+                y_den = base_off + rise_den
+            else:
+                vname = "inverted-sigmoid"
+                y_obs = base_off + (k_cap - rise_obs)
+                y_den = base_off + (k_cap - rise_den)
+            t_start, t_end, tau_inf = _window_05_95(tau_dense, y_den)
+            return {
+                "y_obs": y_obs,
+                "y_dense": y_den,
+                "params": {"K": k_cap, "r": r, "t_inflect": t_inflect, "offset": base_off},
+                "variant": vname,
+                "raw_boxes": [(rune, t_start, t_end, tau_inf)],
+            }
+
+        if y_ax is YAxis.LOGIT and x_ax is XAxis.LOG:
+            n_coeff = float(rng.uniform(2.2, 7.5))
+            tau_mid = float(rng.uniform(0.18, 0.52))
+            tau_shift = float(rng.uniform(0.0, 0.06)) if rng.random() < 0.4 else 0.0
+            amp = float(rng.uniform(0.9, 2.2))
+            base_off = float(rng.uniform(0.02, 0.18)) if rng.random() < 0.45 else 0.0
+            x_obs = dt_obs / span
+            x_den = dt_den / span
+            z_obs = np.clip(
+                n_coeff * np.log(np.maximum(x_obs + tau_shift, 1e-12) / (tau_mid + tau_shift)),
+                -60.0,
+                60.0,
             )
-            y_den = y0 + scale * np.expm1(p_exp * np.log1p(b_norm * dt_den / span)) / (
-                b_norm * p_exp
+            z_den = np.clip(
+                n_coeff * np.log(np.maximum(x_den + tau_shift, 1e-12) / (tau_mid + tau_shift)),
+                -60.0,
+                60.0,
             )
-            variant = "sublinear-power"
-        else:
-            p_exp = float(rng.uniform(-1.2, -0.45))
-            b_norm = float(rng.uniform(2.0, 14.0))
-            y0 = float(rng.uniform(1.0, 3.5))
-            y_obs = y0 * np.power(1.0 + b_norm * (dt_obs / span), p_exp)
-            y_den = y0 * np.power(1.0 + b_norm * (dt_den / span), p_exp)
-            variant = "power-decay"
+            sig_obs = 1.0 / (1.0 + np.exp(-z_obs))
+            sig_den = 1.0 / (1.0 + np.exp(-z_den))
+            if rng.random() < 0.75:
+                vname = "steep-log-logistic" if n_coeff >= 4.5 else "skewed-log-logistic"
+                y_obs = base_off + amp * sig_obs
+                y_den = base_off + amp * sig_den
+            else:
+                vname = "inverted-log-logistic"
+                y_obs = base_off + amp * (1.0 - sig_obs)
+                y_den = base_off + amp * (1.0 - sig_den)
+            t_start, t_end, tau_inf = _window_05_95(tau_dense, y_den)
+            return {
+                "y_obs": y_obs,
+                "y_dense": y_den,
+                "params": {
+                    "amp": amp,
+                    "n": n_coeff,
+                    "tau_mid": tau_mid,
+                    "tau_shift": tau_shift,
+                    "offset": base_off,
+                },
+                "variant": vname,
+                "raw_boxes": [(rune, t_start, t_end, tau_inf)],
+            }
 
-        mid_val = 0.5 * (float(y_den[0]) + float(y_den[-1]))
-        tau_half = float(tau_dense[int(np.argmin(np.abs(y_den - mid_val)))])
-        return {
-            "y_obs": y_obs,
-            "y_dense": y_den,
-            "params": {"y0": y0, "b": b_norm, "power": p_exp},
-            "variant": variant,
-            "raw_boxes": [(LOG_LOG, 0.0, 1.0, tau_half)],
-        }
+    if not osc and m == 2 and y_ax is YAxis.LOG and x_ax is XAxis.PLAIN:
+        tail_rune = Rune(YAxis.LOG, XAxis.PLAIN, 1, False)
+        draw_biexp = variant == "biexp" or (variant is None and rng.random() < 0.40)
+        if draw_biexp:
+            y0 = float(rng.uniform(1.2, 5.0))
+            beta = float(rng.uniform(0.35, 1.7)) / span
+            ratio_ab = float(rng.uniform(5.0, 18.0))
+            alpha = beta * ratio_ab
+            k3 = float(rng.uniform(beta + 0.15 * (alpha - beta), alpha - 0.15 * (alpha - beta)))
+            vname = "biexp-sharp-elbow" if ratio_ab >= 10.0 else "biexp-two-phase"
+            y_obs = (
+                y0
+                * ((alpha - k3) * np.exp(-alpha * dt_obs) + (k3 - beta) * np.exp(-beta * dt_obs))
+                / (alpha - beta)
+            )
+            y_den = (
+                y0
+                * ((alpha - k3) * np.exp(-alpha * dt_den) + (k3 - beta) * np.exp(-beta * dt_den))
+                / (alpha - beta)
+            )
+            tau_elbow = min(0.65, max(0.10, math.log(alpha / beta) / ((alpha - beta) * span)))
+            box_end = min(1.0, max(0.32, 2.3 * tau_elbow))
+            boxes: list[tuple[Rune, float, float, float]] = [(rune, 0.0, box_end, tau_elbow)]
+            if box_end < 0.72:
+                boxes.append((tail_rune, box_end, 1.0, 0.5 * (box_end + 1.0)))
+            return {
+                "y_obs": y_obs,
+                "y_dense": y_den,
+                "params": {"y0": y0, "alpha": alpha, "beta": beta, "k3": k3},
+                "variant": vname,
+                "raw_boxes": boxes,
+            }
 
-    if rune == LOG_Y_SUM:
-        y0 = float(rng.uniform(1.2, 5.0))
-        beta = float(rng.uniform(0.35, 1.7)) / span
-        ratio_ab = float(rng.uniform(5.0, 18.0))
-        alpha = beta * ratio_ab
-        k3 = float(rng.uniform(beta + 0.15 * (alpha - beta), alpha - 0.15 * (alpha - beta)))
-        variant = "sharp-elbow" if ratio_ab >= 10.0 else "two-phase-clearance"
-        y_obs = (
-            y0
-            * ((alpha - k3) * np.exp(-alpha * dt_obs) + (k3 - beta) * np.exp(-beta * dt_obs))
-            / (alpha - beta)
-        )
-        y_den = (
-            y0
-            * ((alpha - k3) * np.exp(-alpha * dt_den) + (k3 - beta) * np.exp(-beta * dt_den))
-            / (alpha - beta)
-        )
-        tau_elbow = min(0.65, max(0.10, math.log(alpha / beta) / ((alpha - beta) * span)))
-        box_end = min(1.0, max(0.32, 2.3 * tau_elbow))
-        boxes: list[tuple[Rune, float, float, float]] = [(LOG_Y_SUM, 0.0, box_end, tau_elbow)]
-        if box_end < 0.72:
-            boxes.append((LOG_Y, box_end, 1.0, 0.5 * (box_end + 1.0)))
-        return {
-            "y_obs": y_obs,
-            "y_dense": y_den,
-            "params": {"y0": y0, "alpha": alpha, "beta": beta, "k3": k3},
-            "variant": variant,
-            "raw_boxes": boxes,
-        }
-
-    if rune == LOG_Y_DIFF:
         mode = float(rng.random())
         u0 = float(rng.uniform(1.1, 2.8))
         y0 = float(rng.uniform(0.02, 0.20))
         if mode < 0.45:
-            variant = "sharp-pk-pulse"
+            vname = "pulse-sharp-pk"
             k1 = float(rng.uniform(9.0, 22.0)) / span
             k2 = float(rng.uniform(0.55, 2.0)) / span
         elif mode < 0.85:
-            variant = "broad-cascade-pulse"
+            vname = "pulse-broad-cascade"
             k1 = float(rng.uniform(2.5, 8.5)) / span
             k2 = float(rng.uniform(0.8, 3.8)) / span
             if abs(k1 - k2) < 0.25 / span:
                 k2 = 0.45 * k1
         else:
-            variant = "critical-alpha-pulse"
+            vname = "pulse-critical-alpha"
             k1 = float(rng.uniform(4.0, 10.0)) / span
             k2 = k1
 
@@ -278,31 +318,30 @@ def sample_truth_recipe(
         tau_end = min(1.0, max(tau_peak + 0.10, 3.0 / (k_fast * span)))
         if k1 * span <= 4.5:
             tau_end = max(tau_end, 0.55)
-        boxes = [(LOG_Y_DIFF, 0.0, tau_end, tau_peak)]
+        boxes = [(rune, 0.0, tau_end, tau_peak)]
         if tau_end < 0.72:
-            boxes.append((LOG_Y, tau_end, 1.0, 0.5 * (tau_end + 1.0)))
+            boxes.append((tail_rune, tau_end, 1.0, 0.5 * (tau_end + 1.0)))
         return {
             "y_obs": y_obs,
             "y_dense": y_den,
             "params": {"y0": y0, "u0": u0, "k1": k1, "k2": k2},
-            "variant": variant,
+            "variant": vname,
             "raw_boxes": boxes,
         }
 
-    if rune == LOG_Y_OSC:
-        # Pure analytic damped or sustained harmonic wave, Nyquist-resolved by t_obs.
+    if osc and m == 1 and x_ax is XAxis.PLAIN and y_ax in (YAxis.PLAIN, YAxis.LOG):
         max_cyc = min(3.4, max(1.35, (t_obs.size - 1) / 4.5))
         min_cyc = min(1.25, max_cyc - 0.1)
         cycles = float(rng.uniform(min_cyc, max_cyc))
         omega = 2.0 * math.pi * cycles / span
-        if rng.random() < 0.25:
-            variant = "sustained-wave"
+        if y_ax is YAxis.PLAIN:
+            vname = "sustained-wave"
             zeta = 0.0
         else:
-            variant = "damped-wave"
-            zeta = float(rng.uniform(0.8, 2.8)) / span
+            vname = "damped-wave"
+            zeta = float(rng.uniform(1.0, 3.2)) / span
         y_ss = float(rng.uniform(0.9, 1.8))
-        amp = y_ss * float(rng.uniform(0.40, 0.72))
+        amp = y_ss * float(rng.uniform(0.42, 0.72))
         phi = float(rng.uniform(-math.pi, math.pi))
         y_obs = np.maximum(y_ss + amp * np.exp(-zeta * dt_obs) * np.cos(omega * dt_obs + phi), 1e-4)
         y_den = np.maximum(y_ss + amp * np.exp(-zeta * dt_den) * np.cos(omega * dt_den + phi), 1e-4)
@@ -312,79 +351,11 @@ def sample_truth_recipe(
             "y_obs": y_obs,
             "y_dense": y_den,
             "params": {"y_ss": y_ss, "amp": amp, "zeta": zeta, "omega": omega, "phi": phi},
-            "variant": variant,
-            "raw_boxes": [(LOG_Y_OSC, 0.0, tau_act, tau_land)],
+            "variant": vname,
+            "raw_boxes": [(rune, 0.0, tau_act, tau_land)],
         }
 
-    # LOGIT: covers both symmetric logistic (~60%) and skewed log-logistic (~40%) switches.
-    if rng.random() < 0.60:
-        k_cap = float(rng.uniform(0.9, 2.2))
-        ratio = float(rng.uniform(8.0, 75.0))
-        t_inflect = float(rng.uniform(0.24, 0.72)) * span
-        r = math.log(ratio) / t_inflect
-        base_off = float(rng.uniform(0.0, 0.15)) if rng.random() < 0.4 else 0.0
-        rise_obs = k_cap / (1.0 + ratio * np.exp(-r * dt_obs))
-        rise_den = k_cap / (1.0 + ratio * np.exp(-r * dt_den))
-        if rng.random() < 0.72:
-            variant = "steep-sigmoid" if ratio >= 30.0 else "classic-sigmoid"
-            y_obs = base_off + rise_obs
-            y_den = base_off + rise_den
-        else:
-            variant = "inverted-sigmoid"
-            y_obs = base_off + (k_cap - rise_obs)
-            y_den = base_off + (k_cap - rise_den)
-        t_start, t_end, tau_inf = _window_05_95(tau_dense, y_den)
-        return {
-            "y_obs": y_obs,
-            "y_dense": y_den,
-            "params": {"K": k_cap, "r": r, "t_inflect": t_inflect, "offset": base_off},
-            "variant": variant,
-            "raw_boxes": [(LOGIT, t_start, t_end, tau_inf)],
-        }
-
-    n_coeff = float(rng.uniform(2.2, 7.5))
-    tau_mid = float(rng.uniform(0.18, 0.52))
-    tau_shift = float(rng.uniform(0.0, 0.06)) if rng.random() < 0.4 else 0.0
-    amp = float(rng.uniform(0.9, 2.2))
-    base_off = float(rng.uniform(0.02, 0.18)) if rng.random() < 0.45 else 0.0
-
-    x_obs = dt_obs / span
-    x_den = dt_den / span
-    z_obs = np.clip(
-        n_coeff * np.log(np.maximum(x_obs + tau_shift, 1e-12) / (tau_mid + tau_shift)),
-        -60.0,
-        60.0,
-    )
-    z_den = np.clip(
-        n_coeff * np.log(np.maximum(x_den + tau_shift, 1e-12) / (tau_mid + tau_shift)),
-        -60.0,
-        60.0,
-    )
-    sig_obs = 1.0 / (1.0 + np.exp(-z_obs))
-    sig_den = 1.0 / (1.0 + np.exp(-z_den))
-    if rng.random() < 0.75:
-        variant = "steep-log-logistic" if n_coeff >= 4.5 else "skewed-log-logistic"
-        y_obs = base_off + amp * sig_obs
-        y_den = base_off + amp * sig_den
-    else:
-        variant = "inverted-log-logistic"
-        y_obs = base_off + amp * (1.0 - sig_obs)
-        y_den = base_off + amp * (1.0 - sig_den)
-
-    t_start, t_end, tau_inf = _window_05_95(tau_dense, y_den)
-    return {
-        "y_obs": y_obs,
-        "y_dense": y_den,
-        "params": {
-            "amp": amp,
-            "n": n_coeff,
-            "tau_mid": tau_mid,
-            "tau_shift": tau_shift,
-            "offset": base_off,
-        },
-        "variant": variant,
-        "raw_boxes": [(LOGIT, t_start, t_end, tau_inf)],
-    }
+    raise ValueError(f"No truth recipe implemented for rune {rune!r}")
 
 
 def sample_pure_noise_recipe(

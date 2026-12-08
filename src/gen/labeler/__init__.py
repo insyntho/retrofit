@@ -1,35 +1,47 @@
 """Computed answer keys: label any window of a curve by AICc model comparison (E-003 C1)."""
 
-from src.gen.labeler.families import FAMILIES, NESTED_IN, Form
+from src.gen.labeler.families import (
+    Form,
+    build_combo_form,
+    build_form,
+    frontier_runes,
+    rivals_for,
+)
 from src.gen.labeler.label import (
+    FactorConfidence,
+    Fit,
     LabeledWindow,
-    RuneFit,
-    TypeFit,
     WindowLabel,
     aicc,
     candidate_windows,
+    factor_confidence_sets,
     fit_rune,
-    fit_type,
     label_all_windows,
     label_window,
-    minimal_type_window,
+    minimal_rune_window,
     observations,
+    required_margin,
+    verdict_from_margins,
 )
 
 __all__ = [
-    "FAMILIES",
-    "NESTED_IN",
+    "FactorConfidence",
+    "Fit",
     "Form",
     "LabeledWindow",
-    "RuneFit",
-    "TypeFit",
     "WindowLabel",
     "aicc",
+    "build_combo_form",
+    "build_form",
     "candidate_windows",
+    "factor_confidence_sets",
     "fit_rune",
-    "fit_type",
+    "frontier_runes",
     "label_all_windows",
     "label_window",
-    "minimal_type_window",
+    "minimal_rune_window",
     "observations",
+    "required_margin",
+    "rivals_for",
+    "verdict_from_margins",
 ]

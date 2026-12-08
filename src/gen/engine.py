@@ -11,8 +11,8 @@ import numpy as np
 from lib.curve.builder import Curve, CurveConfig, build_curve, extract_window_summary
 from lib.io.contract import build_trace
 from lib.types import FloatArray
+from src.gen.labeler.families import frontier_runes, rivals_for
 from src.gen.recipes import (
-    CONFUSABLE_NEIGHBORS,
     _build_box_on_curve,
     perturb_bad_box,
     sample_pure_noise_recipe,
@@ -22,13 +22,11 @@ from src.gen.recipes import (
 )
 from src.gen.sampling import add_observation_noise, sample_timestamps
 from src.gen.types import (
-    RUNES,
     FeatureBox,
     GeneratedSample,
     InvalidReason,
     Rune,
     SamplingStyle,
-    ShapeType,
     TruthCurve,
     resolve_rune,
 )
@@ -48,7 +46,7 @@ class GeneratorConfig:
     curve_config: CurveConfig = field(default_factory=CurveConfig)
     noise_range: tuple[float, float] = (0.005, 0.045)
     sampling_weights: tuple[float, float, float, float] = (0.35, 0.30, 0.15, 0.20)
-    other_type_frac: float = 0.50
+    other_rune_frac: float = 0.50
     bad_box_frac: float = 0.25
     pure_noise_frac: float = 0.125
     shock_frac: float = 0.125
@@ -71,7 +69,7 @@ def _pick_sampling_style(rng: np.random.Generator, weights: tuple[float, ...]) -
 
 def _pick_invalid_reason(rng: np.random.Generator, cfg: GeneratorConfig) -> InvalidReason:
     reasons = (
-        InvalidReason.OTHER_TYPE,
+        InvalidReason.OTHER_RUNE,
         InvalidReason.BAD_BOX,
         InvalidReason.PURE_NOISE,
         InvalidReason.STEP_JUMP,
@@ -79,7 +77,7 @@ def _pick_invalid_reason(rng: np.random.Generator, cfg: GeneratorConfig) -> Inva
     )
     probs = np.array(
         [
-            cfg.other_type_frac,
+            cfg.other_rune_frac,
             cfg.bad_box_frac,
             cfg.pure_noise_frac,
             0.5 * cfg.shock_frac,
@@ -169,7 +167,7 @@ class RuneGenerator:
 
     def __init__(
         self,
-        target: Rune | ShapeType | str,
+        target: Rune | str,
         *,
         config: GeneratorConfig | None = None,
     ) -> None:
@@ -211,15 +209,12 @@ class RuneGenerator:
         """Sample an INVALID negative (confusable other-rune, bad-box, pure-noise, or shock)."""
         chosen_reason = reason if reason is not None else _pick_invalid_reason(rng, self.config)
 
-        if chosen_reason is InvalidReason.OTHER_TYPE:
-            neighbors = CONFUSABLE_NEIGHBORS.get(
-                self.target_rune,
-                tuple(r for r in RUNES if r != self.target_rune),
-            )
+        if chosen_reason is InvalidReason.OTHER_RUNE:
+            neighbors = rivals_for(self.target_rune)
             if rng.random() < 0.72 and neighbors:
                 other_rune = neighbors[int(rng.integers(0, len(neighbors)))]
             else:
-                pool = [r for r in RUNES if r != self.target_rune]
+                pool = [r for r in frontier_runes() if r != self.target_rune]
                 other_rune = pool[int(rng.integers(0, len(pool)))]
 
             trace, curve, truth, _ = _synthesize_trace_and_curve(other_rune, None, rng, self.config)
@@ -234,7 +229,7 @@ class RuneGenerator:
                 arc_end=base_box.arc_end,
                 landmark_time=base_box.landmark_time,
                 valid=False,
-                invalid_reason=InvalidReason.OTHER_TYPE,
+                invalid_reason=InvalidReason.OTHER_RUNE,
             )
         elif chosen_reason is InvalidReason.BAD_BOX:
             trace, curve, truth, _ = _synthesize_trace_and_curve(
@@ -295,12 +290,8 @@ class RuneGenerator:
         return [samples[int(i)] for i in order]
 
 
-# Transition alias for legacy callers.
-TypeGenerator = RuneGenerator
-
-
 def generate_expert_dataset(
-    target: Rune | ShapeType | str,
+    target: Rune | str,
     *,
     n_positive: int = 50,
     n_negative: int = 50,
@@ -314,18 +305,19 @@ def generate_expert_dataset(
 
 def generate_boxer_dataset(
     *,
-    samples_per_type: int = 20,
+    samples_per_rune: int = 20,
     seed: int = 0,
     config: GeneratorConfig | None = None,
 ) -> list[GeneratedSample]:
-    """Generate a balanced Stage-1 feature-framing dataset spanning all conference runes."""
+    """Generate a balanced Stage-1 feature-framing dataset spanning the rune search frontier."""
     cfg = config if config is not None else GeneratorConfig()
-    seeds = np.random.SeedSequence(seed).spawn(len(RUNES))
+    runes = frontier_runes()
+    seeds = np.random.SeedSequence(seed).spawn(len(runes))
     out: list[GeneratedSample] = []
-    for rune, child_seed in zip(RUNES, seeds, strict=True):
+    for rune, child_seed in zip(runes, seeds, strict=True):
         gen = RuneGenerator(rune, config=cfg)
         rng = np.random.default_rng(int(child_seed.generate_state(1)[0]))
-        for idx in range(samples_per_type):
+        for idx in range(samples_per_rune):
             out.append(gen.sample_positive(rng, sample_id=f"boxer-{rune.key}-{idx:04d}"))
     return out
 
@@ -367,9 +359,6 @@ def evaluate_pipeline_on_truth(samples: list[GeneratedSample]) -> dict[str, Any]
             noise_ratios.append(float(smp.curve.noise / smp.truth.noise))
 
     max_viol = max(ceil_viols)
-    # The pen is a smoothing spline through the denoised controls, not an interpolant, so it may
-    # exceed a flank-ray ceiling by a small fraction of sigma (worst observed: 0.08 sigma).
-    # A quarter of the estimated noise is a shape-preservation guarantee, not a tuned constant.
     pass_rate = float(
         np.mean(
             [v <= max(1e-6, 0.25 * max(s, 0.0)) for v, s in zip(ceil_viols, noises, strict=True)]

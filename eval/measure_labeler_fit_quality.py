@@ -1,33 +1,29 @@
-"""Check the labeler's optimizer: does the fitted target beat the true curve's own RSS?
-
-The true curve restricted to the window is inside the target family (E-001 C1), so a fitted
-RSS clearly above the truth RSS means the multi-start optimizer missed the optimum.
-"""
+"""Check the labeler's optimizer: does the fitted target beat the true curve's own RSS?"""
 
 import sys
 
 import numpy as np
 
 from lib.curve import CurveConfig
-from src.gen import VALID_SHAPE_TYPES, GeneratorConfig, TypeGenerator
-from src.gen.labeler import fit_type, observations
+from src.gen import GeneratorConfig, RuneGenerator, frontier_runes
+from src.gen.labeler import fit_rune, observations
 
-N_PER_TYPE = 12
+N_PER_RUNE = 12
 cfg = GeneratorConfig(curve_config=CurveConfig())
 rng = np.random.default_rng(11)
-print(f"{'type':18s} {'fit>1.1x truth':>14s}  variants that failed")
+print(f"{'rune':20s} {'fit>1.1x truth':>14s}  variants that failed")
 only = sys.argv[1:]
-for t in [x for x in VALID_SHAPE_TYPES if not only or x.value in only]:
-    gen = TypeGenerator(t, config=cfg)
+for r in [x for x in frontier_runes() if not only or x.key in only]:
+    gen = RuneGenerator(r, config=cfg)
     bad = 0
     failed: set[str] = set()
-    for _ in range(N_PER_TYPE):
+    for _ in range(N_PER_RUNE):
         s = gen.sample_positive(rng)
         tau, u = observations(s.trace)
         u_true = np.interp(tau, s.truth.time, s.truth.height)
         rss_truth = float(np.sum((u - u_true) ** 2))
-        fit = fit_type(t, tau, u, var_floor=1e-8)
+        fit = fit_rune(r, tau, u, var_floor=1e-8)
         if fit.rss > 1.1 * rss_truth:
             bad += 1
             failed.add(s.truth.variant)
-    print(f"{t.value:18s} {bad:>8d}/{N_PER_TYPE:<5d}  {', '.join(sorted(failed))}")
+    print(f"{r.key:20s} {bad:>8d}/{N_PER_RUNE:<5d}  {', '.join(sorted(failed))}")

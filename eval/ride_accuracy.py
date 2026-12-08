@@ -28,9 +28,10 @@ from lib.curve import CurveConfig, build_curve
 from lib.io import build_trace
 from lib.io.contract import _MIN_POINTS
 from src.gen.engine import GeneratorConfig
+from src.gen.labeler.families import frontier_runes
 from src.gen.recipes import sample_truth_recipe
 from src.gen.sampling import add_observation_noise, sample_timestamps
-from src.gen.types import VALID_SHAPE_TYPES, SamplingStyle, ShapeType
+from src.gen.types import SamplingStyle, resolve_rune
 
 # Stage 2 sparsity: 5-25 dots per curve (docs/training_design_notes.md section 1), but the
 # app's trace contract refuses fewer than its own minimum, so the range starts there.
@@ -151,7 +152,7 @@ def _vs_truth(ride: dict[str, Any], truth: dict[str, Any]) -> dict[str, Any]:
 def draw_case(seed: int, shape_type: str) -> dict[str, Any] | None:
     """The true curve, its sparse dots, the noisy versions, and the true boxes of one case."""
     rng = np.random.default_rng(seed)
-    stype = ShapeType(shape_type)
+    rune = resolve_rune(shape_type)
     weights = np.asarray(GeneratorConfig().sampling_weights, dtype=np.float64)
     rec = None
     for _ in range(25):
@@ -159,7 +160,7 @@ def draw_case(seed: int, shape_type: str) -> dict[str, Any] | None:
         t_obs, n_rep = sample_timestamps(rng, style)
         t_dense = np.linspace(float(t_obs[0]), float(t_obs[-1]), N_TRUTH)
         try:
-            rec = sample_truth_recipe(stype, rng, t_obs, t_dense)
+            rec = sample_truth_recipe(rune, rng, t_obs, t_dense)
         except (RuntimeError, ValueError):
             continue
         y_obs = np.asarray(rec["y_obs"], dtype=np.float64)
@@ -181,7 +182,7 @@ def draw_case(seed: int, shape_type: str) -> dict[str, Any] | None:
     boxes = [
         (str(b[0]), float(b[1]), float(b[2]), None if b[3] is None else float(b[3]))
         for b in rec["raw_boxes"]
-        if str(b[0]) != str(ShapeType.INVALID)
+        if b[0] is not None
     ]
     versions: list[tuple[str, float | None, np.ndarray, np.ndarray]] = [
         ("truth", None, t_dense, y_den),
@@ -469,9 +470,10 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def all_case_args(per_type: int, seed: int = 0) -> list[tuple[int, str]]:
-    """(seed, type) for every case: ``per_type`` curves of each valid shape type."""
+    """(seed, rune_key) for every case: ``per_type`` curves of each frontier rune."""
+    runes = frontier_runes()
     return [
-        (seed * 1_000_003 + i * len(VALID_SHAPE_TYPES) + k, str(t))
+        (seed * 1_000_003 + i * len(runes) + k, str(r))
         for i in range(per_type)
-        for k, t in enumerate(VALID_SHAPE_TYPES)
+        for k, r in enumerate(runes)
     ]
