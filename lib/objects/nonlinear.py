@@ -32,16 +32,27 @@ class Logistic(Object):
         return k_cap / (1.0 + ratio * np.exp(-r * dt))
 
     def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
-        del curve
         t0 = trace.scale.t0
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale
         y_sym = sanitize_symbol(trace.output_name)
-        y_mean = trace.scale.to_y(trace.u_mean)
-
-        y0_init = float(np.clip(y_mean[0], 1e-3 * y_scale, 0.9 * y_scale))
-        k_init = max(float(np.max(y_mean)) * 1.03, y0_init * 1.2)
-        max_slope = max(float(np.max(np.diff(y_mean) / np.diff(trace.t))), 1e-2 * y_scale / t_span)
+        if curve is not None:
+            y_str = trace.scale.to_y(curve.height)
+            y0_init = float(np.clip(y_str[0], 1e-3 * y_scale, 0.9 * y_scale))
+            k_init = max(float(np.max(y_str)) * 1.03, y0_init * 1.2)
+            slope_phys = curve.slope * (y_scale / t_span)
+            if curve.inflections:
+                s_inf = float(np.interp(curve.inflections[0], curve.time, slope_phys))
+                max_slope = max(s_inf, float(np.max(slope_phys)), 1e-2 * y_scale / t_span)
+            else:
+                max_slope = max(float(np.max(slope_phys)), 1e-2 * y_scale / t_span)
+        else:
+            y_mean = trace.scale.to_y(trace.u_mean)
+            y0_init = float(np.clip(y_mean[0], 1e-3 * y_scale, 0.9 * y_scale))
+            k_init = max(float(np.max(y_mean)) * 1.03, y0_init * 1.2)
+            max_slope = max(
+                float(np.max(np.diff(y_mean) / np.diff(trace.t))), 1e-2 * y_scale / t_span
+            )
         r_init = float(np.clip(4.0 * max_slope / k_init, 0.5 / t_span, 20.0 / t_span))
 
         def fast_eval(t_q: FloatArray, th: FloatArray) -> FloatArray:
@@ -115,20 +126,32 @@ class Hill(Object):
         return integrate_ode(ode, t, theta)
 
     def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
-        del curve
         t0 = trace.scale.t0
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale
         y_sym = sanitize_symbol(trace.output_name)
-        y_mean = trace.scale.to_y(trace.u_mean)
-
-        y_lo = float(np.min(y_mean))
-        y_hi = float(np.max(y_mean))
-        y0_init = float(np.clip(y_mean[0], 1e-3 * y_scale, y_scale))
-        d_init = 5.0 / t_span
-        kb_init = max(y_lo * d_init, 1e-3 * y_scale / t_span)
-        v_init = max((y_hi - y_lo) * d_init * 1.1, 0.1 * y_scale / t_span)
-        k_init = float(np.clip(0.5 * (y_lo + y_hi), 0.1 * y_scale, 0.9 * y_scale))
+        if curve is not None:
+            y_str = trace.scale.to_y(curve.height)
+            y_lo = float(np.min(y_str))
+            y_hi = float(np.max(y_str))
+            y0_init = float(np.clip(y_str[0], 1e-3 * y_scale, y_scale))
+            d_init = 5.0 / t_span
+            kb_init = max(y_lo * d_init, 1e-3 * y_scale / t_span)
+            v_init = max((y_hi - y_lo) * d_init * 1.1, 0.1 * y_scale / t_span)
+            if curve.inflections:
+                y_inf = float(np.interp(curve.inflections[0], curve.time, y_str))
+                k_init = float(np.clip(y_inf, 0.1 * y_scale, 0.9 * y_scale))
+            else:
+                k_init = float(np.clip(0.5 * (y_lo + y_hi), 0.1 * y_scale, 0.9 * y_scale))
+        else:
+            y_mean = trace.scale.to_y(trace.u_mean)
+            y_lo = float(np.min(y_mean))
+            y_hi = float(np.max(y_mean))
+            y0_init = float(np.clip(y_mean[0], 1e-3 * y_scale, y_scale))
+            d_init = 5.0 / t_span
+            kb_init = max(y_lo * d_init, 1e-3 * y_scale / t_span)
+            v_init = max((y_hi - y_lo) * d_init * 1.1, 0.1 * y_scale / t_span)
+            k_init = float(np.clip(0.5 * (y_lo + y_hi), 0.1 * y_scale, 0.9 * y_scale))
 
         def rhs(_t: float, s: FloatArray, th: FloatArray) -> FloatArray:
             y_pos = max(float(s[0]), 0.0)

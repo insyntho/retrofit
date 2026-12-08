@@ -177,16 +177,14 @@ def train_moe(
     grid_size: int = 64,
     n_jobs: int = 1,
     device: str | None = None,
-    use_labeler: bool = False,
 ) -> tuple[ObjectMoE, dict[str, float]]:
-    """Generate a symmetric Curve dataset across objects and train a decoupled ObjectMoE."""
+    """Generate a symmetric string-Curve dataset across objects and train ObjectMoE."""
     dataset = generate_symmetric_dataset(
         objects,
         samples_per_object=samples_per_object,
         seed=seed,
         grid_size=grid_size,
         n_jobs=n_jobs,
-        use_labeler=use_labeler,
     )
     return train_moe_from_dataset(
         dataset,
@@ -196,5 +194,5 @@ def train_moe(
         val_frac=val_frac,
         seed=seed,
         device=device,
-        use_verdict_supervision=use_labeler,
+        use_verdict_supervision=False,
     )

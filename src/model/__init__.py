@@ -5,7 +5,6 @@ from src.model.dataset import (
     OBJECT_TO_RUNE,
     SymmetricDataset,
     generate_symmetric_dataset,
-    soft_targets_from_label_window,
 )
 from src.model.features import (
     N_CONTEXT_FEATURES,
@@ -38,7 +37,6 @@ __all__ = [
     "generate_symmetric_dataset",
     "load_moe",
     "save_moe",
-    "soft_targets_from_label_window",
     "train_moe",
     "train_moe_from_dataset",
 ]

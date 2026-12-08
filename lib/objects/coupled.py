@@ -42,19 +42,30 @@ class Pulse(Object):
         return _bateman_eval(dt, y0, u0, k1, k2)
 
     def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
-        del curve
         t0 = trace.scale.t0
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale
         y_sym = sanitize_symbol(trace.output_name)
         u_sym, u0_given = resolve_input_symbol(trace)
-        y_mean = trace.scale.to_y(trace.u_mean)
-
-        y0_init = float(np.clip(y_mean[0], 1e-4 * y_scale, y_scale))
-        peak_idx = int(np.argmax(y_mean))
-        t_peak = max(float(trace.t[peak_idx] - t0), 0.1 * t_span)
-        k1_init = float(np.clip(2.0 / t_peak, 0.5 / t_span, 25.0 / t_span))
-        k2_init = float(np.clip(0.5 / t_peak, 0.2 / t_span, 15.0 / t_span))
+        if curve is not None:
+            y_str = trace.scale.to_y(curve.height)
+            y0_init = float(np.clip(y_str[0], 1e-4 * y_scale, y_scale))
+            peak_idx = int(np.argmax(curve.height))
+            t_peak = max(float(curve.time[peak_idx]) * t_span, 0.08 * t_span)
+            k1_init = float(np.clip(2.0 / t_peak, 0.5 / t_span, 25.0 / t_span))
+            tail_mask = curve.time > float(curve.time[peak_idx]) + 0.10
+            if np.any(tail_mask):
+                tail_k = float(np.median(-curve.log_rate[tail_mask])) / t_span
+                k2_init = float(np.clip(tail_k, 0.2 / t_span, 15.0 / t_span))
+            else:
+                k2_init = float(np.clip(0.5 / t_peak, 0.2 / t_span, 15.0 / t_span))
+        else:
+            y_mean = trace.scale.to_y(trace.u_mean)
+            y0_init = float(np.clip(y_mean[0], 1e-4 * y_scale, y_scale))
+            peak_idx = int(np.argmax(y_mean))
+            t_peak = max(float(trace.t[peak_idx] - t0), 0.1 * t_span)
+            k1_init = float(np.clip(2.0 / t_peak, 0.5 / t_span, 25.0 / t_span))
+            k2_init = float(np.clip(0.5 / t_peak, 0.2 / t_span, 15.0 / t_span))
 
         lock_u0 = u_sym != "_X1" and u0_given is not None and u0_given >= 0.7 * y_scale
         if lock_u0:

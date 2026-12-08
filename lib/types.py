@@ -101,11 +101,12 @@ class CandidateFit:
     indistinguishable: bool
     sloppy_params: tuple[str, ...]
     antimony: str
+    string_nrmse: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
 class DiscoveryResult:
-    """End-to-end discovery output from Curve, optional MoE proposal, and Radau verification."""
+    """End-to-end discovery output: String shape (Runes), optional MoE, and fitted ODEs."""
 
     status: str
     curve: Any  # Curve (avoids circular import with lib.curve.builder)
@@ -113,3 +114,4 @@ class DiscoveryResult:
     candidates: tuple[CandidateFit, ...]
     next_sample_t: float | None
     next_sample_reason: str
+    string_shape: Any = None  # StringShape from lib.runes

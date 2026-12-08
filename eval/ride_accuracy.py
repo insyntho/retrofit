@@ -27,8 +27,8 @@ import numpy as np
 from lib.curve import CurveConfig, build_curve
 from lib.io import build_trace
 from lib.io.contract import _MIN_POINTS
+from lib.runes import frontier_runes
 from src.gen.engine import GeneratorConfig
-from src.gen.labeler.families import frontier_runes
 from src.gen.recipes import sample_truth_recipe
 from src.gen.sampling import add_observation_noise, sample_timestamps
 from src.gen.types import SamplingStyle, resolve_rune

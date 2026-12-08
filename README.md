@@ -6,18 +6,18 @@ Retrofit reads the qualitative geometry of 10–30 sparse measurements—without
 
 ## Layout
 
-- `lib/` — Core geometry, ODE objects, verification, I/O, and plotting (`lib.curve`, `lib.objects`, `lib.verify`, `lib.io`, `lib.viz`)
-- `src/model/` — 12-channel Curve `ObjectMoE` with calibrated abstention (`underdetermined`) head
-- `src/gen/` — Synthetic curve generator and rival-fit ground-truth labeler (`src.gen`, `src.gen.labeler`)
-- `eval/` — Evaluation suites, Modal runners, and diagnostic scripts
+- `lib/` — Core string geometry, compositional Runes, ODE objects, verification, I/O, and plotting (`lib.curve`, `lib.runes`, `lib.objects`, `lib.verify`, `lib.io`, `lib.viz`)
+- `src/model/` — 12-channel string/ride `ObjectMoE` ranker
+- `src/gen/` — Synthetic curve and feature-box generator (`src.gen`)
+- `eval/` — Pin-convergence & real-data (`Theoph`, `Indometh`) benchmarks, Modal runners, and diagnostics
 - `test/` — Unit and end-to-end test suite
 
-## Pipeline
+## Pipeline (Pins → String → Runes → Parameters)
 
 1. **Zero-Preserving Contract (`lib.io`):** Normalizes time to `[0, 1]` and scales concentration by `max(y)` so `0` stays true zero (`NaN` cells allowed for sparse input species like initial `Glucose`).
-2. **Adaptive Cubic B-Spline & Tracer (`lib.curve`):** Talbot-banked cubic B-spline + analytic Rollercoaster + 2-axis Butterworth Gondola + orthogonal Total-Least-Squares Ruler strip.
-3. **Verdict-Trained ObjectMoE (`src.model`):** 12-channel Curve encoder + per-Object experts + calibrated identifiability head (`type` vs `underdetermined` contender shortlist).
-4. **SciPy `Radau` Verification (`lib.verify`):** Bounded log-space `least_squares` + full `Radau` integration, finite-sample `AICc` Akaike weights, log-Jacobian SVD sloppiness diagnostics, OOD rejection (`none_found`), and active next-sample `t*` (multi-model divergence with largest-jump fallback).
+2. **Build the String & Ride (`lib.curve`):** Adaptive cubic B-spline string + Talbot banking + analytic Rollercoaster + 2-axis Butterworth Gondola + orthogonal Total-Least-Squares Ruler strip.
+3. **Stage 1 — Fit Shape on the String (`lib.runes`, optional `src.model`):** Views the continuous string across the 5 Savant coordinate charts (`plain`, `log-x`, `log-y`, `log-log`, `logit`) and fits compositional `Rune(y, x, m, osc)` / `RuneCombo` shapes directly on the string (global + per Ruler window) to propose ODE structures even from 6 sparse pins.
+4. **Stage 2 — Fit Parameters Later (`lib.objects`, `lib.verify`):** Initializes `theta0` from the string's landmarks (inflections, peaks, slopes, log-rates), optimizes parameters against the string shape anchored by the observed pins, verifies with SciPy `Radau` integration, outputs runnable **Antimony** models, and recommends the next pin `t*`.
 
 ## Quickstart
 
