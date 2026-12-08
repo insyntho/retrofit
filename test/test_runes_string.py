@@ -72,3 +72,36 @@ def test_discover_uses_string_shape_for_shortlisting_and_box_predictions() -> No
     assert res.status == "ok"
     assert res.candidates[0].object_name == "Logistic"
     assert res.candidates[0].string_nrmse < 0.03
+
+
+def test_strict_stage1_and_stage2_independence_and_time_scale_invariance() -> None:
+    from lib import stage1_read_shape, stage2_fit_parameters
+
+    t_sec = np.array([0.0, 4.0, 12.0, 28.0, 60.0, 120.0], dtype=float)
+    y = 10.0 * (0.11 / (0.11 - 0.025)) * (np.exp(-0.025 * t_sec) - np.exp(-0.11 * t_sec))
+
+    # Stage I alone: Dots -> Spline -> Ride -> Pull Taut -> Shape (no ODE catalog needed).
+    s1_sec = stage1_read_shape(build_trace(t_sec, y, output_name="CO2"))
+    s1_ms = stage1_read_shape(build_trace(t_sec * 1000.0, y, output_name="CO2"))
+
+    assert s1_sec.curve.ride.progress[0] == 0.0
+    assert abs(float(s1_sec.curve.ride.progress[-1]) - 1.0) < 1e-12
+    assert s1_sec.curve.ride.stroke_width.shape == s1_sec.curve.ride.ruler.shape
+    assert s1_sec.string_shape.primary_object == "Pulse"
+    # Dimensionless invariance: seconds vs milliseconds yield identical Stage-I verdict & scores.
+    assert s1_sec.ranked_objects == s1_ms.ranked_objects
+    assert np.isclose(
+        s1_sec.string_shape.matches[0].score,
+        s1_ms.string_shape.matches[0].score,
+        rtol=1e-6,
+    )
+
+    # Stage II alone: Retrofit-independent parameter optimizer (curve=None).
+    s2 = stage2_fit_parameters(
+        build_trace(t_sec, y, output_name="CO2"),
+        objects=[Linear(), Pulse()],
+        curve=None,
+    )
+    assert s2.status in ("ok", "underdetermined")
+    assert s2.candidates[0].object_name == "Pulse"
+    assert s2.candidates[0].nrmse < 0.05

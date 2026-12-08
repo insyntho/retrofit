@@ -161,7 +161,15 @@ def _gondola_2axis(
 
 @dataclass(frozen=True, slots=True)
 class Ride:
-    """Rollercoaster, 2-axis Gondola, and TLS Ruler profiles evaluated along arc length."""
+    """Canonical Stage-I Ride + Pulled-Taut 1-D Strip on the cubic B-spline.
+
+    Order of operations:
+    1. **Ride the spline** (Rollercoaster + 2-axis Butterworth Gondola) to capture physical
+       speed, felt G-force, and cabin swing/wobble with zero free constants.
+    2. **Pull the string taut** along normalized arc length ``progress = s / L in [0, 1]``
+       to obtain the 1-D **variable stroke width** (``stroke_width`` / ``ruler``, orthogonal
+       Total-Least-Squares thickness) and feature segments ``hot``.
+    """
 
     distance: FloatArray
     time: FloatArray
@@ -177,12 +185,25 @@ class Ride:
     hot: tuple[tuple[float, float], ...]
 
     @property
+    def progress(self) -> FloatArray:
+        """Normalized pulled-taut arc-length coordinate ``s / L`` in ``[0, 1]``."""
+        total = float(self.distance[-1]) if self.distance.size > 0 else 0.0
+        if total <= 1e-12:
+            return np.zeros_like(self.distance)
+        return self.distance / total
+
+    @property
+    def stroke_width(self) -> FloatArray:
+        """Variable felt-tip stroke width on the pulled-taut string (orthogonal TLS thickness)."""
+        return self.ruler
+
+    @property
     def swing(self) -> FloatArray:
         """Combined 2-axis gondola cabin deflection magnitude hypot(swing_x, swing_y)."""
         return np.hypot(self.swing_x, self.swing_y)
 
     def hot_segments(self) -> tuple[tuple[float, float], ...]:
-        """Arc-length intervals where the 0th-derivative TLS ruler exceeds the 45-deg arch cut."""
+        """Arc-length intervals where the stroke width exceeds the unit-arena 45-deg arch cut."""
         return self.hot
 
     def hot_windows(self) -> tuple[tuple[float, float], ...]:

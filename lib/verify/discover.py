@@ -1,11 +1,21 @@
-"""End-to-end discovery pipeline connecting Curve geometry, ObjectMoE, and Radau verification."""
+"""Strict two-stage discovery pipeline: Stage I (Shape on Pulled-Taut String) & Stage II (Params).
+
+- **Stage I (`stage1_read_shape`):** Dots -> Straight-Line Polyline -> Adaptive Cubic B-Spline
+  -> Physical Tracer Ride (Rollercoaster + 2-axis Gondola) -> Pull String Taut (variable stroke
+  width along normalized arc length ``s / L``) -> Compositional Runes & Shape Confidence Set.
+  Completely independent of Stage II ODE parameter optimization.
+- **Stage II (`stage2_fit_parameters`):** Pure, Retrofit-independent ODE parameter optimizer
+  (log-space ``least_squares`` + SciPy ``Radau`` verification + ``AICc`` + sloppiness + Antimony
+  + active next pin ``t*``) fitted strictly to raw measurements.
+- **`discover`:** Thin orchestrator composing Stage I -> Stage II.
+"""
 
 import math
 from collections.abc import Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from lib.curve.builder import build_curve
+from lib.curve.builder import Curve, build_curve
 from lib.objects.base import Object
 from lib.objects.registry import default_objects
 from lib.runes import read_string_shape
@@ -13,6 +23,8 @@ from lib.types import (
     BoxPrediction,
     CandidateFit,
     DiscoveryResult,
+    Stage1Result,
+    Stage2Result,
     TraceData,
 )
 from lib.verify.fitter import fit_and_verify_object
@@ -30,8 +42,8 @@ def _is_adequate_fit(fit: CandidateFit) -> bool:
 
 
 def _rank_candidates(items: list[CandidateFit]) -> tuple[CandidateFit, ...]:
-    """Sort candidates by (AICc, string_nrmse, RSS), compute weights, and mark ties within Δ ≤ 2."""
-    ordered = sorted(items, key=lambda item: (item.aicc, item.string_nrmse, item.rss))
+    """Sort Stage-II candidates strictly by raw-measurement (AICc, RSS) and mark ΔAICc ≤ 2 ties."""
+    ordered = sorted(items, key=lambda item: (item.aicc, item.rss))
     weights = compute_akaike_weights([item.aicc for item in ordered])
     min_aicc = ordered[0].aicc
     return tuple(
@@ -50,19 +62,13 @@ def _rank_candidates(items: list[CandidateFit]) -> tuple[CandidateFit, ...]:
 
 
 def _rank_underdetermined(items: list[CandidateFit]) -> tuple[CandidateFit, ...]:
-    """Rank adequate models when too few pins leave AICc undefined for a richer contender.
+    """Rank Stage-II adequate models strictly by raw-measurement RSS when AICc is undefined.
 
-    Orders by combined string + pin fidelity so the best shape match on the string is #1
-    ("right until proven wrong"), while keeping every pin-consistent contender weighted so
-    next-sample selection ``t*`` places the next pin where they diverge most.
+    Assigns uniform nonzero weight across all pin-consistent contenders (every undefined-AICc fit
+    plus every finite-AICc fit within ΔAICc ≤ 10 of the best finite fit) so next-sample selection
+    ``t*`` places the next pin where contenders diverge most.
     """
-    ordered = sorted(
-        items,
-        key=lambda item: (
-            0.5 * item.string_nrmse + 0.5 * item.nrmse + 0.005 * int(item.theta.size),
-            item.rss,
-        ),
-    )
+    ordered = sorted(items, key=lambda item: item.rss)
     finite_aiccs = [item.aicc for item in ordered if math.isfinite(item.aicc)]
     min_finite = min(finite_aiccs) if finite_aiccs else float("inf")
     contender_mask = [
@@ -101,32 +107,19 @@ def _select_candidates(
     return chosen
 
 
-def discover(
+def stage1_read_shape(
     trace: TraceData,
     *,
-    objects: Sequence[Object] | None = None,
     moe: "ObjectMoE | None" = None,
-    top_k: int | None = None,
-    grid_size: int = 256,
-    noise_std: float | None = None,
-) -> DiscoveryResult:
-    """Two-stage string-first discovery: read Shape (Runes) on the string, fit ODE params later.
+) -> Stage1Result:
+    """Stage I (Retrofit): Dots -> Polyline -> Spline -> Ride -> Pull Taut -> Shape / Runes.
 
-    1. Build the continuous cubic B-spline string (``build_curve``) from the sparse pins.
-    2. Read the shape directly on the string across the 5 Savant Charts and compositional Runes
-       (``read_string_shape``), plus optional ``ObjectMoE`` ranking on the 12 string/ride channels.
-    3. Fit parameters for candidate ODE templates guided by the string and anchored by the pins,
-       verify via SciPy ``Radau``, and suggest the next pin ``t*``.
+    Completely self-contained and independent of Stage-II ODE parameter optimization.
     """
-    del grid_size  # Retained for API compatibility; Curve builds on canonical grids.
-    catalog = tuple(objects) if objects is not None else default_objects()
-    if not catalog:
-        raise ValueError("objects catalog must be non-empty")
-
     curve_obj = build_curve(trace)
     shape = read_string_shape(curve_obj)
     box_predictions: list[BoxPrediction] = []
-    ranked_names: list[str] | None = list(shape.ranked_objects)
+    ranked_names: list[str] = list(shape.ranked_objects)
 
     if moe is not None:
         from src.model.features import extract_curve_features
@@ -162,36 +155,55 @@ def discover(
                 )
             )
 
-    shortlist = _select_candidates(catalog, ranked_names, top_k=top_k)
+    return Stage1Result(
+        status=shape.status,
+        curve=curve_obj,
+        string_shape=shape,
+        box_predictions=tuple(box_predictions),
+        ranked_objects=tuple(ranked_names),
+        contenders=shape.contenders,
+    )
+
+
+def stage2_fit_parameters(
+    trace: TraceData,
+    objects: Sequence[Object] | None = None,
+    *,
+    curve: Curve | None = None,
+    noise_std: float | None = None,
+) -> Stage2Result:
+    """Stage II (Retrofit-independent): pure ODE parameter optimization & Radau verification.
+
+    Fits parameters strictly against raw measurements ``(trace.t, y_obs)``. ``curve`` is optional
+    and used only as a starting-point hint ``theta0`` inside ``obj.build_ode(trace, curve)``.
+    """
+    catalog = tuple(objects) if objects is not None else default_objects()
+    if not catalog:
+        raise ValueError("objects catalog must be non-empty")
+
     fitted: list[CandidateFit] = []
-    for obj in shortlist:
-        fit = fit_and_verify_object(obj, trace, curve_obj, noise_std=noise_std)
+    for obj in catalog:
+        fit = fit_and_verify_object(obj, trace, curve, noise_std=noise_std)
         if fit is not None:
             fitted.append(fit)
 
     if not fitted:
         t_star, _ = compute_next_sample_t((), trace=trace)
-        return DiscoveryResult(
+        return Stage2Result(
             status="none_found",
-            curve=curve_obj,
-            box_predictions=tuple(box_predictions),
             candidates=(),
             next_sample_t=t_star,
             next_sample_reason="No candidate ODE integrated cleanly",
-            string_shape=shape,
         )
 
     adequate = [fit for fit in fitted if _is_adequate_fit(fit)]
     if not adequate:
         t_star, _ = compute_next_sample_t((), trace=trace)
-        return DiscoveryResult(
+        return Stage2Result(
             status="none_found",
-            curve=curve_obj,
-            box_predictions=tuple(box_predictions),
             candidates=_rank_candidates(fitted),
             next_sample_t=t_star,
             next_sample_reason="No candidate matches measurements within noise floor",
-            string_shape=shape,
         )
 
     finite_fits = [fit for fit in adequate if math.isfinite(fit.aicc)]
@@ -203,24 +215,48 @@ def discover(
     if aicc_blocked:
         ranked_fits = _rank_underdetermined(adequate)
         t_star, reason = compute_next_sample_t(ranked_fits, trace=trace)
-        return DiscoveryResult(
+        return Stage2Result(
             status="underdetermined",
-            curve=curve_obj,
-            box_predictions=tuple(box_predictions),
             candidates=ranked_fits,
             next_sample_t=t_star,
             next_sample_reason=reason,
-            string_shape=shape,
         )
 
     ranked_fits = _rank_candidates(adequate)
     t_star, reason = compute_next_sample_t(ranked_fits, trace=trace)
-    return DiscoveryResult(
+    return Stage2Result(
         status="ok",
-        curve=curve_obj,
-        box_predictions=tuple(box_predictions),
         candidates=ranked_fits,
         next_sample_t=t_star,
         next_sample_reason=reason,
-        string_shape=shape,
+    )
+
+
+def discover(
+    trace: TraceData,
+    *,
+    objects: Sequence[Object] | None = None,
+    moe: "ObjectMoE | None" = None,
+    top_k: int | None = None,
+    grid_size: int = 256,
+    noise_std: float | None = None,
+) -> DiscoveryResult:
+    """Thin orchestrator composing strict Stage I (Shape) -> Stage II (Parameter Optimization)."""
+    del grid_size  # Retained for API compatibility; Curve builds on canonical grids.
+    catalog = tuple(objects) if objects is not None else default_objects()
+    if not catalog:
+        raise ValueError("objects catalog must be non-empty")
+
+    s1 = stage1_read_shape(trace, moe=moe)
+    shortlist = _select_candidates(catalog, s1.ranked_objects, top_k=top_k)
+    s2 = stage2_fit_parameters(trace, shortlist, curve=s1.curve, noise_std=noise_std)
+
+    return DiscoveryResult(
+        status=s2.status,
+        curve=s1.curve,
+        box_predictions=s1.box_predictions,
+        candidates=s2.candidates,
+        next_sample_t=s2.next_sample_t,
+        next_sample_reason=s2.next_sample_reason,
+        string_shape=s1.string_shape,
     )
