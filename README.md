@@ -8,7 +8,7 @@ Retrofit reads the qualitative geometry of 10–30 sparse measurements—without
 
 - `lib/` — Core string geometry, compositional Runes, ODE objects, verification, I/O, and plotting (`lib.curve`, `lib.runes`, `lib.objects`, `lib.verify`, `lib.io`, `lib.viz`)
 - `src/model/` — 12-channel string/ride `ObjectMoE` ranker
-- `src/gen/` — Synthetic curve generator and labeler (`src.gen`, `src.gen.labeler`)
+- `src/gen/` — Synthetic curve and feature-box generator (`src.gen`)
 - `eval/` — Pin-convergence & real-data (`Theoph`, `Indometh`) benchmarks, Modal runners, and diagnostics
 - `test/` — Unit and end-to-end test suite
 

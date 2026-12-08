@@ -10,8 +10,8 @@ import numpy as np
 
 from lib.curve.builder import Curve, CurveConfig, build_curve, extract_window_summary
 from lib.io.contract import build_trace
+from lib.runes import frontier_runes, rivals_for
 from lib.types import FloatArray
-from src.gen.labeler.families import frontier_runes, rivals_for
 from src.gen.recipes import (
     _build_box_on_curve,
     perturb_bad_box,

@@ -229,6 +229,57 @@ def is_nested_in(target: Rune, rival: Rune) -> bool:
     return False
 
 
+def frontier_runes() -> tuple[Rune, ...]:
+    """Enumerate the compositional ``Rune(y, x, m, osc)`` search frontier."""
+    out: list[Rune] = [Rune(y, x, 1, False) for y in YAxis for x in XAxis]
+    out.append(Rune(YAxis.LOG, XAxis.PLAIN, 2, False))
+    out.append(Rune(YAxis.PLAIN, XAxis.PLAIN, 1, True))
+    out.append(Rune(YAxis.LOG, XAxis.PLAIN, 1, True))
+    return tuple(out)
+
+
+def rivals_for(rune: Rune) -> tuple[Rune, ...]:
+    """Compute structurally confusable frontier neighbors directly from ``(y, x, m, osc)``."""
+    pool = frontier_runes()
+    rivals: list[Rune] = []
+    for cand in pool:
+        if cand == rune:
+            continue
+        diffs = (
+            int(cand.y != rune.y)
+            + int(cand.x != rune.x)
+            + int(cand.m != rune.m)
+            + int(cand.osc != rune.osc)
+        )
+        if diffs == 1:
+            rivals.append(cand)
+            continue
+        if (
+            not rune.osc
+            and not cand.osc
+            and rune.m == 1
+            and cand.m == 1
+            and {rune.y, cand.y} == {YAxis.PLAIN, YAxis.LOG}
+            and {rune.x, cand.x} == {XAxis.PLAIN, XAxis.LOG}
+        ):
+            rivals.append(cand)
+            continue
+        if rune == Rune(YAxis.LOG, XAxis.PLAIN, 2, False) and cand in (
+            Rune(YAxis.LOG, XAxis.PLAIN, 1, True),
+            Rune(YAxis.PLAIN, XAxis.PLAIN, 1, True),
+            Rune(YAxis.LOGIT, XAxis.PLAIN, 1, False),
+        ):
+            rivals.append(cand)
+            continue
+        if rune.osc and cand == Rune(YAxis.LOG, XAxis.PLAIN, 2, False):
+            rivals.append(cand)
+            continue
+        if rune.y is YAxis.LOGIT and cand == Rune(YAxis.LOG, XAxis.PLAIN, 2, False):
+            rivals.append(cand)
+            continue
+    return tuple(rivals)
+
+
 # ---------------------------------------------------------------------------
 # String-first Chart views & Rune shape reader (never touches raw jagged dots)
 # ---------------------------------------------------------------------------
@@ -700,8 +751,10 @@ __all__ = [
     "XAxis",
     "YAxis",
     "chart_linearity_on_string",
+    "frontier_runes",
     "is_nested_in",
     "object_for_rune",
     "read_string_shape",
     "resolve_rune",
+    "rivals_for",
 ]

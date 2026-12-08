@@ -1,5 +1,6 @@
 """Ground-truth synthetic curve and feature-box generator built on Charts and Runes."""
 
+from lib.runes import frontier_runes, rivals_for
 from src.gen.engine import (
     GeneratorConfig,
     RuneGenerator,
@@ -8,7 +9,6 @@ from src.gen.engine import (
     generate_boxer_dataset,
     generate_expert_dataset,
 )
-from src.gen.labeler.families import frontier_runes, rivals_for
 from src.gen.recipes import sample_truth_recipe
 from src.gen.sampling import add_observation_noise, sample_timestamps
 from src.gen.types import (
