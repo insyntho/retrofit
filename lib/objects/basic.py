@@ -29,15 +29,18 @@ class Linear(Object):
         return np.maximum(y0 - k0 * dt, 0.0)
 
     def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
-        del curve
         t0 = trace.scale.t0
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale
         y_sym = sanitize_symbol(trace.output_name)
-        y_mean = trace.scale.to_y(trace.u_mean)
-        dt = trace.t - t0
+        if curve is not None:
+            dt_ref = curve.time * t_span
+            y_ref = trace.scale.to_y(curve.height)
+        else:
+            dt_ref = trace.t - t0
+            y_ref = trace.scale.to_y(trace.u_mean)
 
-        slope, intercept = np.polyfit(dt, y_mean, 1)
+        slope, intercept = np.polyfit(dt_ref, y_ref, 1)
         rising = bool(slope >= 0.0)
         y0_init = float(np.clip(intercept, 1e-4 * y_scale, 2.0 * y_scale))
         k0_init = float(np.clip(abs(slope), 1e-4 * y_scale / t_span, 5.0 * y_scale / t_span))
@@ -102,18 +105,29 @@ class Exponential(Object):
         return y0 * np.exp(-k * dt) + y_ss * (1.0 - np.exp(-k * dt))
 
     def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
-        del curve
         t0 = trace.scale.t0
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale
         y_sym = sanitize_symbol(trace.output_name)
-        y_mean = trace.scale.to_y(trace.u_mean)
-        rising = bool(trace.u_mean[-1] > trace.u_mean[0])
+        if curve is not None:
+            y_ref = trace.scale.to_y(curve.height)
+            rising = bool(curve.height[-1] > curve.height[0])
+        else:
+            y_ref = trace.scale.to_y(trace.u_mean)
+            rising = bool(trace.u_mean[-1] > trace.u_mean[0])
 
         if not rising:
-            y0_init = float(np.clip(y_mean[0], 1e-3 * y_scale, 2.0 * y_scale))
-            ratio = float(np.clip(y_mean[-1] / max(y0_init, 1e-9), 0.01, 0.95))
-            k1_init = float(np.clip(-np.log(ratio) / t_span, 0.1 / t_span, 15.0 / t_span))
+            y0_init = float(np.clip(y_ref[0], 1e-3 * y_scale, 2.0 * y_scale))
+            if curve is not None:
+                med_k = float(np.median(-curve.log_rate)) / t_span
+                if np.isfinite(med_k) and med_k > 0.0:
+                    k1_init = float(np.clip(med_k, 0.1 / t_span, 15.0 / t_span))
+                else:
+                    ratio = float(np.clip(y_ref[-1] / max(y0_init, 1e-9), 0.01, 0.95))
+                    k1_init = float(np.clip(-np.log(ratio) / t_span, 0.1 / t_span, 15.0 / t_span))
+            else:
+                ratio = float(np.clip(y_ref[-1] / max(y0_init, 1e-9), 0.01, 0.95))
+                k1_init = float(np.clip(-np.log(ratio) / t_span, 0.1 / t_span, 15.0 / t_span))
 
             ode = ODEModel(
                 state_names=(y_sym,),
@@ -140,9 +154,16 @@ class Exponential(Object):
                 to_antimony=to_antimony_fall,
             )
 
-        y0_init = float(np.clip(y_mean[0], 1e-4 * y_scale, y_scale))
-        k_out_init = 3.0 / t_span
-        k_in_init = max(float(y_mean[-1]) * k_out_init, 1e-3 * y_scale / t_span)
+        y0_init = float(np.clip(y_ref[0], 1e-4 * y_scale, y_scale))
+        y_ss_init = max(float(y_ref[-1]), y0_init + 0.1 * y_scale)
+        if curve is not None:
+            s0_phys = max(float(curve.slope[0]) * y_scale / t_span, 1e-3 * y_scale / t_span)
+            k_out_init = float(
+                np.clip(s0_phys / max(y_ss_init - y0_init, 1e-6), 0.2 / t_span, 15.0 / t_span)
+            )
+        else:
+            k_out_init = 3.0 / t_span
+        k_in_init = max(y_ss_init * k_out_init, 1e-3 * y_scale / t_span)
 
         def fast_rise(t_q: FloatArray, th: FloatArray) -> FloatArray:
             dq = t_q - t0
@@ -203,10 +224,14 @@ class BiExponential(Object):
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale
         y_sym = sanitize_symbol(trace.output_name)
-        y_mean = trace.scale.to_y(trace.u_mean)
-        y0_init = float(np.clip(y_mean[0], 1e-3 * y_scale, 2.0 * y_scale))
+        if curve is not None:
+            y0_init = float(np.clip(curve.height[0] * y_scale, 1e-3 * y_scale, 2.0 * y_scale))
+            hot = curve.ride.hot_windows()
+        else:
+            y_mean = trace.scale.to_y(trace.u_mean)
+            y0_init = float(np.clip(y_mean[0], 1e-3 * y_scale, 2.0 * y_scale))
+            hot = ()
 
-        hot = curve.ride.hot_windows() if curve is not None else ()
         if hot:
             tau_knee = max(hot[0][1], 0.2)
             k1_init = float(np.clip(1.5 / (tau_knee * t_span), 0.5 / t_span, 20.0 / t_span))
@@ -278,17 +303,28 @@ class Sqrt(Object):
         return np.sqrt((y0 + eps) ** 2 + 2.0 * k * dt) - eps
 
     def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
-        del curve
         t0 = trace.scale.t0
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale
         y_sym = sanitize_symbol(trace.output_name)
-        y_mean = trace.scale.to_y(trace.u_mean)
+        y_ref = (
+            trace.scale.to_y(curve.height)
+            if curve is not None
+            else trace.scale.to_y(trace.u_mean)
+        )
 
-        y0_init = float(np.clip(y_mean[0], 1e-4 * y_scale, y_scale))
+        y0_init = float(np.clip(y_ref[0], 1e-4 * y_scale, y_scale))
         eps_init = 0.05 * y_scale
+        if curve is not None:
+            s0 = max(float(curve.slope[0]), 1e-4)
+            s1 = max(float(curve.slope[-1]), 1e-4)
+            ratio = s0 / s1
+            if ratio > 1.15:
+                est_eps = (float(y_ref[-1]) - ratio * y0_init) / (ratio - 1.0)
+                if np.isfinite(est_eps):
+                    eps_init = float(np.clip(est_eps, 0.005 * y_scale, 0.5 * y_scale))
         k_init = max(
-            ((float(y_mean[-1]) + eps_init) ** 2 - (y0_init + eps_init) ** 2) / (2.0 * t_span),
+            ((float(y_ref[-1]) + eps_init) ** 2 - (y0_init + eps_init) ** 2) / (2.0 * t_span),
             1e-3 * y_scale**2 / t_span,
         )
 
@@ -336,17 +372,32 @@ class Log(Object):
         return y0 + np.log1p(alpha * k0 * np.exp(-alpha * y0) * dt) / alpha
 
     def build_ode(self, trace: TraceData, curve: "Curve | None" = None) -> ObjectBuild:
-        del curve
         t0 = trace.scale.t0
         t_span = max(trace.scale.t_span, 1e-6)
         y_scale = trace.scale.y_scale
         y_sym = sanitize_symbol(trace.output_name)
-        y_mean = trace.scale.to_y(trace.u_mean)
-
-        y0_init = float(np.clip(y_mean[0], 1e-4 * y_scale, y_scale))
-        alpha_init = 4.0 / y_scale
-        k0_init = max(float(np.max(np.diff(y_mean) / np.diff(trace.t))), 1e-2 * y_scale / t_span)
-        k0_init = float(np.clip(k0_init, 1e-3 * y_scale / t_span, 30.0 * y_scale / t_span))
+        if curve is not None:
+            y_ref = trace.scale.to_y(curve.height)
+            y0_init = float(np.clip(y_ref[0], 1e-4 * y_scale, y_scale))
+            slope_phys = curve.slope * (y_scale / t_span)
+            k0_init = float(
+                np.clip(float(np.max(slope_phys)), 1e-3 * y_scale / t_span, 30.0 * y_scale / t_span)
+            )
+            s0 = max(float(slope_phys[0]), 1e-6)
+            s1 = max(float(slope_phys[-1]), 1e-6)
+            dy = float(y_ref[-1] - y_ref[0])
+            if s0 > s1 and dy > 1e-4 * y_scale:
+                alpha_init = float(np.clip(np.log(s0 / s1) / dy, 0.5 / y_scale, 15.0 / y_scale))
+            else:
+                alpha_init = 4.0 / y_scale
+        else:
+            y_mean = trace.scale.to_y(trace.u_mean)
+            y0_init = float(np.clip(y_mean[0], 1e-4 * y_scale, y_scale))
+            alpha_init = 4.0 / y_scale
+            raw_k0 = max(float(np.max(np.diff(y_mean) / np.diff(trace.t))), 1e-2 * y_scale / t_span)
+            k0_init = float(
+                np.clip(raw_k0, 1e-3 * y_scale / t_span, 30.0 * y_scale / t_span)
+            )
 
         def rhs(_t: float, s: FloatArray, th: FloatArray) -> FloatArray:
             arg = float(np.clip(-th[2] * float(s[0]), -60.0, 5.0))

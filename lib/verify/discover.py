@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from lib.curve.builder import build_curve
 from lib.objects.base import Object
 from lib.objects.registry import default_objects
+from lib.runes import read_string_shape
 from lib.types import (
     BoxPrediction,
     CandidateFit,
@@ -29,8 +30,8 @@ def _is_adequate_fit(fit: CandidateFit) -> bool:
 
 
 def _rank_candidates(items: list[CandidateFit]) -> tuple[CandidateFit, ...]:
-    """Sort candidates by (AICc, RSS), compute Akaike weights, and mark ties within ΔAICc ≤ 2."""
-    ordered = sorted(items, key=lambda item: (item.aicc, item.rss))
+    """Sort candidates by (AICc, string_nrmse, RSS), compute weights, and mark ties within Δ ≤ 2."""
+    ordered = sorted(items, key=lambda item: (item.aicc, item.string_nrmse, item.rss))
     weights = compute_akaike_weights([item.aicc for item in ordered])
     min_aicc = ordered[0].aicc
     return tuple(
@@ -49,13 +50,19 @@ def _rank_candidates(items: list[CandidateFit]) -> tuple[CandidateFit, ...]:
 
 
 def _rank_underdetermined(items: list[CandidateFit]) -> tuple[CandidateFit, ...]:
-    """Rank adequate models when AICc is undefined for a better-fitting higher-param contender.
+    """Rank adequate models when too few pins leave AICc undefined for a richer contender.
 
-    Assigns uniform nonzero weight across the plausible contenders (every undefined-AICc fit plus
-    every finite-AICc fit within ΔAICc ≤ 10 of the best finite fit) so none is zeroed out and
-    next-sample selection compares all of them.
+    Orders by combined string + pin fidelity so the best shape match on the string is #1
+    ("right until proven wrong"), while keeping every pin-consistent contender weighted so
+    next-sample selection ``t*`` places the next pin where they diverge most.
     """
-    ordered = sorted(items, key=lambda item: item.rss)
+    ordered = sorted(
+        items,
+        key=lambda item: (
+            0.5 * item.string_nrmse + 0.5 * item.nrmse + 0.005 * int(item.theta.size),
+            item.rss,
+        ),
+    )
     finite_aiccs = [item.aicc for item in ordered if math.isfinite(item.aicc)]
     min_finite = min(finite_aiccs) if finite_aiccs else float("inf")
     contender_mask = [
@@ -103,11 +110,13 @@ def discover(
     grid_size: int = 256,
     noise_std: float | None = None,
 ) -> DiscoveryResult:
-    """Build Curve geometry, run optional MoE proposal, fit ODEs via Radau, and rank by AICc.
+    """Two-stage string-first discovery: read Shape (Runes) on the string, fit ODE params later.
 
-    By default (``top_k=None``), all objects in ``catalog`` are fitted on a single curve so the
-    true mechanism cannot be dropped by an imperfect MoE shortlist; pass an explicit ``top_k``
-    only when pruning a large catalog for speed.
+    1. Build the continuous cubic B-spline string (``build_curve``) from the sparse pins.
+    2. Read the shape directly on the string across the 5 Savant Charts and compositional Runes
+       (``read_string_shape``), plus optional ``ObjectMoE`` ranking on the 12 string/ride channels.
+    3. Fit parameters for candidate ODE templates guided by the string and anchored by the pins,
+       verify via SciPy ``Radau``, and suggest the next pin ``t*``.
     """
     del grid_size  # Retained for API compatibility; Curve builds on canonical grids.
     catalog = tuple(objects) if objects is not None else default_objects()
@@ -115,8 +124,9 @@ def discover(
         raise ValueError("objects catalog must be non-empty")
 
     curve_obj = build_curve(trace)
+    shape = read_string_shape(curve_obj)
     box_predictions: list[BoxPrediction] = []
-    ranked_names: list[str] | None = None
+    ranked_names: list[str] | None = list(shape.ranked_objects)
 
     if moe is not None:
         from src.model.features import extract_curve_features
@@ -139,6 +149,18 @@ def discover(
                     status=pred.status,
                 )
             )
+    else:
+        for wr in shape.window_runes:
+            box_predictions.append(
+                BoxPrediction(
+                    window_index=wr.window_index,
+                    tau_start=wr.tau_start,
+                    tau_end=wr.tau_end,
+                    top_object=wr.object_name,
+                    probability=wr.probability,
+                    status="rune",
+                )
+            )
 
     shortlist = _select_candidates(catalog, ranked_names, top_k=top_k)
     fitted: list[CandidateFit] = []
@@ -156,6 +178,7 @@ def discover(
             candidates=(),
             next_sample_t=t_star,
             next_sample_reason="No candidate ODE integrated cleanly",
+            string_shape=shape,
         )
 
     adequate = [fit for fit in fitted if _is_adequate_fit(fit)]
@@ -168,13 +191,11 @@ def discover(
             candidates=_rank_candidates(fitted),
             next_sample_t=t_star,
             next_sample_reason="No candidate matches measurements within noise floor",
+            string_shape=shape,
         )
 
     finite_fits = [fit for fit in adequate if math.isfinite(fit.aicc)]
     undef_fits = [fit for fit in adequate if not math.isfinite(fit.aicc)]
-    # When too few observations leave AICc undefined for an adequate model that fits strictly
-    # better than the best finite-AICc model (or when no model has finite AICc), AICc cannot
-    # settle parsimony vs. fit: return underdetermined, keep both weighted, and suggest t*.
     aicc_blocked = bool(undef_fits) and (
         not finite_fits
         or min(fit.rss for fit in undef_fits) < min(finite_fits, key=lambda f: f.aicc).rss
@@ -189,6 +210,7 @@ def discover(
             candidates=ranked_fits,
             next_sample_t=t_star,
             next_sample_reason=reason,
+            string_shape=shape,
         )
 
     ranked_fits = _rank_candidates(adequate)
@@ -200,4 +222,5 @@ def discover(
         candidates=ranked_fits,
         next_sample_t=t_star,
         next_sample_reason=reason,
+        string_shape=shape,
     )
