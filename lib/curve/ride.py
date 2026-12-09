@@ -230,6 +230,10 @@ def _ring_follow(t: FloatArray, x: FloatArray, rate: float) -> FloatArray:
 # reader replaces them.
 _BEND_CORE = 0.90
 _BEND_MIN_TURN = math.pi / 8.0  # 22.5 deg, between the 19 deg Edy dropped and 25 deg kept
+# Two bends touch (no flat between) when the straight gap is under half the smaller box.
+# Edy's labels: sine flanks (gap/box ~0.9) drawn flat; the damped wave's tail (0.44-0.49)
+# drawn as touching circles with "OVERLAPS?".
+_BEND_TOUCH = 0.5
 
 
 def bend_boxes(s: FloatArray, bend: FloatArray) -> tuple[tuple[float, float], ...]:
@@ -250,7 +254,7 @@ def bend_boxes(s: FloatArray, bend: FloatArray) -> tuple[tuple[float, float], ..
     sg = np.sign(k)
     cuts = [0, *list(np.flatnonzero(sg[1:] * sg[:-1] < 0) + 1), n - 1]
     tail = 0.5 * (1.0 - _BEND_CORE)
-    out: list[tuple[float, float]] = []
+    kept: list[list[float]] = []  # [lo, hi, s_start_of_bend, s_end_of_bend]
     for a, b in zip(cuts[:-1], cuts[1:], strict=True):
         turn = float(cum[b] - cum[a])
         if b <= a or turn < _BEND_MIN_TURN:
@@ -259,7 +263,18 @@ def bend_boxes(s: FloatArray, bend: FloatArray) -> tuple[tuple[float, float], ..
         lo = float(np.interp(cum[a] + tail * turn, c, ss))
         hi = float(np.interp(cum[b] - tail * turn, c, ss))
         if hi > lo:
-            out.append((lo, hi))
+            kept.append([lo, hi, float(s[a]), float(s[b])])
+    # Neighbouring bends whose straight gap is shorter than half the smaller bend are one wave: they
+    # meet at the inflection between them (owner: a wave is one bump per extremum, touching,
+    # "OVERLAPS?"), no flat sliver in between. A real straight (a logistic's steep middle,
+    # a sine's long flank) is longer than the bends and stays flat.
+    for i in range(len(kept) - 1):
+        l_box, r_box = kept[i], kept[i + 1]
+        gap = r_box[0] - l_box[1]
+        if gap < _BEND_TOUCH * min(l_box[1] - l_box[0], r_box[1] - r_box[0]):
+            meet = l_box[3] if l_box[3] == r_box[2] else 0.5 * (l_box[1] + r_box[0])
+            l_box[1] = r_box[0] = meet
+    out = [(lo, hi) for lo, hi, _, _ in kept]
     return tuple(out)
 
 

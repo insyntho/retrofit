@@ -333,3 +333,4 @@ Edy, verbatim: "give me a few graphs / let me draw my own boxes ish / just don't
 - S-curves: code gives two bends; Edy filled the whole S ("i can either see this as two components, or a single S"). Two levels: bends (geometry) and units built from bends (the learned rune reader's job).
 - Open: interpolating cubic rings near very sharp steps (r=40 centred at 0.5 overshoots by 0.005 and makes two ~28 deg ripple bends). Shape-preserving C2 string is the fix to look at.
 - Comparison sheets: /mnt/project-files/gallery/box-rules/.
+- Bends now touch (meet at the inflection, no flat sliver) when the straight gap is under half the smaller box. Calibrated on Edy's labels: sine flanks (gap/box ~0.9) drawn flat, damped-wave tail (0.44-0.49) drawn as touching circles with "OVERLAPS?". Sine on a ramp: each wiggle's crest+trough touch, the climbs between stay flat.
