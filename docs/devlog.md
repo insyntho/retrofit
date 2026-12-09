@@ -352,3 +352,17 @@ Edy, verbatim: "give me a few graphs / let me draw my own boxes ish / just don't
 - m by object: every non-osc rune >= .99; the misses are oscillating runes (log-log-osc .86, log-plain-osc .93, logit-*-osc .94). With a wave on top, a second component hides in the envelope: identifiability, not effort.
 - Interesting head vs Ioan: rule .73, model .75, + seg-head fine-tune .76 (v0 got .80). The bigger net copies the rule harder (.986 agreement with it), so 40 human curves move it less. Needs more human labels or a fine-tune that unfreezes more than the seg head.
 - Gallery heat strip now uses one shared width scale across rows (it was per-row max, which made quiet gentle decays look loud).
+
+### 2026-12-09 (night): which boxes identify runes? (src/reader/ablation.py)
+
+Edy: "But *which one* does better for identifying runes, I wonder?" Metric = rune accuracy, 100k train / 20k val, 15 epochs per model, L4. Box strips from the string through a lens (src/reader/boxes.py).
+
+A. Reader sees ONLY the blue/red strip (128 cells on the time axis), all-four-right on val:
+| boxes | 1:1 | 2:1 screen | 3:1 | Talbot |
+|---|---|---|---|---|
+| mid90 (code rule) | **.684** | .654 | .622 | .650 |
+| turns harder than average | .654 | .614 | .593 | .623 |
+- Human-tuned interesting head (r500k seg head fine-tuned on Ioan): .636. No boxes: .043 (chance).
+- The binary strip alone carries most of the rune (morse code works). The rule that matches humans best (kavg @ 2:1, .84 agreement with Ioan) is the worst at identifying runes; the code's own rule is best. Wider lenses lose information monotonically (stretching time flattens gentle bends away).
+
+B. Full ride channels + box strip as an extra channel: none .9345, mid90@talbot .9328, kavg@2 .9349, human head .9313. No box adds anything (all within noise): the boxes are a function of the string the reader already sees.

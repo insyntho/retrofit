@@ -40,12 +40,13 @@ class ReaderData:
     mixed: np.ndarray  # (B,) float32
     bends: np.ndarray  # (B, N) float32
     tgrid: np.ndarray  # (B, N) float32, normalized time at each grid point
+    boxes: np.ndarray | None = None  # (B, len(boxes.VARIANTS), N_BOX) uint8, optional
 
     def __len__(self) -> int:
         return int(self.y.size)
 
     def save(self, path: str) -> None:
-        np.savez_compressed(path, **self.__dict__)
+        np.savez_compressed(path, **{k: v for k, v in self.__dict__.items() if v is not None})
 
     @classmethod
     def load(cls, path: str) -> ReaderData:
@@ -68,10 +69,12 @@ def features_from_curve(curve) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.n
     return full.astype(np.float32), ctx.astype(np.float32), mask, tq.astype(np.float32)
 
 
-def _chunk(args: tuple[int, int]) -> dict[str, np.ndarray]:
-    n, seed = args
+def _chunk(args: tuple[int, int] | tuple[int, int, bool]) -> dict[str, np.ndarray]:
+    n, seed, *rest = args
+    with_boxes = bool(rest and rest[0])
     rng = np.random.default_rng(seed)
-    out: dict[str, list] = {k: [] for k in ("channels", "context", "y", "x", "m", "osc", "mixed", "bends", "tgrid")}
+    keys = ("channels", "context", "y", "x", "m", "osc", "mixed", "bends", "tgrid") + (("boxes",) if with_boxes else ())
+    out: dict[str, list] = {k: [] for k in keys}
     while len(out["y"]) < n:
         try:
             if rng.random() < MIXED_FRAC:
@@ -92,16 +95,20 @@ def _chunk(args: tuple[int, int]) -> dict[str, np.ndarray]:
         out["context"].append(ctx)
         out["bends"].append(mask)
         out["tgrid"].append(tq)
+        if with_boxes:
+            from src.reader.boxes import all_masks, string_on_time
+
+            out["boxes"].append(all_masks(string_on_time(curve.time, curve.height)).astype(np.uint8))
         for k, v in zip(("y", "x", "m", "osc", "mixed"), lab, strict=True):
             out[k].append(v)
     return {k: np.asarray(v) for k, v in out.items()}
 
 
-def generate(n: int, seed: int = 0, workers: int = 1) -> ReaderData:
+def generate(n: int, seed: int = 0, workers: int = 1, with_boxes: bool = False) -> ReaderData:
     chunks = max(1, workers * 4)
     sizes = np.diff(np.linspace(0, n, chunks + 1).round().astype(int))
     seeds = [int(s.generate_state(1)[0]) for s in np.random.SeedSequence(seed).spawn(chunks)]
-    tasks = [(int(a), b) for a, b in zip(sizes, seeds, strict=True) if a > 0]
+    tasks = [(int(a), b, with_boxes) for a, b in zip(sizes, seeds, strict=True) if a > 0]
     if workers > 1:
         with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")) as pool:
             parts = list(pool.map(_chunk, tasks))
@@ -118,6 +125,7 @@ def generate(n: int, seed: int = 0, workers: int = 1) -> ReaderData:
         mixed=cat["mixed"].astype(np.float32),
         bends=cat["bends"].astype(np.float32),
         tgrid=cat["tgrid"].astype(np.float32),
+        boxes=cat.get("boxes"),
     )
 
 

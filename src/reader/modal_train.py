@@ -36,11 +36,11 @@ SHARD = 10_000
 
 
 @app.function(image=IMAGE, cpu=4.0, memory=4096, timeout=1800, volumes={"/data": VOL})
-def gen_shard(tag: str, i: int, n: int, seed: int) -> str:
+def gen_shard(tag: str, i: int, n: int, seed: int, boxes: bool = False) -> str:
     from src.reader.data import generate
 
     t0 = time.time()
-    d = generate(n, seed, workers=4)
+    d = generate(n, seed, workers=4, with_boxes=boxes)
     path = f"/data/{tag}/shard_{i:04d}.npz"
     os.makedirs(os.path.dirname(path), exist_ok=True)
     d.save(path)
@@ -49,9 +49,9 @@ def gen_shard(tag: str, i: int, n: int, seed: int) -> str:
 
 
 @app.local_entrypoint()
-def generate(n: int = 500_000, n_val: int = 20_000, tag: str = "r500k", seed: int = 1) -> None:
-    jobs = [(f"{tag}/train", i, min(SHARD, n - i * SHARD), seed * 100_003 + i) for i in range((n + SHARD - 1) // SHARD)]
-    jobs += [(f"{tag}/val", i, min(SHARD, n_val - i * SHARD), seed * 100_003 + 77_777 + i)
+def generate(n: int = 500_000, n_val: int = 20_000, tag: str = "r500k", seed: int = 1, boxes: bool = False) -> None:
+    jobs = [(f"{tag}/train", i, min(SHARD, n - i * SHARD), seed * 100_003 + i, boxes) for i in range((n + SHARD - 1) // SHARD)]
+    jobs += [(f"{tag}/val", i, min(SHARD, n_val - i * SHARD), seed * 100_003 + 77_777 + i, boxes)
              for i in range((n_val + SHARD - 1) // SHARD)]
     t0 = time.time()
     for msg in gen_shard.starmap(jobs):
@@ -65,7 +65,8 @@ def _load_dir(path: str):  # noqa: ANN202
     from src.reader.data import ReaderData
 
     parts = [ReaderData.load(f) for f in sorted(glob.glob(f"{path}/shard_*.npz"))]
-    return ReaderData(**{k: np.concatenate([getattr(p, k) for p in parts]) for k in parts[0].__dict__})
+    return ReaderData(**{k: np.concatenate([getattr(p, k) for p in parts]) for k in parts[0].__dict__
+                         if getattr(parts[0], k) is not None})
 
 
 @app.function(image=IMAGE, gpu="L4", cpu=4.0, memory=24576, timeout=3600, volumes={"/data": VOL})

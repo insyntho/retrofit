@@ -114,7 +114,7 @@ def evaluate(model: RuneReader, d: ReaderData) -> dict[str, float]:
     return acc
 
 
-def load_human(pattern: str):  # noqa: ANN201
+def load_human(pattern: str, keep_curve: bool = False):  # noqa: ANN201
     rows = []
     for f in sorted(glob.glob(pattern)):
         j = json.load(open(f))
@@ -127,7 +127,7 @@ def load_human(pattern: str):  # noqa: ANN201
                 hum[(tq >= s["t0"]) & (tq <= s["t1"])] = 1.0
         tr = j.get("truth", {}).get("rune")
         lab = (Y_AXES.index(tr["y"]), X_AXES.index(tr["x"]), int(tr["m"]) - 1, int(bool(tr["osc"]))) if tr else None
-        rows.append((ch, ctx, rule, hum, tq, lab))
+        rows.append((ch, ctx, rule, hum, tq, lab) + ((curve,) if keep_curve else ()))
     return rows
 
 
