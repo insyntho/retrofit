@@ -12,7 +12,6 @@ from torch import Tensor, nn
 
 from src.reader.data import N_CH
 
-_C = 64
 
 
 class _Block(nn.Module):
@@ -29,8 +28,9 @@ class _Block(nn.Module):
 
 
 class RuneReader(nn.Module):
-    def __init__(self, n_ch: int = N_CH, n_ctx: int = 12, emb: int = 128) -> None:
+    def __init__(self, n_ch: int = N_CH, n_ctx: int = 12, emb: int = 128, width: int = 64) -> None:
         super().__init__()
+        _C = width
         self.register_buffer("ch_mean", torch.zeros(1, n_ch, 1))
         self.register_buffer("ch_std", torch.ones(1, n_ch, 1))
         self.register_buffer("ctx_mean", torch.zeros(1, n_ctx))

@@ -342,3 +342,13 @@ Edy, verbatim: "give me a few graphs / let me draw my own boxes ish / just don't
 - On the labeller app's 50 curves (browser generator, Ioan's set): y 0.93, x 1.00, m 0.89, osc 1.00, joint 0.84 (44 runes); mixed-vs-rune 0.94.
 - Interesting head vs Ioan (time-weighted agreement): bend rule 0.73, model trained on the rule 0.74, + 5-fold fine-tune on Ioan's labels 0.80 (held-out folds).
 - Pipeline sheet: eval/pipeline_gallery.py. Gentle long decays still get long boxes and a swelling heat tail.
+
+### 2026-12-09 (night): rune reader r500k on Modal
+
+- `src/reader/modal_train.py`: 52 CPU containers write 10k-curve shards to Modal volume `retrofit-reader-data` (500k train + 20k val in 114 s, ~$0.25), then one L4 trains (fp32 weights, TF32, bf16 autocast; 14 s/epoch, 30 epochs, width 128, ~$0.15).
+- Local Modal client behind the session proxy needs `modal[api-proxy-support]` (python-socks), else "Could not connect to the Modal server".
+- Synthetic val: y .998 x .995 m .972 osc 1.00, all four right .966 (v0 .91); mixed-vs-rune .98.
+- App curves (Ioan's 44 runes): y .98 x 1.00 m .95 osc 1.00, joint .95 (v0 .84). 2 misses.
+- m by object: every non-osc rune >= .99; the misses are oscillating runes (log-log-osc .86, log-plain-osc .93, logit-*-osc .94). With a wave on top, a second component hides in the envelope: identifiability, not effort.
+- Interesting head vs Ioan: rule .73, model .75, + seg-head fine-tune .76 (v0 got .80). The bigger net copies the rule harder (.986 agreement with it), so 40 human curves move it less. Needs more human labels or a fine-tune that unfreezes more than the seg head.
+- Gallery heat strip now uses one shared width scale across rows (it was per-row max, which made quiet gentle decays look loud).

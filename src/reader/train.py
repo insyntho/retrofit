@@ -20,7 +20,7 @@ import torch
 import torch.nn.functional as F
 
 from lib import build_curve, build_trace
-from src.reader.data import ReaderData, features_from_curve
+from src.reader.data import X_AXES, Y_AXES, ReaderData, features_from_curve
 from src.reader.model import RuneReader
 
 
@@ -44,38 +44,48 @@ def _tensors(d: ReaderData, idx=None):  # noqa: ANN001, ANN202
     return {k: torch.from_numpy(getattr(d, k)[sl]) for k in ("channels", "context", "y", "x", "m", "osc", "mixed", "bends")}
 
 
-def train(d: ReaderData, epochs: int, bs: int = 256, lr: float = 2e-3, seed: int = 0) -> RuneReader:
+def train(d: ReaderData, epochs: int, bs: int = 256, lr: float = 2e-3, seed: int = 0,
+          device: str = "cpu", width: int = 64) -> RuneReader:
     torch.manual_seed(seed)
-    model = RuneReader()
+    model = RuneReader(width=width)
     model.set_norm(d.channels.mean((0, 2), keepdims=True), d.channels.std((0, 2), keepdims=True) + 1e-6,
                    d.context.mean(0, keepdims=True), d.context.std(0, keepdims=True) + 1e-6)
-    T = _tensors(d)
+    model.to(device)
+    cuda = device.startswith("cuda")
+    if cuda:  # fp32 weights, TF32 matmuls, bf16 autocast: never f64 on a GPU (L4 f64 is ~1/64 speed)
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        torch.backends.cudnn.benchmark = True
+    T = {k: v.to(device) for k, v in _tensors(d).items()}
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     steps = epochs * ((len(d) + bs - 1) // bs)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps)
     for ep in range(epochs):
         model.train()
-        perm = torch.randperm(len(d))
+        perm = torch.randperm(len(d), device=device)
         tot = 0.0
         t0 = time.time()
         for i in range(0, len(d), bs):
             ib = perm[i : i + bs]
             b = {k: v[ib] for k, v in T.items()}
-            loss = loss_fn(model(b["channels"], b["context"]), b)
+            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=cuda):
+                out = model(b["channels"], b["context"])
+            loss = loss_fn({k: v.float() for k, v in out.items()}, b)
             opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()
             sched.step()
             tot += float(loss.detach()) * len(ib)
         print(f"epoch {ep + 1}/{epochs} loss {tot / len(d):.3f} ({time.time() - t0:.0f}s)", flush=True)
-    return model
+    return model.cpu()
 
 
 @torch.no_grad()
 def evaluate(model: RuneReader, d: ReaderData) -> dict[str, float]:
     model.eval()
     T = _tensors(d)
-    out = model(T["channels"], T["context"])
+    outs = [model(T["channels"][i : i + 4096], T["context"][i : i + 4096]) for i in range(0, len(d), 4096)]
+    out = {k: torch.cat([o[k] for o in outs]) for k in outs[0]}
     r = T["mixed"] < 0.5
     acc = {}
     for k in ("y", "x", "m"):
@@ -90,6 +100,17 @@ def evaluate(model: RuneReader, d: ReaderData) -> dict[str, float]:
     for t_, p_ in zip(T["y"][r].numpy(), out["y"].argmax(-1)[r].numpy(), strict=True):
         cm[t_, p_] += 1
     acc["_y_confusion"] = cm.tolist()
+    # m by object: which runes can't tell one component from two (identifiability, not effort)
+    pm = out["m"].argmax(-1)
+    by = {}
+    for yy in range(3):
+        for xx in range(2):
+            for oo in range(2):
+                sel = r & (T["y"] == yy) & (T["x"] == xx) & (T["osc"] == oo)
+                if sel.any():
+                    key = f"{Y_AXES[yy]}-{X_AXES[xx]}{'-osc' if oo else ''}"
+                    by[key] = round(float((pm[sel] == T["m"][sel]).float().mean()), 3)
+    acc["_m_acc_by_object"] = by
     return acc
 
 
@@ -104,8 +125,27 @@ def load_human(pattern: str):  # noqa: ANN201
         for s in j["marks"]["segments"]:
             if s["color"] == "blue":
                 hum[(tq >= s["t0"]) & (tq <= s["t1"])] = 1.0
-        rows.append((ch, ctx, rule, hum, tq))
+        tr = j.get("truth", {}).get("rune")
+        lab = (Y_AXES.index(tr["y"]), X_AXES.index(tr["x"]), int(tr["m"]) - 1, int(bool(tr["osc"]))) if tr else None
+        rows.append((ch, ctx, rule, hum, tq, lab))
     return rows
+
+
+@torch.no_grad()
+def app_rune_eval(model: RuneReader, rows) -> dict[str, float]:  # noqa: ANN001
+    """Rune heads on the curves people labelled in the app (generated in-browser, unseen)."""
+    rr = [r for r in rows if r[5] is not None]
+    if not rr:
+        return {}
+    model.eval()
+    out = model(torch.from_numpy(np.stack([r[0] for r in rr])), torch.from_numpy(np.stack([r[1] for r in rr])))
+    lab = np.array([r[5] for r in rr])
+    p = np.stack([out["y"].argmax(-1).numpy(), out["x"].argmax(-1).numpy(), out["m"].argmax(-1).numpy(),
+                  (out["osc"] > 0).long().numpy()], 1)
+    res = {f"app {k}": float(np.mean(p[:, i] == lab[:, i])) for i, k in enumerate(("y", "x", "m", "osc"))}
+    res["app joint"] = float(np.mean(np.all(p == lab, 1)))
+    res["app n"] = len(rr)
+    return res
 
 
 def _agree(a, b, tq):  # noqa: ANN001, ANN202

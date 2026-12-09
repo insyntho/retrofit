@@ -21,6 +21,7 @@ import numpy as np  # noqa: E402
 from eval.human_battery import OBJECTS, T_DENSE, make_one, mixed_spec, obj_key, rune_spec  # noqa: E402
 
 BLUE, RED = "#1f77b4", "#d62728"
+_W_REF = 8.0  # stroke width that fills the strip; typical sharp bend ~4-8, logit steps go past
 
 
 def _partition(ax, windows, x_of=lambda v: v) -> None:  # noqa: ANN001
@@ -72,13 +73,14 @@ def render(out: Path, n: int, seed: int) -> Path:
 
         ax = axes[r, 2]
         _partition(ax, [(a / L, b / L) for a, b in ride.hot_segments()])
+        # One shared scale for every row (not each row's own max): quiet curves must LOOK quiet.
         w = np.arcsinh(ride.stroke_width)
-        half = np.maximum(0.5 * w / max(float(w.max()), 1e-12), 0.006)
+        half = np.clip(0.5 * w / np.arcsinh(_W_REF), 0.006, 0.5)
         ax.fill_between(prog, -half, half, color="black", lw=0)
         ax.set_ylim(-0.55, 0.55)
         ax.set_xlim(0, 1)
         ax.set_yticks([])
-        ax.set_title("heat strip (width) + bend boxes (blue)", fontsize=9, loc="left")
+        ax.set_title("heat strip (width, shared scale) + bend boxes (blue)", fontsize=9, loc="left")
     axes[-1, 0].set_xlabel("normalized time")
     axes[-1, 1].set_xlabel("s / L")
     axes[-1, 2].set_xlabel("s / L")
