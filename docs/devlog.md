@@ -6,6 +6,24 @@ Newest entry first.
 
 ---
 
+## 2026-12-09: Predictive equivalence is the metric
+
+**Owner, verbatim (2026-12-09):**
+
+> don't grade based on "did it see a hill as a hill?"
+> grade based on "can the shape it gave me fit the same(ish) curve as the original?" as in "does the shape of the equation it guessed perform similar or nearly identical to the true one?"
+
+> that was the metric i wanted all along
+> because we KNOW we can't just magically guess HILL
+> but if a sigmoid does the job, it's still helpful
+
+**Decision.** The headline metric is predictive equivalence: dense NRMSE between the guessed
+equation's trajectory and the true trajectory, plus their shape correlation. Family naming
+stays as a secondary diagnostic only. A wrong label on a right curve is not a failure; a right
+label on a wrong curve is.
+
+---
+
 ## 2026-12-09: Full ODEBench audit - 7/63 in catalog, the rest M-open
 
 **Context.** ODEBench (`GPBench/ODEBench`, pinned `4cab636`) is 63 ODE systems (23 x 1-D,
