@@ -300,3 +300,59 @@ def test_string_workbench_prunes_within_noise_and_is_unit_free() -> None:
     assert c_a.ceiling_violation <= 1e-6
 
 
+
+
+def test_gondola_rings_then_amortizes() -> None:
+    """Owner, 2026-12-09: "don't let it wobble forever. ammortize it".
+
+    A single kink (straight -> turn -> straight): the cabin must swing past zero at least once
+    after the turn (it rings) and its energy must die out by the end (it amortizes).
+    """
+    from lib.curve.ride import _gondola_2axis
+
+    s = np.linspace(0.0, 6.0, 6001)
+    heading = np.where(s < 1.0, 0.0, np.where(s < 1.2, (s - 1.0) / 0.2 * 0.8, 0.8))
+    tx, ty = np.cos(heading), np.sin(heading)
+    sx, sy, energy = _gondola_2axis(s, tx, ty)
+
+    after = s > 1.2
+    swing_y_after = sy[after]
+    assert np.any(np.diff(np.sign(swing_y_after[np.abs(swing_y_after) > 1e-6])) != 0)
+    e_peak = float(np.max(energy))
+    assert e_peak > 0.0
+    assert float(energy[-1]) < 1e-3 * e_peak
+    # Before the kink the straight track leaves the cabin perfectly still.
+    assert float(np.max(energy[s < 1.0])) < 1e-20
+
+
+def test_gondola_swings_harder_when_the_coaster_is_faster() -> None:
+    """The cabin rides at the coaster's energy speed: same bend, faster car, bigger swing."""
+    from lib.curve.ride import _gondola_2axis
+
+    s = np.linspace(0.0, 4.0, 4001)
+    heading = np.where(s < 1.0, 0.0, np.where(s < 1.3, (s - 1.0) / 0.3 * 0.6, 0.6))
+    tx, ty = np.cos(heading), np.sin(heading)
+    _, _, e_slow = _gondola_2axis(s, tx, ty, np.ones_like(s))
+    _, _, e_fast = _gondola_2axis(s, tx, ty, np.full_like(s, 1.7))
+    assert float(np.max(e_fast)) > 1.2 * float(np.max(e_slow))
+    # Damping acts in time, so the faster car carries its ring further down the track.
+    assert float(e_fast[-1]) > float(e_slow[-1])
+
+
+def test_jerk_channels_match_finite_differences_and_vanish_on_lines() -> None:
+    """jerk_tan / jerk_norm are d/dt of the felt acceleration components, in ride time."""
+    t = np.linspace(0.0, 1.0, 40)
+    ride = _ride(t, 0.2 + np.exp(-((t - 0.5) ** 2) / 0.02))
+    assert ride.clock is not None and np.all(np.diff(ride.clock) >= 0.0)
+    fd_tan = np.gradient(ride.coaster_tan, ride.clock)
+    fd_norm = np.gradient(ride.coaster_norm, ride.clock)
+    inner = slice(5, -5)
+    scale_t = float(np.max(np.abs(ride.jerk_tan)))
+    scale_n = float(np.max(np.abs(ride.jerk_norm)))
+    assert np.median(np.abs(fd_tan[inner] - ride.jerk_tan[inner])) < 0.02 * scale_t
+    assert np.median(np.abs(fd_norm[inner] - ride.jerk_norm[inner])) < 0.02 * scale_n
+
+    line = _ride(t, 0.3 + 0.2 * t)
+    assert float(np.max(np.abs(line.jerk_tan))) < 1e-9
+    assert float(np.max(np.abs(line.jerk_norm))) < 1e-9
+    assert float(np.max(line.cabin_energy)) < 1e-18

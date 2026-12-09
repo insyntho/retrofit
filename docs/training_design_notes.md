@@ -77,7 +77,13 @@ The geometry half of that conversation (five lenses, train kinematics, smoothnes
 - **roller coaster:** the curve stands up, the car rides on top;
 - **cable car / inverted coaster:** the car hangs underneath.
 
-Idealized sway only: no wobble after a bend.
+~~Idealized sway only: no wobble after a bend.~~ **Corrected 2026-12-09.** That line misread the owner. Edy, verbatim:
+
+> the idealized sway, WHEN I EXPLAINED IT, was, and i quote myself "don't let it wobble forever. ammortize it"
+
+> gondola is like. if a gondola, which is a carriage+string+cabin does funky stuff, the cabin wobbles. that wobble keeps going until it calms down. basically think of it like a spectrogram for a bird singing. quiet is quiet. then it starts big just at a turn.
+
+So the cabin rings after a bend and the ring decays. See §5.1 and `lib/curve/ride.py`.
 
 **Orientation in space (Decision, 2026-12-06).** The drawn curve lies in the X–Y plane (x = time, y = height). Each view is that curve rotated 90° in space, so gravity points a different way:
 
@@ -190,10 +196,11 @@ All loads are in units of g and capped below g.
 - Every bend-related reading then scales linearly with μ. Report readings as a fraction of grip and μ disappears.
 - **Derived:** the train's sway, $\arctan(v^2\kappa/g)$, and the coaster's felt weight, $v^2\kappa + g\cos\theta$, are pointwise functions of channels the model already has (bend, speed, heading). Only the cable car, which has memory, gives a reading that is not a pointwise function of existing channels.
 
-**Damping: $\zeta = 1/\sqrt2$.**
+**Damping: ~~$\zeta = 1/\sqrt2$~~ (superseded 2026-12-09, see below).**
 - This is the maximally flat (Butterworth) second-order response ([McGill](https://cim.mcgill.ca/~boulet/304-303B/1999/L30.pdf), [MIT 2.161](https://ocw.mit.edu/courses/2-161-signal-processing-continuous-and-discrete-fall-2008/01a02bd64301037fa5b04e826e238b5a_lpfdesign.pdf)).
 - It is the standard choice for measuring instruments: accelerometers are designed at 0.6–0.8, with 0.707 preferred ([studfile excerpt](https://studfile.net/preview/959334/page:2/)).
 - It gives a small overshoot that dies out quickly.
+- **Superseded 2026-12-09.** Butterworth is the right damping for a *measuring instrument* that should not ring. The gondola is supposed to ring ("don't let it wobble forever. ammortize it"). The cabin now uses logarithmic decrement 1 (amplitude drops by e per damped period), $\zeta = 1/\sqrt{1+4\pi^2} \approx 0.157$, and rides at the coaster's energy speed as §5.1 designed.
 
 **String length: the cutoff sits at the data's finest supported bend.**
 - With $\zeta = 1/\sqrt2$, the cabin passes everything slower than $\omega_0$ undistorted and suppresses anything faster.

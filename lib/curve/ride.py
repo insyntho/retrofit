@@ -7,13 +7,15 @@ constants:
   ``v_c^2 = 1 + 2 * (y_max - y)`` (speed 1 at the crest, faster in valleys), reading
   ``coaster_speed = v_c``, ``coaster_tan = -sin(heading)``, and
   ``coaster_norm = cos(heading) + v_c^2 * bend``.
-* **Gondola** (constant unit speed v_g = 1 along arc length s):
-  2-axis linear Butterworth cabin (damping ``1/sqrt(2)``, natural frequency ``2*pi`` = 1 cycle
-  per arena unit) driven directly by the string tangent ``T(s) = (cos(heading), sin(heading))``.
-  Solving ``p'' + 2*zeta*omega*p' + omega^2*(p - T) = 0`` with ``p(0) = T(0), p'(0) = 0`` gives
-  ``swing_x = -p_x'`` and ``swing_y = -p_y'``, which satisfy
-  ``phi'' + 2*zeta*omega*phi' + omega^2*(phi + a(s)) = 0`` for ``a(s) = dT/ds`` without
-  differentiating noisy endpoint curvature.
+* **Gondola** (rides at the coaster's energy speed ``v_c``, in ride time ``dt = ds / v_c``):
+  2-axis linear underdamped cabin (logarithmic decrement 1 per cycle, ``zeta ~= 0.157``,
+  natural frequency ``2*pi`` = 1 cycle per arena unit at crest speed) driven by the string
+  tangent ``T(s) = (cos(heading), sin(heading))``. Solving
+  ``p'' + 2*zeta*omega*p' + omega^2*(p - T) = 0`` in time with ``p(0) = T(0), p'(0) = 0`` gives
+  ``swing_x = -p_x'`` and ``swing_y = -p_y'``. The cabin rings after a bend and the ring dies
+  out (owner, 2026-12-09: "don't let it wobble forever. ammortize it").
+* **Jerk**: ``jerk_tan = d(coaster_tan)/dt`` and ``jerk_norm = d(coaster_norm)/dt``, exact from
+  the cubic's third derivative.
 * **Ruler strip**: 0th-derivative orthogonal Total-Least-Squares deviation above the unit-arena
   45-degree arch cut.
 """
@@ -27,7 +29,15 @@ from scipy.interpolate import BSpline
 from lib.types import FloatArray
 
 _CRUISE = 1.0
-_CABIN_DAMPING = 1.0 / math.sqrt(2.0)
+# Cabin damping. Owner, 2026-12-09: "don't let it wobble forever. ammortize it". So the cabin
+# must ring (underdamped) and then die out. We fix the one natural unit of decay: the swing
+# amplitude drops by a factor e per damped period (logarithmic decrement delta = 1 neper).
+# delta = 2*pi*zeta / sqrt(1 - zeta^2) = 1  =>  zeta = 1 / sqrt(1 + 4*pi^2) ~= 0.157.
+# A bend therefore leaves about one visible ring behind it, never a forever-wobble.
+# (Replaces the Butterworth zeta = 1/sqrt(2), which barely rings at all.)
+_CABIN_DECREMENT = 1.0
+_CABIN_DAMPING = _CABIN_DECREMENT / math.sqrt(_CABIN_DECREMENT**2 + 4.0 * math.pi**2)
+# One natural cycle per arena unit at crest speed (v = 1).
 _CABIN_OMEGA = 2.0 * math.pi
 _CHEBYSHEV_FOOT_DIV = 6.0
 _ARCH_BEND = (math.pi / 4.0) / math.sqrt(2.0)
@@ -100,14 +110,28 @@ def ruler_profile_on_grid(
 
 
 def _gondola_2axis(
-    s: FloatArray, tx: FloatArray, ty: FloatArray, omega: float = _CABIN_OMEGA
-) -> tuple[FloatArray, FloatArray]:
-    """Integrate the constant-speed 2-axis Butterworth cabin on arc-length grid ``s`` via RK4."""
+    s: FloatArray,
+    tx: FloatArray,
+    ty: FloatArray,
+    speed: FloatArray | None = None,
+    omega: float = _CABIN_OMEGA,
+) -> tuple[FloatArray, FloatArray, FloatArray]:
+    """Integrate the 2-axis underdamped cabin along arc length ``s`` via RK4.
+
+    The cabin lives in ride time, not arc length: the car moves at ``speed(s)`` (the
+    rollercoaster's energy speed), so ``d/ds = (1 / v) d/dt``. A fast plunge into a bend
+    turns the tangent faster in time and kicks the cabin harder.
+
+    Returns ``(swing_x, swing_y, energy)`` where ``swing = -dp/dt`` and
+    ``energy = |dp/dt|^2 + omega^2 |p - T|^2`` (kinetic + spring, per unit mass).
+    """
     n = s.size
     swing_x = np.zeros(n, dtype=np.float64)
     swing_y = np.zeros(n, dtype=np.float64)
+    energy = np.zeros(n, dtype=np.float64)
     if n < 2 or omega <= 0.0:
-        return swing_x, swing_y
+        return swing_x, swing_y, energy
+    v = np.ones(n, dtype=np.float64) if speed is None else np.asarray(speed, dtype=np.float64)
 
     w2 = omega * omega
     two_zw = 2.0 * _CABIN_DAMPING * omega
@@ -116,12 +140,16 @@ def _gondola_2axis(
 
     for i in range(n - 1):
         ds_tot = float(s[i + 1] - s[i])
+        v0, v1 = float(v[i]), float(v[i + 1])
         if ds_tot <= 0.0:
             swing_x[i + 1] = -qx
             swing_y[i + 1] = -qy
+            energy[i + 1] = energy[i]
             continue
-        n_sub = max(1, int(math.ceil(omega * ds_tot / 0.1)))
-        h = ds_tot / n_sub
+        # Integrate in ride time: dt = ds / v over this step (trapezoid in 1/v).
+        dt_tot = 0.5 * ds_tot * (1.0 / v0 + 1.0 / v1)
+        n_sub = max(1, int(math.ceil(omega * dt_tot / 0.1)))
+        h = dt_tot / n_sub
         tx0, ty0 = float(tx[i]), float(ty[i])
         dtx = (float(tx[i + 1]) - tx0) / n_sub
         dty = (float(ty[i + 1]) - ty0) / n_sub
@@ -155,8 +183,10 @@ def _gondola_2axis(
 
         swing_x[i + 1] = -qx
         swing_y[i + 1] = -qy
+        dx, dy = px - float(tx[i + 1]), py - float(ty[i + 1])
+        energy[i + 1] = qx * qx + qy * qy + w2 * (dx * dx + dy * dy)
 
-    return swing_x, swing_y
+    return swing_x, swing_y, energy
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,8 +194,8 @@ class Ride:
     """Canonical Stage-I Ride + Pulled-Taut 1-D Strip on the cubic B-spline.
 
     Order of operations:
-    1. **Ride the spline** (Rollercoaster + 2-axis Butterworth Gondola) to capture physical
-       speed, felt G-force, and cabin swing/wobble with zero free constants.
+    1. **Ride the spline** (Rollercoaster + 2-axis underdamped Gondola riding at the coaster's
+       energy speed) to capture physical speed, felt G-force, jerk, and cabin swing/wobble.
     2. **Pull the string taut** along normalized arc length ``progress = s / L in [0, 1]``
        to obtain the 1-D **variable stroke width** (``stroke_width`` / ``ruler``, orthogonal
        Total-Least-Squares thickness) and feature segments ``hot``.
@@ -183,6 +213,14 @@ class Ride:
     swing_y: FloatArray
     ruler: FloatArray
     hot: tuple[tuple[float, float], ...]
+    # Ride clock t(s) = integral ds / v_c: how long the coaster has been on the track.
+    clock: FloatArray | None = None
+    # Rates of change of the two felt-acceleration components (training notes section 2):
+    # jerk_tan = d(coaster_tan)/dt, jerk_norm = d(coaster_norm)/dt.
+    jerk_tan: FloatArray | None = None
+    jerk_norm: FloatArray | None = None
+    # Cabin energy |dp/dt|^2 + omega^2 |p - T|^2 of the gondola riding forward.
+    cabin_energy: FloatArray | None = None
 
     @property
     def progress(self) -> FloatArray:
@@ -286,12 +324,22 @@ def ride_path(
     y1 = np.asarray(spl_y.derivative(1)(q_eval), dtype=np.float64)
     x2 = np.asarray(spl_x.derivative(2)(q_eval), dtype=np.float64)
     y2 = np.asarray(spl_y.derivative(2)(q_eval), dtype=np.float64)
+    if spl_x.k >= 3:
+        x3 = np.asarray(spl_x.derivative(3)(q_eval), dtype=np.float64)
+        y3 = np.asarray(spl_y.derivative(3)(q_eval), dtype=np.float64)
+    else:
+        x3 = np.zeros_like(x2)
+        y3 = np.zeros_like(y2)
 
     speed_q = np.maximum(np.hypot(x1, y1), 1e-12)
     tx = x1 / speed_q
     ty = y1 / speed_q
     heading = np.unwrap(np.arctan2(ty, tx))
-    bend = (x1 * y2 - y1 * x2) / (speed_q**3)
+    cross = x1 * y2 - y1 * x2
+    bend = cross / (speed_q**3)
+    # d(bend)/ds, exact from the cubic's third derivative.
+    d_bend_dq = (x1 * y3 - y1 * x3) / speed_q**3 - 3.0 * cross * (x1 * x2 + y1 * y2) / speed_q**5
+    bend_rate = d_bend_dq / speed_q
 
     # Car 1 (top): analytic energy-conserving Rollercoaster (g = 1, v_top = 1).
     y_max = max(float(np.max(yf)), float(np.max(yg)))
@@ -300,8 +348,19 @@ def ride_path(
     coaster_tan = -ty
     coaster_norm = tx + v_c2 * bend
 
-    # Car 2 (bottom): constant-speed 2-axis Butterworth Gondola.
-    swing_x, swing_y = _gondola_2axis(s_eval, tx, ty)
+    # Ride clock: dt = ds / v.
+    inv_v = 1.0 / coaster_speed
+    clock = np.concatenate([[0.0], np.cumsum(0.5 * np.diff(s_eval) * (inv_v[:-1] + inv_v[1:]))])
+
+    # Jerk = rate of change of the felt acceleration, in ride time (d/dt = v d/ds), g = 1.
+    # a_T = -sin(heading)            -> d/ds = -cos(heading) * bend
+    # a_N = cos(heading) + v^2 * bend -> d/ds = -sin*bend - 2*sin*bend + v^2 * bend'
+    #   (dv^2/ds = -2 dy/ds = -2 sin(heading) from energy conservation)
+    jerk_tan = coaster_speed * (-tx * bend)
+    jerk_norm = coaster_speed * (-3.0 * ty * bend + v_c2 * bend_rate)
+
+    # Car 2 (bottom): 2-axis underdamped Gondola riding at the coaster's energy speed.
+    swing_x, swing_y, cabin_energy = _gondola_2axis(s_eval, tx, ty, coaster_speed)
     ruler = np.interp(s_eval, s_mid, prof)
 
     return Ride(
@@ -317,4 +376,8 @@ def ride_path(
         swing_y=swing_y,
         ruler=ruler,
         hot=tuple((a, b) for a, b in s_runs if b > a + 1e-12),
+        clock=clock,
+        jerk_tan=jerk_tan,
+        jerk_norm=jerk_norm,
+        cabin_energy=cabin_energy,
     )
