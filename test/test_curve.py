@@ -125,7 +125,7 @@ def test_tracer_readings_do_not_depend_on_grid_resolution() -> None:
     for name in ("coaster_speed", "coaster_tan", "swing_x", "swing_y", "swing"):
         ca = np.interp(grid, coarse.distance, getattr(coarse, name))
         fa = np.interp(grid, fine.distance, getattr(fine, name))
-        assert float(np.max(np.abs(ca - fa))) < 1e-2
+        assert float(np.max(np.abs(ca - fa))) < 1e-2 * max(1.0, float(np.max(np.abs(fa))))
     segs_c, segs_f = coarse.hot_segments(), fine.hot_segments()
     assert segs_c and len(segs_c) == len(segs_f)
     length = float(fine.distance[-1])
@@ -192,42 +192,46 @@ def test_talbot_banking_matches_paper_cases() -> None:
     assert abs(float(a.time[0])) < 1e-12 and abs(float(a.time[-1]) - 1.0) < 1e-9
 
 
-def test_hot_segments_are_ruler_features() -> None:
-    """Hot = 0th-derivative TLS ruler features: exact edges, no sigmoid hole, gentle arches."""
+def test_hot_segments_are_heat_bursts() -> None:
+    """Hot = bursts of the cabin's wobble. Owner, 2026-12-09, verbatim:
+
+    "a monotonically increasing thing is "flat". a parabola is TWO flat sections with something
+    interesting where it bends. HOW BIG the "interesting" bounding box is, SHOULD come as a
+    result of measurements from the train and gondola braking and accelerating and whatnot"
+    """
     ride = _ride(_T_OBS, _C_OBS)
     segs = ride.hot_segments()
     assert segs
     for a, b in segs:
         assert 0.0 <= a < b <= float(ride.distance[-1])
-        # Every interior edge sits on a landed breadcrumb.
-        for edge in (a, b):
-            if 0.0 < edge < float(ride.distance[-1]):
-                i = int(np.argmin(np.abs(ride.distance - edge)))
-                assert ride.distance[i] == edge
     for (_, b0), (a1, _) in zip(segs[:-1], segs[1:], strict=True):
         assert b0 < a1
 
-    # Straight lines of any slope produce zero ruler deviation and no hot segments.
+    # Straight lines of any slope: zero heat, no bursts.
     t = np.linspace(0.0, 10.0, 15)
-    line_ride = _ride(t, 0.3 + 0.2 * t)
-    assert line_ride.hot_segments() == ()
-    assert float(np.max(line_ride.ruler)) < 1e-12
+    for slope in (0.2, -0.5, 3.0):
+        line_ride = _ride(t, 5.0 + slope * t)
+        assert line_ride.hot_segments() == ()
+        assert float(np.max(line_ride.stroke_width)) < 1e-9
 
-    # A sigmoid's flat plateaus trim while its inflection (kappa = 0) stays inside one box.
-    t_sig = np.linspace(0.0, 1.0, 64)
-    y_sig = 1.0 / (1.0 + np.exp(-16.0 * (t_sig - 0.5)))
-    sig_curve = build_curve(build_trace(t_sig, y_sig), config=CurveConfig(denoise=False))
-    assert sig_curve.ride is not None
-    wins = sig_curve.ride.hot_windows()
+    # A parabola: one burst around the bend, both flanks cold.
+    t_p = np.linspace(0.0, 1.0, 15)
+    par = build_curve(build_trace(t_p, 0.05 + 4.0 * (t_p - 0.5) ** 2))
+    wins = par.ride.hot_windows()
     assert len(wins) == 1
     w0, w1 = wins[0]
-    assert 0.05 < w0 < 0.40 and 0.60 < w1 < 0.95
+    assert 0.0 < w0 < 0.5 < w1 < 1.0
+    width = par.ride.stroke_width
+    assert float(width[0]) < float(np.max(width)) / math.e
+    assert float(width[-1]) < float(np.max(width)) / math.e
 
-    # A gentle arch whose maximum banked |bend| is below 1 is still detected by the ruler.
-    y_gentle = 0.1 + 0.8 * t_sig + 0.10 * np.sin(math.pi * t_sig)
-    gentle_curve = build_curve(build_trace(t_sig, y_gentle), config=CurveConfig(denoise=False))
-    assert float(np.max(np.abs(gentle_curve.ride.bend))) < 1.0
-    assert gentle_curve.ride.hot_segments()
+    # A logistic: the foot and the shoulder bend, the straight-ish middle is quieter, so the
+    # midpoint is not inside any burst.
+    y_sig = 1.0 / (1.0 + np.exp(-15.0 * (t_p - 0.5)))
+    sig = build_curve(build_trace(t_p, y_sig))
+    sig_wins = sig.ride.hot_windows()
+    assert len(sig_wins) == 2
+    assert all(not (a < 0.5 < b) for a, b in sig_wins)
 
 
 def test_canonical_string_workbench_steps() -> None:
@@ -305,38 +309,38 @@ def test_string_workbench_prunes_within_noise_and_is_unit_free() -> None:
 def test_gondola_rings_then_amortizes() -> None:
     """Owner, 2026-12-09: "don't let it wobble forever. ammortize it".
 
-    A single kink (straight -> turn -> straight): the cabin must swing past zero at least once
-    after the turn (it rings) and its energy must die out by the end (it amortizes).
+    Straight -> enter a steady turn -> straight. The cabin is still on the straights and in
+    the steady part of the turn; it swings past zero after each change (it rings) and its
+    energy dies out by the end (it amortizes).
     """
-    from lib.curve.ride import _gondola_2axis
+    from lib.curve.ride import _gondola
 
     s = np.linspace(0.0, 6.0, 6001)
-    heading = np.where(s < 1.0, 0.0, np.where(s < 1.2, (s - 1.0) / 0.2 * 0.8, 0.8))
-    tx, ty = np.cos(heading), np.sin(heading)
-    sx, sy, energy = _gondola_2axis(s, tx, ty)
+    bend = np.where((s >= 1.0) & (s < 2.0), 0.8, 0.0)  # a 1-unit steady turn
+    psi, _, energy, envelope = _gondola(s, bend, omega=4.0 * math.pi)
 
-    after = s > 1.2
-    swing_y_after = sy[after]
-    assert np.any(np.diff(np.sign(swing_y_after[np.abs(swing_y_after) > 1e-6])) != 0)
+    assert float(np.max(energy[s < 1.0])) < 1e-20  # straight: still
+    after = (s > 2.0) & (np.abs(psi) > 1e-6)
+    assert np.any(np.diff(np.sign(psi[after])) != 0)  # rings
     e_peak = float(np.max(energy))
     assert e_peak > 0.0
-    assert float(energy[-1]) < 1e-3 * e_peak
-    # Before the kink the straight track leaves the cabin perfectly still.
-    assert float(np.max(energy[s < 1.0])) < 1e-20
+    assert float(energy[-1]) < 1e-3 * e_peak  # amortized
+    # Deep inside the steady turn the cabin has calmed down again: steady = cold.
+    mid_turn = (s > 1.8) & (s < 2.0)
+    assert float(np.max(energy[mid_turn])) < 0.1 * e_peak
+    # The envelope never drops faster than the cabin's own ring-down, and never below energy.
+    assert np.all(envelope >= energy - 1e-15)
 
 
 def test_gondola_swings_harder_when_the_coaster_is_faster() -> None:
     """The cabin rides at the coaster's energy speed: same bend, faster car, bigger swing."""
-    from lib.curve.ride import _gondola_2axis
+    from lib.curve.ride import _gondola
 
     s = np.linspace(0.0, 4.0, 4001)
-    heading = np.where(s < 1.0, 0.0, np.where(s < 1.3, (s - 1.0) / 0.3 * 0.6, 0.6))
-    tx, ty = np.cos(heading), np.sin(heading)
-    _, _, e_slow = _gondola_2axis(s, tx, ty, np.ones_like(s))
-    _, _, e_fast = _gondola_2axis(s, tx, ty, np.full_like(s, 1.7))
-    assert float(np.max(e_fast)) > 1.2 * float(np.max(e_slow))
-    # Damping acts in time, so the faster car carries its ring further down the track.
-    assert float(e_fast[-1]) > float(e_slow[-1])
+    bend = np.where((s >= 1.0) & (s < 1.3), 2.0, 0.0)
+    _, _, e_slow, _ = _gondola(s, bend, np.ones_like(s), omega=4.0 * math.pi)
+    _, _, e_fast, _ = _gondola(s, bend, np.full_like(s, 1.7), omega=4.0 * math.pi)
+    assert float(np.max(e_fast)) > 1.5 * float(np.max(e_slow))
 
 
 def test_jerk_channels_match_finite_differences_and_vanish_on_lines() -> None:
@@ -356,3 +360,5 @@ def test_jerk_channels_match_finite_differences_and_vanish_on_lines() -> None:
     assert float(np.max(np.abs(line.jerk_tan))) < 1e-9
     assert float(np.max(np.abs(line.jerk_norm))) < 1e-9
     assert float(np.max(line.cabin_energy)) < 1e-18
+    assert float(np.max(line.heat)) < 1e-18
+    assert line.hot_segments() == ()

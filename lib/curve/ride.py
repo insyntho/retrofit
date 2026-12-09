@@ -1,4 +1,4 @@
-"""Minimal physical Tracer on a cubic B-spline: Rollercoaster + 2-axis Gondola + TLS Ruler.
+"""Physical Tracer on a cubic B-spline: Rollercoaster + Gondola, and the heat they feel.
 
 Two independent cars ride the Talbot-banked spline ``(x(q), y(q))`` in parallel with zero free
 constants:
@@ -8,16 +8,19 @@ constants:
   ``coaster_speed = v_c``, ``coaster_tan = -sin(heading)``, and
   ``coaster_norm = cos(heading) + v_c^2 * bend``.
 * **Gondola** (rides at the coaster's energy speed ``v_c``, in ride time ``dt = ds / v_c``):
-  2-axis linear underdamped cabin (logarithmic decrement 1 per cycle, ``zeta ~= 0.157``,
-  natural frequency ``2*pi`` = 1 cycle per arena unit at crest speed) driven by the string
-  tangent ``T(s) = (cos(heading), sin(heading))``. Solving
-  ``p'' + 2*zeta*omega*p' + omega^2*(p - T) = 0`` in time with ``p(0) = T(0), p'(0) = 0`` gives
-  ``swing_x = -p_x'`` and ``swing_y = -p_y'``. The cabin rings after a bend and the ring dies
-  out (owner, 2026-12-09: "don't let it wobble forever. ammortize it").
+  a damped cabin hanging off the car, angle ``psi`` off its rest (perpendicular to the track),
+  ``psi'' + 2 zeta omega psi' + omega^2 psi = -dOmega/dt`` with ``Omega = bend * v_c`` the car's
+  turn rate. Logarithmic decrement 1 per cycle (``zeta ~= 0.157``), natural frequency ``2*pi``
+  (1 cycle per arena unit at crest speed). Only *changes* in turning kick it; then it rings and
+  dies out (owner, 2026-12-09: "don't let it wobble forever. ammortize it"). Ridden forward
+  and backward on the same string so a bend's ring covers both flanks.
+  ``swing_x = psi``, ``swing_y = psi' / omega``; ``swing`` = wobble amplitude.
+* **Heat / stroke width**: heat = cabin wobble energy (forward + backward);
+  ``stroke_width = sqrt(heat)``; ``hot`` = heat bursts sized by the cabin's own decay.
 * **Jerk**: ``jerk_tan = d(coaster_tan)/dt`` and ``jerk_norm = d(coaster_norm)/dt``, exact from
   the cubic's third derivative.
-* **Ruler strip**: 0th-derivative orthogonal Total-Least-Squares deviation above the unit-arena
-  45-degree arch cut.
+* **Ruler**: 0th-derivative orthogonal Total-Least-Squares deviation (kept as a channel; it no
+  longer defines the stroke width or the hot segments).
 """
 
 import math
@@ -37,8 +40,25 @@ _CRUISE = 1.0
 # (Replaces the Butterworth zeta = 1/sqrt(2), which barely rings at all.)
 _CABIN_DECREMENT = 1.0
 _CABIN_DAMPING = _CABIN_DECREMENT / math.sqrt(_CABIN_DECREMENT**2 + 4.0 * math.pi**2)
-# One natural cycle per arena unit at crest speed (v = 1).
+# Fallback natural frequency: one cycle per arena unit at crest speed (v = 1). ``ride_path``
+# overrides it with the string's own resolution (see ``_cabin_omega``).
 _CABIN_OMEGA = 2.0 * math.pi
+
+
+def _cabin_omega(spl_x: BSpline, total_len: float) -> float:
+    """Cabin natural frequency from the string's own resolution, not from a typed-in number.
+
+    A cubic B-spline with ``n`` control points has ``n - 1`` legs in its control polygon; it
+    cannot hold a feature finer than one leg. So the cabin gets one natural cycle per average
+    leg length, ridden at crest speed: ``omega = 2 pi (n - 1) / L``. With decrement 1 per cycle
+    a ring then dies out within about one leg of the string, so flats between features can go
+    quiet. (A cabin slower than the string's features just integrates the turning and never
+    calms down - that was the first gallery's failure.)
+    """
+    n_ctrl = int(np.asarray(spl_x.c).size)
+    if total_len <= 1e-12 or n_ctrl < 2:
+        return _CABIN_OMEGA
+    return 2.0 * math.pi * max(n_ctrl - 1, 1) / total_len
 _CHEBYSHEV_FOOT_DIV = 6.0
 _ARCH_BEND = (math.pi / 4.0) / math.sqrt(2.0)
 _LEGENDRE_P2_DIV = 12.0 * math.sqrt(5.0)
@@ -109,84 +129,157 @@ def ruler_profile_on_grid(
     return prof, cut, w_foot_len
 
 
-def _gondola_2axis(
+def _gondola(
     s: FloatArray,
-    tx: FloatArray,
-    ty: FloatArray,
+    turn_rate_s: FloatArray,
     speed: FloatArray | None = None,
     omega: float = _CABIN_OMEGA,
-) -> tuple[FloatArray, FloatArray, FloatArray]:
-    """Integrate the 2-axis underdamped cabin along arc length ``s`` via RK4.
+) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray]:
+    """The gondola cabin, in the car's frame, ridden in ride time at the coaster's speed.
 
-    The cabin lives in ride time, not arc length: the car moves at ``speed(s)`` (the
-    rollercoaster's energy speed), so ``d/ds = (1 / v) d/dt``. A fast plunge into a bend
-    turns the tangent faster in time and kicks the cabin harder.
+    ``turn_rate_s`` is the track's bend ``kappa(s)``; the car turns at ``Omega = kappa * v``.
+    The cabin hangs at its rest angle (perpendicular to the track: on a frictionless track the
+    felt force is the track's normal force) and ``psi`` is how far it has swung off that rest.
+    Damping acts relative to the car (pivot friction), so:
 
-    Returns ``(swing_x, swing_y, energy)`` where ``swing = -dp/dt`` and
-    ``energy = |dp/dt|^2 + omega^2 |p - T|^2`` (kinetic + spring, per unit mass).
+        psi'' + 2 zeta omega psi' + omega^2 psi = -dOmega/dt
+
+    Steady turning, steady climbing, a straight line of any slope: ``dOmega/dt = 0``, the cabin
+    is still. Only a *change* in how the car turns kicks it, and then it rings and dies out.
+    Written as ``chi = psi' + Omega`` (the cabin's own turn rate) so no third derivative of
+    the string is needed:  ``psi' = chi - Omega``,  ``chi' = -2 zeta omega (chi - Omega) -
+    omega^2 psi``.
+
+    Returns ``(psi, psi_dot / omega, energy, envelope)`` with
+    ``energy = psi_dot^2 + omega^2 psi^2`` (kinetic + restoring, per unit inertia; units
+    1 / ride-time^2, g = 1). ``envelope`` is what you'd *hear*: the energy with instant attack
+    and a release no faster than the cabin's own free ring-down ``exp(-2 zeta omega t)``. "that
+    wobble keeps going until it calms down" - a cabin that was kicked stays loud for its own
+    decay time even if the forcing happens to cancel its swing early (e.g. right at a bend's
+    apex, where the turn rate peaks and stops changing). Same idea as an audio envelope
+    follower whose release is set by the instrument, not by a knob.
     """
     n = s.size
-    swing_x = np.zeros(n, dtype=np.float64)
-    swing_y = np.zeros(n, dtype=np.float64)
+    psi_out = np.zeros(n, dtype=np.float64)
+    rate_out = np.zeros(n, dtype=np.float64)
     energy = np.zeros(n, dtype=np.float64)
+    envelope = np.zeros(n, dtype=np.float64)
     if n < 2 or omega <= 0.0:
-        return swing_x, swing_y, energy
+        return psi_out, rate_out, energy, envelope
     v = np.ones(n, dtype=np.float64) if speed is None else np.asarray(speed, dtype=np.float64)
+    big_omega = np.asarray(turn_rate_s, dtype=np.float64) * v
 
     w2 = omega * omega
     two_zw = 2.0 * _CABIN_DAMPING * omega
-    px, qx = float(tx[0]), 0.0
-    py, qy = float(ty[0]), 0.0
+    psi, chi = 0.0, float(big_omega[0])  # at rest relative to the car at the start
+
+    def f(ps: float, ch: float, om: float) -> tuple[float, float]:
+        rel = ch - om
+        return rel, -two_zw * rel - w2 * ps
 
     for i in range(n - 1):
         ds_tot = float(s[i + 1] - s[i])
-        v0, v1 = float(v[i]), float(v[i + 1])
         if ds_tot <= 0.0:
-            swing_x[i + 1] = -qx
-            swing_y[i + 1] = -qy
-            energy[i + 1] = energy[i]
+            psi_out[i + 1], rate_out[i + 1], energy[i + 1] = psi_out[i], rate_out[i], energy[i]
+            envelope[i + 1] = envelope[i]
             continue
-        # Integrate in ride time: dt = ds / v over this step (trapezoid in 1/v).
-        dt_tot = 0.5 * ds_tot * (1.0 / v0 + 1.0 / v1)
+        # Ride time for this step: dt = ds / v (trapezoid in 1 / v).
+        dt_tot = 0.5 * ds_tot * (1.0 / float(v[i]) + 1.0 / float(v[i + 1]))
         n_sub = max(1, int(math.ceil(omega * dt_tot / 0.1)))
         h = dt_tot / n_sub
-        tx0, ty0 = float(tx[i]), float(ty[i])
-        dtx = (float(tx[i + 1]) - tx0) / n_sub
-        dty = (float(ty[i + 1]) - ty0) / n_sub
-
+        o0 = float(big_omega[i])
+        do = (float(big_omega[i + 1]) - o0) / n_sub
         for j in range(n_sub):
-            u0x, umx, u1x = tx0 + j * dtx, tx0 + (j + 0.5) * dtx, tx0 + (j + 1.0) * dtx
-            u0y, umy, u1y = ty0 + j * dty, ty0 + (j + 0.5) * dty, ty0 + (j + 1.0) * dty
+            oa, om_, ob = o0 + j * do, o0 + (j + 0.5) * do, o0 + (j + 1.0) * do
+            k1p, k1c = f(psi, chi, oa)
+            k2p, k2c = f(psi + 0.5 * h * k1p, chi + 0.5 * h * k1c, om_)
+            k3p, k3c = f(psi + 0.5 * h * k2p, chi + 0.5 * h * k2c, om_)
+            k4p, k4c = f(psi + h * k3p, chi + h * k3c, ob)
+            psi += (h / 6.0) * (k1p + 2.0 * k2p + 2.0 * k3p + k4p)
+            chi += (h / 6.0) * (k1c + 2.0 * k2c + 2.0 * k3c + k4c)
+        psi_dot = chi - float(big_omega[i + 1])
+        psi_out[i + 1] = psi
+        rate_out[i + 1] = psi_dot / omega
+        energy[i + 1] = psi_dot * psi_dot + w2 * psi * psi
+        envelope[i + 1] = max(energy[i + 1], envelope[i] * math.exp(-two_zw * dt_tot))
 
-            k1_px, k1_qx = qx, -two_zw * qx - w2 * (px - u0x)
-            k1_py, k1_qy = qy, -two_zw * qy - w2 * (py - u0y)
+    return psi_out, rate_out, energy, envelope
 
-            px2, qx2 = px + 0.5 * h * k1_px, qx + 0.5 * h * k1_qx
-            py2, qy2 = py + 0.5 * h * k1_py, qy + 0.5 * h * k1_qy
-            k2_px, k2_qx = qx2, -two_zw * qx2 - w2 * (px2 - umx)
-            k2_py, k2_qy = qy2, -two_zw * qy2 - w2 * (py2 - umy)
 
-            px3, qx3 = px + 0.5 * h * k2_px, qx + 0.5 * h * k2_qx
-            py3, qy3 = py + 0.5 * h * k2_py, qy + 0.5 * h * k2_qy
-            k3_px, k3_qx = qx3, -two_zw * qx3 - w2 * (px3 - umx)
-            k3_py, k3_qy = qy3, -two_zw * qy3 - w2 * (py3 - umy)
+_E = math.e
 
-            px4, qx4 = px + h * k3_px, qx + h * k3_qx
-            py4, qy4 = py + h * k3_py, qy + h * k3_qy
-            k4_px, k4_qx = qx4, -two_zw * qx4 - w2 * (px4 - u1x)
-            k4_py, k4_qy = qy4, -two_zw * qy4 - w2 * (py4 - u1y)
 
-            px += (h / 6.0) * (k1_px + 2.0 * k2_px + 2.0 * k3_px + k4_px)
-            qx += (h / 6.0) * (k1_qx + 2.0 * k2_qx + 2.0 * k3_qx + k4_qx)
-            py += (h / 6.0) * (k1_py + 2.0 * k2_py + 2.0 * k3_py + k4_py)
-            qy += (h / 6.0) * (k1_qy + 2.0 * k2_qy + 2.0 * k3_qy + k4_qy)
+def heat_bursts(
+    s: FloatArray, width: FloatArray, omega: float = _CABIN_OMEGA
+) -> tuple[tuple[float, float], ...]:
+    """Where the stroke is thick: one interval per heat burst, sized by the cabin's own decay.
 
-        swing_x[i + 1] = -qx
-        swing_y[i + 1] = -qy
-        dx, dy = px - float(tx[i + 1]), py - float(ty[i + 1])
-        energy[i + 1] = qx * qx + qy * qy + w2 * (dx * dx + dy * dy)
+    No threshold is typed in. The only scale is the cabin's decrement: its swing amplitude
+    falls by a factor ``e`` per ring (``_CABIN_DECREMENT = 1``). So
 
-    return swing_x, swing_y, energy
+    * a burst is a peak of the stroke width that stands at least ``e`` times above the
+      valley that separates it from its higher neighbour (it rings above what's around it;
+      smaller bumps merge into their neighbour, like topological persistence);
+    * the burst extends from its peak outward until the width has decayed by ``e`` (one
+      ring of the cabin) or until it reaches the valley to the next burst, whichever is
+      first. So the box size comes from how long the cars keep feeling it.
+
+    A width that is zero to float64 resolution everywhere (a straight line) has no bursts.
+    """
+    w = np.asarray(width, dtype=np.float64)
+    n = w.size
+    if n < 3:
+        return ()
+    w_max = float(np.max(w))
+    floor = math.sqrt(float(np.finfo(np.float64).eps)) * omega
+    if w_max <= floor:
+        return ()
+
+    # Local maxima (plateau-safe: take the first index of a flat top), endpoints included.
+    up = np.concatenate([[True], w[1:] > w[:-1]])
+    down = np.concatenate([w[:-1] >= w[1:], [True]])
+    peaks = [int(i) for i in np.flatnonzero(up & down)]
+    if not peaks:
+        peaks = [int(np.argmax(w))]
+
+    def valley(a: int, b: int) -> int:
+        return a + int(np.argmin(w[a : b + 1]))
+
+    # Persistence-style merge: drop the weakest peak whose rise above its key valley is < e.
+    while len(peaks) > 1:
+        worst, worst_ratio = -1, math.inf
+        for k, p in enumerate(peaks):
+            vals = []
+            if k > 0:
+                vals.append(w[valley(peaks[k - 1], p)])
+            if k < len(peaks) - 1:
+                vals.append(w[valley(p, peaks[k + 1])])
+            key = max(max(vals), floor)
+            ratio = w[p] / key
+            if ratio < worst_ratio:
+                worst, worst_ratio = k, ratio
+        if worst_ratio >= _E:
+            break
+        # Merge: the dropped peak's basin joins its higher neighbour.
+        peaks.pop(worst)
+
+    out: list[tuple[float, float]] = []
+    for k, p in enumerate(peaks):
+        lo_lim = valley(peaks[k - 1], p) if k > 0 else 0
+        hi_lim = valley(p, peaks[k + 1]) if k < len(peaks) - 1 else n - 1
+        if w[p] <= floor:
+            continue
+        cut = w[p] / _E
+        i = p
+        while i > lo_lim and w[i - 1] >= cut:
+            i -= 1
+        j = p
+        while j < hi_lim and w[j + 1] >= cut:
+            j += 1
+        a, b = float(s[i]), float(s[j])
+        if b > a:
+            out.append((a, b))
+    return tuple(out)
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,8 +312,11 @@ class Ride:
     # jerk_tan = d(coaster_tan)/dt, jerk_norm = d(coaster_norm)/dt.
     jerk_tan: FloatArray | None = None
     jerk_norm: FloatArray | None = None
-    # Cabin energy |dp/dt|^2 + omega^2 |p - T|^2 of the gondola riding forward.
+    # Cabin energy |dp/dt|^2 + omega^2 |p - T|^2 of the gondola riding forward / backward.
     cabin_energy: FloatArray | None = None
+    cabin_energy_back: FloatArray | None = None
+    # Heat: how much the ride is *changing* here. Stroke width = sqrt(heat).
+    heat: FloatArray | None = None
 
     @property
     def progress(self) -> FloatArray:
@@ -232,8 +328,15 @@ class Ride:
 
     @property
     def stroke_width(self) -> FloatArray:
-        """Variable felt-tip stroke width on the pulled-taut string (orthogonal TLS thickness)."""
-        return self.ruler
+        """Stroke width on the pulled-taut string = the heat, as an amplitude (sqrt(heat)).
+
+        Owner, 2026-12-09: "we have no "heat", we have our geometry variables, acceleration,
+        whatnot - that's our "heat", and the stroke widths are basically the "heatmap". they
+        refer to the same thing."
+        """
+        if self.heat is None:
+            return self.ruler
+        return np.sqrt(self.heat)
 
     @property
     def swing(self) -> FloatArray:
@@ -241,7 +344,7 @@ class Ride:
         return np.hypot(self.swing_x, self.swing_y)
 
     def hot_segments(self) -> tuple[tuple[float, float], ...]:
-        """Arc-length intervals where the stroke width exceeds the unit-arena 45-deg arch cut."""
+        """Arc-length intervals of the heat bursts (see ``heat_bursts``)."""
         return self.hot
 
     def hot_windows(self) -> tuple[tuple[float, float], ...]:
@@ -360,7 +463,28 @@ def ride_path(
     jerk_norm = coaster_speed * (-3.0 * ty * bend + v_c2 * bend_rate)
 
     # Car 2 (bottom): 2-axis underdamped Gondola riding at the coaster's energy speed.
-    swing_x, swing_y, cabin_energy = _gondola_2axis(s_eval, tx, ty, coaster_speed)
+    # swing_x = cabin angle off its rest, swing_y = its angular rate / omega (phase plane).
+    omega = _cabin_omega(spl_x, total_len)
+    swing_x, swing_y, cabin_energy, env_fwd = _gondola(s_eval, bend, coaster_speed, omega)
+    # Same gondola, same string, driven the other way. Not a second path: one string, ridden
+    # in both directions, so a bend's ring shows up on both of its flanks (the original pitch's
+    # "run forward + backward", and "each feature keeps its flanks"). Reversing the direction
+    # flips the sign of the bend.
+    _, _, back_rev, env_back_rev = _gondola(
+        total_len - s_eval[::-1], -bend[::-1], coaster_speed[::-1], omega
+    )
+    cabin_energy_back = back_rev[::-1].copy()
+    env_back = env_back_rev[::-1].copy()
+
+    # Heat = how hard the ride is *changing*: the cabin's wobble loudness, ridden both ways.
+    # The cabin only moves when the turn rate changes, then rings and dies out, so a steady
+    # climb, a steady bend or a straight line are cold and a bend lights up with its flanks.
+    # The jerk channels are kept as Ride channels for the learned reader, but not summed in:
+    # jerk_norm carries d(bend)/ds, which on a cubic spline jumps at every knot (knot = pin
+    # position, i.e. the dots leaking back in); the cabin integrates the same information
+    # smoothly. Units: 1 / ride-time^2, g = 1.
+    heat = env_fwd + env_back
+    hot_s = heat_bursts(s_eval, np.sqrt(heat), omega)
     ruler = np.interp(s_eval, s_mid, prof)
 
     return Ride(
@@ -375,9 +499,11 @@ def ride_path(
         swing_x=swing_x,
         swing_y=swing_y,
         ruler=ruler,
-        hot=tuple((a, b) for a, b in s_runs if b > a + 1e-12),
+        hot=hot_s,
         clock=clock,
         jerk_tan=jerk_tan,
         jerk_norm=jerk_norm,
         cabin_energy=cabin_energy,
+        cabin_energy_back=cabin_energy_back,
+        heat=heat,
     )

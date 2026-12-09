@@ -10,8 +10,8 @@ import math
 import numpy as np
 
 from lib.curve.builder import Curve, build_curve
-from lib.curve.taut import TautString, as_taut
 from lib.curve.geometry import compute_phase_lens, compute_signature
+from lib.curve.taut import TautString, as_taut
 from lib.types import TraceData
 
 N_SAMPLES = 64

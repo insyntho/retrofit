@@ -6,6 +6,77 @@ Newest entry first.
 
 ---
 
+## 2026-12-09: Stage I rebuilt around the ride (Phases 0-2 of `plan_fable.md`)
+
+**Owner, verbatim (2026-12-09):**
+
+> once you have the string, ignore the dots and whatever. you only have the wavy bendy path
+>
+> the rollercoaster and gondola are supposed to "drive" on the string as if it were rigid train tracks
+
+> gondola is like. if a gondola, which is a carriage+string+cabin does funky stuff, the cabin wobbles. that wobble keeps going until it calms down. basically think of it like a spectrogram for a bird singing. quiet is quiet. then it starts big just at a turn.
+
+> the idealized sway, WHEN I EXPLAINED IT, was, and i quote myself "don't let it wobble forever. ammortize it"
+
+> we have no "heat", we have our geometry variables, acceleration, whatnot - that's our "heat", and the stroke widths are basically the "heatmap". they refer to the same thing.
+
+> the stroke width is a consequence of the signal. their density/amplitude whatever is what creates thicker strokes. flat areas are boring - cold - hence flat. it's akin to denoising a music track. quiet areas are silent. then sound is sound. only that our "baseline" may be "wavy" itself. the code should track "changes" almost. a monotonically increasing thing is "flat". a parabola is TWO flat sections with something interesting where it bends. HOW BIG the "interesting" bounding box is, SHOULD come as a result of measurements from the train and gondola braking and accelerating and whatnot, if designed right!
+
+**Owner on the rune signature (2026-12-09), settling the plan's open question 1:** the rune is
+`Rune(y, x, m, osc)`; sign `s` stays dead; no preset runes; the chart is just the `(y, x)` pair.
+
+### Phase 0: the dots are dead, structurally
+- `lib/curve/taut.py`: `TautString` holds the string's geometry, its control polygon and the ride.
+  It has no trace, noise, residual, gap, corridor or pin-count field (`DOT_DERIVED_NAMES`).
+  `read_string_shape` and `extract_curve_features` take one (a `Curve` is cut down on entry).
+- The interim Stage-I family ranking no longer uses a dot-derived sigma or pin count: BIC with the
+  variance profiled out, `n` = the string's own control points in the window. It is still the
+  8-family least-squares verdict the plan wants gone; it stays only until the learned reader
+  (Phase 3) replaces it.
+- MoE inputs lost `obs_gap`, `obs_resid`, noise and pin count (12 -> 10 channels, 14 -> 12
+  context). Existing checkpoints are incompatible and must be retrained.
+- `test_stage1_cannot_reach_the_dots` poisons every dot-derived `Curve` field and checks the
+  Stage-I answer and features are bit-identical.
+
+### Phase 1: the gondola rings, then amortizes
+- Cabin model, car frame: `psi'' + 2 zeta omega psi' + omega^2 psi = -dOmega/dt`, `Omega = bend * v`.
+  Steady turning or steady climbing does not move it; only a *change* in turning kicks it.
+- Damping: logarithmic decrement 1 per cycle (`zeta = 1/sqrt(1+4 pi^2) ~ 0.157`), replacing
+  Butterworth 0.707, which barely rings. This is the one choice of unit in the design: "amplitude
+  drops by e per ring". Flagged to Edy.
+- Rides in ride time at the coaster's energy speed (training notes 5.1), so a fast plunge swings
+  harder. Struck the "idealized sway only" line in `training_design_notes.md` and quoted Edy.
+- New channels: `clock`, `jerk_tan`, `jerk_norm` (exact from the cubic's third derivative),
+  `cabin_energy`.
+
+### Phase 2: heat -> stroke width
+- Heat = the cabin's wobble loudness, ridden forward **and** backward on the same string (one
+  string, not a second path), so a bend's ring covers both flanks: the original pitch's "run
+  forward + backward" and "each feature keeps its flanks". Loudness = energy with instant attack
+  and release at the cabin's own ring-down rate (an envelope follower whose release is the
+  instrument's, not a knob). `stroke_width = sqrt(heat)`. The TLS ruler is now just a channel.
+- Cabin frequency comes from the string's own resolution: one cycle per control-polygon leg
+  (`omega = 2 pi (n_ctrl - 1) / L`). First gallery pass used one cycle per arena unit and the
+  cabin never calmed down in a ride, so every curve was uniformly hot.
+- `jerk_norm` is not summed into heat: it carries `d(bend)/ds`, which on a cubic spline jumps at
+  every knot (= pin positions, the dots leaking back). The cabin integrates the same thing smoothly.
+- Hot bursts (`heat_bursts`): peaks that stand `e` above the valley to their higher neighbour
+  (persistence merge), extended outward until the width falls by `e` (one cabin ring) or hits the
+  valley. No typed threshold; the only unit is the cabin's decrement.
+- Gallery: `uv run python -m eval.strip_gallery --out gallery/ [--noise 0.03]`.
+
+**What the gallery shows (15 pins).** Lines of any slope: zero heat, no bursts. Parabola: one
+burst around the vertex, both flanks thin. Logistic: two bursts (foot, shoulder), cold at the
+inflection. Exponential decay: one burst at the knee, the long tail goes cold. Pulse: one burst at
+the peak, cold tail. Sine: the troughs burn hotter than the crests because the coaster is fastest at
+the bottom (energy speed), which is the physics, not a bug.
+
+**Open (asked of Edy).** Logistic / sharp decay on the strip: the physics says 2 and 1 bursts, not
+"flat". Kept that pending an answer. Alpha/beta blocks are not built; the heat strip is the
+candidate replacement (Edy: "the heatmap is the closest thing and probably better?").
+
+---
+
 ## 2026-12-09: Predictive equivalence is the metric
 
 **Owner, verbatim (2026-12-09):**
