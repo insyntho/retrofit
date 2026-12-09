@@ -6,6 +6,36 @@ Newest entry first.
 
 ---
 
+## 2026-12-09: Full ODEBench audit - 7/63 in catalog, the rest M-open
+
+**Context.** ODEBench (`GPBench/ODEBench`, pinned `4cab636`) is 63 ODE systems (23 x 1-D,
+28 x 2-D, 10 x 3-D, 2 x 4-D) with parameter sets and two initial conditions. We mapped every
+equation to our 8-Object catalog.
+
+**Coverage.** Only **7 of 63 (11%)** are strictly inside the catalog, all 1-D:
+id 1 and 9 = Exponential (affine), id 3/6/12 = Logistic, id 20/22 = Hill. The other 56 are
+outside: 16 of the 23 1-D systems (Gompertz, Allee, Budworm, Landau, pendulum, exponential
+growth, `x' = -x^3`, ...) and every system of dimension >= 2 (oscillators, Lotka-Volterra,
+SIR/SEIR, Lorenz/Rossler, Van der Pol, Brusselator, ...). Our Objects are single-species
+mechanisms; the catalog has no general coupled-system Object.
+
+**Run (`eval/modal_odebench.py`, Modal, LSODA exactly as ODEBench, 6 and 11 pins, 2.5%
+noise, every constant set x initial condition x species).** 468 curves, 0 integration errors.
+- In-catalog (14 trajectories per pin count): Stage I top-1 7/14 at 6 pins and 5/14 at 11;
+  the confidence set contains the right family 12/14 at 6 pins but only 7/14 at 11. Stage II
+  top-1 8/14 at both. More pins made Stage I *more* confident and less correct - a calibration
+  problem to fix, not a data problem.
+- M-open: the reader abstains (`underdetermined`) on 29/64 1-D, 162/224 2-D, 98/120 3-D and
+  22/32 4-D curves. Stage II median NRMSE: 0.013 (1-D), 0.128 (2-D), 0.178 (3-D), 0.021 (4-D).
+  So on coupled/oscillatory systems it says "I don't know" most of the time, and when it does
+  fit, the 8-Object catalog approximates 2-D/3-D trajectories only to 13-18% - the honest
+  limit of a single-species mechanism library.
+
+**Takeaway.** ODEBench is a useful M-open stress test, not an in-catalog benchmark. Its
+in-catalog slice is tiny, and the 11-pin overconfidence is a concrete Stage-I bug to chase.
+
+---
+
 ## 2026-12-09: Canonical Stage-I workbench and strict two-stage separation
 
 **Context.** PR #2 (`strict-two-stage`) had already split `stage1_read_shape` (shape only) from
