@@ -151,7 +151,8 @@ def _render_family(
             ax.legend(fontsize=7, ncol=2, loc="upper right")
 
         ax = axes[r, 2]
-        half = 0.5 * w_plot / w_ref
+        # Hairline minimum so the quiet stretches stay visible (display only, heat untouched).
+        half = np.maximum(0.5 * w_plot / w_ref, 0.006)
         ax.fill_between(prog, -half, half, color="black", lw=0)
         for a, b in ride.hot_segments():
             ax.axvspan(a / L, b / L, color="#ff7f0e", alpha=0.25, lw=0)
