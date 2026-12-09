@@ -334,3 +334,11 @@ Edy, verbatim: "give me a few graphs / let me draw my own boxes ish / just don't
 - Open: interpolating cubic rings near very sharp steps (r=40 centred at 0.5 overshoots by 0.005 and makes two ~28 deg ripple bends). Shape-preserving C2 string is the fix to look at.
 - Comparison sheets: /mnt/project-files/gallery/box-rules/.
 - Bends now touch (meet at the inflection, no flat sliver) when the straight gap is under half the smaller box. Calibrated on Edy's labels: sine flanks (gap/box ~0.9) drawn flat, damped-wave tail (0.44-0.49) drawn as touching circles with "OVERLAPS?". Sine on a ramp: each wiggle's crest+trough touch, the climbs between stay flat.
+
+### 2026-12-09 (late): Phase 3 rune reader, first run
+
+- `src/reader/`: rune-gen data (eval.human_battery grammar, exact dots, 15% mixed compositions), 12 channels on the string's arc-length grid (10 Stage-I + time + bend), dilated 1D CNN, factorized heads y/x/m/osc + mixed + per-position "interesting".
+- 60k train / 6k val, 12 epochs on CPU (~7 min). Held-out synthetic: y 0.98, x 0.99, m 0.93, osc 1.00, all four right 0.91; mixed-vs-rune 0.96. y confusion mostly plain<->log.
+- On the labeller app's 50 curves (browser generator, Ioan's set): y 0.93, x 1.00, m 0.89, osc 1.00, joint 0.84 (44 runes); mixed-vs-rune 0.94.
+- Interesting head vs Ioan (time-weighted agreement): bend rule 0.73, model trained on the rule 0.74, + 5-fold fine-tune on Ioan's labels 0.80 (held-out folds).
+- Pipeline sheet: eval/pipeline_gallery.py. Gentle long decays still get long boxes and a swelling heat tail.
