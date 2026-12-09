@@ -117,20 +117,23 @@ def stage1_read_shape(
     Completely self-contained and independent of Stage-II ODE parameter optimization.
     """
     curve_obj = build_curve(trace)
-    shape = read_string_shape(curve_obj)
+    # From here on Stage I sees only the string. The Curve (with its dot overlay) is returned
+    # for display and as Stage II's starting hint, never read by the shape reader.
+    string = curve_obj.taut
+    shape = read_string_shape(string)
     box_predictions: list[BoxPrediction] = []
     ranked_names: list[str] = list(shape.ranked_objects)
 
     if moe is not None:
         from src.model.features import extract_curve_features
 
-        curve_ch, ctx = extract_curve_features(curve_obj)
+        curve_ch, ctx = extract_curve_features(string)
         ranked_global = moe.predict_ranked(curve_ch, ctx)
         ranked_names = [name for name, _ in ranked_global]
 
-        windows = curve_obj.ride.hot_windows() or ((0.0, 1.0),)
+        windows = string.ride.hot_windows() or ((0.0, 1.0),)
         for idx, (w0, w1) in enumerate(windows):
-            w_curve, w_ctx = extract_curve_features(curve_obj, tau_start=w0, tau_end=w1)
+            w_curve, w_ctx = extract_curve_features(string, tau_start=w0, tau_end=w1)
             pred = moe.predict_verdict(w_curve, w_ctx)
             box_predictions.append(
                 BoxPrediction(

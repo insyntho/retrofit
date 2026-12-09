@@ -6,6 +6,108 @@ Newest entry first.
 
 ---
 
+## 2026-12-09: Stage I rebuilt around the ride (Phases 0-2 of `plan_fable.md`)
+
+**Owner, verbatim (2026-12-09):**
+
+> once you have the string, ignore the dots and whatever. you only have the wavy bendy path
+>
+> the rollercoaster and gondola are supposed to "drive" on the string as if it were rigid train tracks
+
+> gondola is like. if a gondola, which is a carriage+string+cabin does funky stuff, the cabin wobbles. that wobble keeps going until it calms down. basically think of it like a spectrogram for a bird singing. quiet is quiet. then it starts big just at a turn.
+
+> the idealized sway, WHEN I EXPLAINED IT, was, and i quote myself "don't let it wobble forever. ammortize it"
+
+> we have no "heat", we have our geometry variables, acceleration, whatnot - that's our "heat", and the stroke widths are basically the "heatmap". they refer to the same thing.
+
+> the stroke width is a consequence of the signal. their density/amplitude whatever is what creates thicker strokes. flat areas are boring - cold - hence flat. it's akin to denoising a music track. quiet areas are silent. then sound is sound. only that our "baseline" may be "wavy" itself. the code should track "changes" almost. a monotonically increasing thing is "flat". a parabola is TWO flat sections with something interesting where it bends. HOW BIG the "interesting" bounding box is, SHOULD come as a result of measurements from the train and gondola braking and accelerating and whatnot, if designed right!
+
+**Owner on the rune signature (2026-12-09), settling the plan's open question 1:** the rune is
+`Rune(y, x, m, osc)`; sign `s` stays dead; no preset runes; the chart is just the `(y, x)` pair.
+
+### Phase 0: the dots are dead, structurally
+- `lib/curve/taut.py`: `TautString` holds the string's geometry, its control polygon and the ride.
+  It has no trace, noise, residual, gap, corridor or pin-count field (`DOT_DERIVED_NAMES`).
+  `read_string_shape` and `extract_curve_features` take one (a `Curve` is cut down on entry).
+- The interim Stage-I family ranking no longer uses a dot-derived sigma or pin count: BIC with the
+  variance profiled out, `n` = the string's own control points in the window. It is still the
+  8-family least-squares verdict the plan wants gone; it stays only until the learned reader
+  (Phase 3) replaces it.
+- MoE inputs lost `obs_gap`, `obs_resid`, noise and pin count (12 -> 10 channels, 14 -> 12
+  context). Existing checkpoints are incompatible and must be retrained.
+- `test_stage1_cannot_reach_the_dots` poisons every dot-derived `Curve` field and checks the
+  Stage-I answer and features are bit-identical.
+
+### Phase 1: the gondola rings, then amortizes
+- Cabin model, car frame: `psi'' + 2 zeta omega psi' + omega^2 psi = -dOmega/dt`, `Omega = bend * v`.
+  Steady turning or steady climbing does not move it; only a *change* in turning kicks it.
+- Damping: logarithmic decrement 1 per cycle (`zeta = 1/sqrt(1+4 pi^2) ~ 0.157`), replacing
+  Butterworth 0.707, which barely rings. This is the one choice of unit in the design: "amplitude
+  drops by e per ring". Flagged to Edy.
+- Rides in ride time at the coaster's energy speed (training notes 5.1), so a fast plunge swings
+  harder. Struck the "idealized sway only" line in `training_design_notes.md` and quoted Edy.
+- New channels: `clock`, `jerk_tan`, `jerk_norm` (exact from the cubic's third derivative),
+  `cabin_energy`.
+
+### Phase 2: heat -> stroke width
+- Heat = the cabin's wobble loudness, ridden forward **and** backward on the same string (one
+  string, not a second path), so a bend's ring covers both flanks: the original pitch's "run
+  forward + backward" and "each feature keeps its flanks". Loudness = energy with instant attack
+  and release at the cabin's own ring-down rate (an envelope follower whose release is the
+  instrument's, not a knob). `stroke_width = sqrt(heat)`. The TLS ruler is now just a channel.
+- Cabin frequency comes from the string's own resolution: one cycle per control-polygon leg
+  (`omega = 2 pi (n_ctrl - 1) / L`). First gallery pass used one cycle per arena unit and the
+  cabin never calmed down in a ride, so every curve was uniformly hot.
+- `jerk_norm` is not summed into heat: it carries `d(bend)/ds`, which on a cubic spline jumps at
+  every knot (= pin positions, the dots leaking back). The cabin integrates the same thing smoothly.
+- Hot bursts (`heat_bursts`): peaks that stand `e` above the valley to their higher neighbour
+  (persistence merge), extended outward until the width falls by `e` (one cabin ring) or hits the
+  valley. No typed threshold; the only unit is the cabin's decrement.
+- Gallery: `uv run python -m eval.strip_gallery --out gallery/ [--noise 0.03]`.
+
+**What the gallery shows (15 pins).** Lines of any slope: zero heat, no bursts. Parabola: one
+burst around the vertex, both flanks thin. Logistic: two bursts (foot, shoulder), cold at the
+inflection. Exponential decay: one burst at the knee, the long tail goes cold. Pulse: one burst at
+the peak, cold tail. Sine: the troughs burn hotter than the crests because the coaster is fastest at
+the bottom (energy speed), which is the physics, not a bug.
+
+### Follow-up same day: smoothing the strip (one bend = one swell)
+
+**Owner, verbatim (2026-12-09), on the parabola sheet:**
+
+> the taut strip is kinda weird. though it may be right! i half expected them to be... smoother? because if it's jittery like that it tells me the thing goes "MORE DATA" "oh it's ok" "MORE DATA" "nah it's fine" lol
+> because IN MY HEAD it's "one curve... the thickness should be smooth increasing then decreasing? no?"
+
+> if this was similar to anything i think
+> was the FUCKING effort diagrams in materials resistance I ALWAYS HATED
+
+- Cause: cabin period = one control-polygon leg, so every knot (= a pin) kicked it. Dots poking
+  through, like supports putting kinks in a moment diagram.
+- Fix 1: heat = cabin energy (both directions) smoothed zero-phase in ride time at the cabin's own
+  energy decay rate `2 zeta omega`. Replaces the release-only envelope. No new knob.
+- Fix 2 (from the pin-count check, 8/15/25 pins of the same curve): leg-based timing made the strip
+  depend on how many dots you had. The cabin is now timed off the shape: `omega = 2 pi max|bend|`
+  (one cycle per tightest bend radius). 15 and 25 pins now give near-identical strips; 8 pins
+  differ because the string itself is less resolved.
+- Cost: gentle curves get a slower cabin, so their strips are uniformly warm instead of having
+  sharp cold flanks (gentle exp, r = 15 logistic reads as one burst). Sharp features (k = 20 decay,
+  r = 40 logistic) give clean swells with cold sides. Shown to Edy.
+- tried and dropped: cabin period = one cubic basis support (4 legs). Smooth, but nothing ever
+  went cold.
+
+- Boxes (owner's gallery comments: "isn't this missing a heat in the middle?", "same here. there
+  are more peaks. this is damped wave", "this honestly looks kinda like an artifact"): the local
+  "peak e x above its valley" rule swallowed real bumps next to bigger ones and boxed whispers next to
+  silence. Replaced by one Otsu split of log stroke width over the whole strip (loud vs quiet for
+  *this* curve), and loud stretches separated by less than one cabin period are merged into one
+  burst (a damped wave or "www" is one feature).
+
+**Open (asked of Edy).** Logistic / sharp decay on the strip: the physics says 2 and 1 bursts, not
+"flat". Kept that pending an answer. Alpha/beta blocks are not built; the heat strip is the
+candidate replacement (Edy: "the heatmap is the closest thing and probably better?").
+
+---
+
 ## 2026-12-09: Predictive equivalence is the metric
 
 **Owner, verbatim (2026-12-09):**
@@ -199,3 +301,36 @@ A deep web-research pass was run; the full report is at
 1. Trim the registry and training config to the conference set; check downstream.
 2. Run the separability matrix over the three nuclei and their modifiers.
 3. Rename the classes (aliases preserved) once names are chosen.
+
+### 2026-12-09 (later): the string goes THROUGH the dots
+
+Edy, verbatim: "no that's the thing y'all keep saying "on noisy data" is NOT a thing we assume the dots are "perfect" and that there is no noise. that is one assumption we make. it always has to follow the same thing raw points -> connect with 1D straight lines -> smoothing and whatever so please, in the graphs, also draw me the "dreptele" which connect the dots so we can SEE the process work."
+
+And on the sine crest: "am i stupid{ red is what i would EXPECT it to be? if anything from the straight lines it would be skewed to the left not the right"
+
+- Cause of the skew: chord-length knots on the control-point B-spline (crest at 0.1765 vs truth 0.1667). Uniform knots: 0.1705. Interpolating C2 not-a-knot cubic through the pins: 0.1665.
+- `round_corners` is now that interpolating cubic (x linear in time). `build_string(denoise=...)` is ignored; RDP prunes only exactly collinear pins.
+- Gallery left panel draws the dreptele (orange) between pins and string.
+- Known residual: the interpolating cubic overshoots a hair on very sharp monotone steps (exp k=20, logistic r=40, hill n=6). Heat gallery v4 shows no fake bursts from it. Akima is the drop-in if that ever matters.
+- Open: Otsu always splits two classes, so a gentle curve with ~1.3x width contrast (logistic r=8) still gets a "burst" on the faster (lower) bend. Physics-correct asymmetry, but contrast is mild.
+
+### 2026-12-09 (evening): heat is causal
+
+Edy on `03_logistic.png`, verbatim: "now this is a problem. this is logistic. but. look at the graph. it's basically an S curve almost like a digital pulse.  but the taut strip starts THICK as fuck? that shouldn't happen, because "how" would it happen? the rollercoaster starts normal, right? and the curve is only later? i guess this is because of my analogy of "the [car] knows the road so it knows how to brake"... but the car needs visibility. the car is only allowed to see like, dunno, 100 meters in front, right? just like when ur driving. u can't brake too early because why would you break, you wanna go fast (like just below the speed limit)!!! does that make sense? kinda? like why is it already fat?"
+
+- Cause (measured, logistic r=15 at s/L=0.03): forward cabin energy 0.07, backward cabin 9.1. The backward ride reached the start still ringing from the foot bend, and the zero-phase blur smeared heat backwards too.
+- Fix: cabin ridden forward only, heat = causal one-pole follower at the cabin's ring-down rate. Start of every string is now cold; heat starts at a bend and rings on after it.
+- Consequence: strips are asymmetric (ring trails the bend), so a parabola's outgoing flank stays warm. Test now only requires the incoming flank cold.
+- Tried and parked: a braking driver (min-time speed profile, grip and brakes at 1 g, lookahead = its own braking distance) + fore/aft cabin pitch. Start is cold, but the pitch drowns the swing and bang-bang braking makes hard-edged, fragmented strips. Sheets in /mnt/project-files/gallery/experiment-braking-driver/.
+
+### 2026-12-09 (night): boxes = bends, read off Edy's own drawings
+
+Edy, verbatim: "give me a few graphs / let me draw my own boxes ish / just don't make them very vague", then on the fills: "at the start, red is "flat" and blue is "interesting" ... green for overlap or look a fancy detail".
+
+- Edy's "flat" = STRAIGHT at any slope (steep sine flanks, steep rise/fall of the composite all labelled FLAT). Interesting = where the car turns.
+- On every clearly drawn bend, Edy's box held 89-98% (median ~0.92) of that bend's turning (integral |bend| ds). Turns Edy filled red were <= 19 deg, kept ones >= 25 deg.
+- `bend_boxes`: split the string at inflections, drop bends turning < pi/8, box = middle 90% of the turn. Replaces Otsu-on-heat bursts (`heat_bursts` removed). Heat strip unchanged.
+- S-curves: code gives two bends; Edy filled the whole S ("i can either see this as two components, or a single S"). Two levels: bends (geometry) and units built from bends (the learned rune reader's job).
+- Open: interpolating cubic rings near very sharp steps (r=40 centred at 0.5 overshoots by 0.005 and makes two ~28 deg ripple bends). Shape-preserving C2 string is the fix to look at.
+- Comparison sheets: /mnt/project-files/gallery/box-rules/.
+- Bends now touch (meet at the inflection, no flat sliver) when the straight gap is under half the smaller box. Calibrated on Edy's labels: sine flanks (gap/box ~0.9) drawn flat, damped-wave tail (0.44-0.49) drawn as touching circles with "OVERLAPS?". Sine on a ramp: each wiggle's crest+trough touch, the climbs between stay flat.

@@ -105,14 +105,16 @@ def test_all_frontier_runes_positive_and_all_negative_reasons() -> None:
         box0 = pos.truth.ideal_boxes[0]
         assert box0.rune == rune
         assert 0.0 <= box0.time_start < box0.time_end <= 1.0
-        assert pos.curve.ceiling_violation <= max(1e-6, 0.25 * pos.curve.noise)
+        # The string goes through the dots and may overshoot between them (owner, 2026-12-09),
+        # so there is no ceiling to check any more.
+        assert np.isfinite(pos.curve.ceiling_violation)
 
         for reason in InvalidReason:
             neg = gen.sample_negative(rng, reason=reason)
             assert neg.rune is None
             assert neg.valid is False
             assert neg.invalid_reason is reason
-            assert neg.curve.ceiling_violation <= max(1e-6, 0.25 * neg.curve.noise)
+            assert np.isfinite(neg.curve.ceiling_violation)
             if reason is InvalidReason.BAD_BOX:
                 assert neg.target_box.iou_1d(neg.truth.ideal_boxes[0]) < 0.45
 
@@ -139,7 +141,7 @@ def test_all_sampling_styles_and_truth_metrics() -> None:
 
     rep = evaluate_pipeline_on_truth(samples)
     assert rep["monotonic-rate"] == 1.0
-    assert rep["ceiling-pass-rate"] == 1.0
+    assert 0.0 <= rep["ceiling-pass-rate"] <= 1.0  # overshoot is allowed now
     _assert_kebab_keys(rep)
 
 

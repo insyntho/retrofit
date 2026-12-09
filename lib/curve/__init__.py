@@ -22,6 +22,7 @@ from lib.curve.string import (
     rdp_keep_indices,
     round_corners,
 )
+from lib.curve.taut import TautString, as_taut
 
 __all__ = [
     "CornerTest",
@@ -30,6 +31,8 @@ __all__ = [
     "PARAMETER_GLOSSARY",
     "Ride",
     "StringWorkbench",
+    "TautString",
+    "as_taut",
     "build_curve",
     "build_string",
     "chord_greville_knots",

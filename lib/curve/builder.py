@@ -27,6 +27,7 @@ from lib.curve.geometry import (
 from lib.curve.pen import check_flank_ceiling
 from lib.curve.ride import Ride, ride_path
 from lib.curve.string import build_string
+from lib.curve.taut import TautString
 from lib.types import FloatArray, TraceData
 
 PARAMETER_GLOSSARY: dict[str, str] = {
@@ -54,20 +55,16 @@ PARAMETER_GLOSSARY: dict[str, str] = {
     "coaster-norm": (
         "Top view (roller coaster): felt G-force cos(heading) + coaster_speed^2 * bend."
     ),
-    "swing": (
-        "Bottom view (gondola): 2-axis Butterworth cabin deflection hypot(swing-x, swing-y)."
-    ),
-    "swing-x": (
-        "Bottom view (gondola): horizontal cabin deflection driven at unit speed by tangent."
-    ),
-    "swing-y": (
-        "Bottom view (gondola): vertical cabin deflection driven at unit speed by tangent."
-    ),
+    "swing": "Bottom view (gondola): cabin wobble amplitude hypot(swing-x, swing-y).",
+    "swing-x": "Bottom view (gondola): cabin angle off its rest (perpendicular to the track).",
+    "swing-y": "Bottom view (gondola): cabin angular rate / omega (phase-plane partner).",
+    "jerk-tan": "Rate of change of the coaster's along-track acceleration, in ride time.",
+    "jerk-norm": "Rate of change of the coaster's felt G-force, in ride time.",
+    "heat": "Cabin wobble loudness, ridden forward only (causal): how hard the ride is changing.",
     "polyline": "Step 2: straight-line linkage through the raw normalized dots (tau, u).",
-    "ruler": "Step 5 (pulled-taut string): 0th-derivative orthogonal Total-Least-Squares "
-    "straight-ruler deviation (variable felt-tip stroke width) along s and the feature segments "
-    "where it exceeds the unit-arena 45-degree arch cut.",
-    "stroke-width": "Alias for ruler: variable felt-tip stroke width along the pulled-taut string.",
+    "ruler": "0th-derivative orthogonal Total-Least-Squares straight-ruler deviation along s "
+    "(kept as a channel; no longer the stroke width).",
+    "stroke-width": "sqrt(heat) along the pulled-taut string: the heatmap, drawn as ink.",
     "phase": "Phase portrait trajectory (height, slope) eliminating explicit time.",
     "phase-area": "Signed loop area enclosed in phase space (zero for 1-state autonomous ODEs).",
     "log-curve": "Log-space trajectory (time, ln(height)) straightening exponentials.",
@@ -100,6 +97,7 @@ class Curve:
     ceiling_violation: float
     banking: float
     control_count: int
+    control_time: FloatArray
     dropped_count: int
     rounding_error: float
 
@@ -140,6 +138,11 @@ class Curve:
     max_gap: float
     corridor_low: FloatArray
     corridor_high: FloatArray
+
+    @property
+    def taut(self) -> "TautString":
+        """The Stage-I view: the string and its ride only. The dots stay behind."""
+        return TautString.from_curve(self)
 
     @property
     def taut_progress(self) -> FloatArray:
@@ -239,6 +242,7 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
         ceiling_violation=float(ceiling_viol),
         banking=banking,
         control_count=int(tau_ctrl.size),
+        control_time=np.asarray(tau_ctrl, dtype=np.float64),
         dropped_count=int(string.dropped_count),
         rounding_error=float(string.rounding_error),
         length=length,
