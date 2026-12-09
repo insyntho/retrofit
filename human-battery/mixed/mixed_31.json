@@ -1,0 +1,95 @@
+{
+ "id": "mixed_31",
+ "blind_no": 282,
+ "object": "mixed",
+ "rune": null,
+ "formula": "y = sum_i weight_i * normalize01(component_i(t))",
+ "params": {
+  "kind": "sum",
+  "components": [
+   {
+    "object": "log-plain-m2",
+    "weight": 0.741509,
+    "rune_params": {
+     "x": "plain",
+     "base": {
+      "k1": 1.252172,
+      "k2": 6.04174,
+      "a_fast": 0.442373,
+      "kind": "bi-exponential (same sign)"
+     }
+    },
+    "formula": "y = a*exp(-k2*u) + (1-a)*exp(-k1*u); u = t"
+   },
+   {
+    "object": "plain-log-m1",
+    "weight": 0.884322,
+    "rune_params": {
+     "x": "log",
+     "t0": 0.100034,
+     "base": {
+      "slope_sign": -1.0
+     }
+    },
+    "formula": "y = s*u; u = log(1 + t/t0) / log(1 + 1/t0)"
+   }
+  ]
+ },
+ "n_pins": 25,
+ "pin_layout": "uniform",
+ "pins_t": [
+  0.0,
+  0.041667,
+  0.083333,
+  0.125,
+  0.166667,
+  0.208333,
+  0.25,
+  0.291667,
+  0.333333,
+  0.375,
+  0.416667,
+  0.458333,
+  0.5,
+  0.541667,
+  0.583333,
+  0.625,
+  0.666667,
+  0.708333,
+  0.75,
+  0.791667,
+  0.833333,
+  0.875,
+  0.916667,
+  0.958333,
+  1.0
+ ],
+ "pins_y": [
+  1.0,
+  0.860994,
+  0.753197,
+  0.666103,
+  0.593874,
+  0.532801,
+  0.480343,
+  0.434673,
+  0.394438,
+  0.358615,
+  0.326418,
+  0.297233,
+  0.270577,
+  0.246069,
+  0.223401,
+  0.202325,
+  0.182639,
+  0.164176,
+  0.146799,
+  0.130393,
+  0.114862,
+  0.100122,
+  0.086105,
+  0.072748,
+  0.06
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

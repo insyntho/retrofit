@@ -1,0 +1,47 @@
+{
+ "id": "plain-plain-m2-osc_07",
+ "blind_no": 422,
+ "object": "plain-plain-m2-osc",
+ "rune": {
+  "y": "plain",
+  "x": "plain",
+  "m": 2,
+  "osc": true
+ },
+ "formula": "y = s*(u - v)^2 + range(base) * amp * 1 * sin(2*pi*cycles*u + phase); u = t",
+ "params": {
+  "x": "plain",
+  "base": {
+   "vertex_u": 0.313327,
+   "sign": -1.0
+  },
+  "osc": {
+   "cycles_in_u": 1.49722,
+   "phase": 2.27292,
+   "amp": 0.262746
+  }
+ },
+ "n_pins": 8,
+ "pin_layout": "uniform",
+ "pins_t": [
+  0.0,
+  0.142857,
+  0.285714,
+  0.428571,
+  0.571429,
+  0.714286,
+  0.857143,
+  1.0
+ ],
+ "pins_y": [
+  0.91201,
+  0.787918,
+  0.734891,
+  0.90138,
+  1.0,
+  0.753008,
+  0.322828,
+  0.06028
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

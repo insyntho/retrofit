@@ -1,0 +1,53 @@
+{
+ "id": "logit-log-m1_16",
+ "blind_no": 167,
+ "object": "logit-log-m1",
+ "rune": {
+  "y": "logit",
+  "x": "log",
+  "m": 1,
+  "osc": false
+ },
+ "formula": "y = sigmoid(r*(u - mid)); u = log(1 + t/t0) / log(1 + 1/t0)",
+ "params": {
+  "x": "log",
+  "t0": 0.155975,
+  "base": {
+   "r": -26.392698,
+   "mid": 0.416487
+  }
+ },
+ "n_pins": 13,
+ "pin_layout": "jittered",
+ "pins_t": [
+  0.0,
+  0.110788,
+  0.192151,
+  0.256476,
+  0.335535,
+  0.411501,
+  0.473555,
+  0.577666,
+  0.677075,
+  0.748041,
+  0.833562,
+  0.895109,
+  1.0
+ ],
+ "pins_y": [
+  1.0,
+  0.981742,
+  0.625745,
+  0.190964,
+  0.074854,
+  0.062266,
+  0.060578,
+  0.060077,
+  0.060014,
+  0.060005,
+  0.060001,
+  0.06,
+  0.06
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

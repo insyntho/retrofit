@@ -1,0 +1,67 @@
+{
+ "id": "logit-plain-m2-osc_19",
+ "blind_no": 338,
+ "object": "logit-plain-m2-osc",
+ "rune": {
+  "y": "logit",
+  "x": "plain",
+  "m": 2,
+  "osc": true
+ },
+ "formula": "y = sigmoid(r1*(u-mid1)) + a2*sigmoid(r2*(u-mid2)) + range(base) * amp * sigmoid(r_env*(u-mid_env)) * sin(2*pi*cycles*u + phase); u = t",
+ "params": {
+  "x": "plain",
+  "base": {
+   "r1": 27.920939,
+   "mid1": 0.418429,
+   "r2": 20.441005,
+   "mid2": 0.77004,
+   "a2": 0.969344,
+   "kind": "two-step (same sign)"
+  },
+  "osc": {
+   "cycles_in_u": 1.826637,
+   "phase": 0.643937,
+   "amp": 0.465822,
+   "r_env": 13.267912,
+   "mid_env": 0.490809
+  }
+ },
+ "n_pins": 15,
+ "pin_layout": "jittered",
+ "pins_t": [
+  0.0,
+  0.079921,
+  0.142957,
+  0.218889,
+  0.306862,
+  0.339289,
+  0.429967,
+  0.485575,
+  0.583824,
+  0.643392,
+  0.715547,
+  0.76377,
+  0.833841,
+  0.919318,
+  1.0
+ ],
+ "pins_y": [
+  0.070574,
+  0.072153,
+  0.073775,
+  0.071889,
+  0.06019,
+  0.066559,
+  0.269243,
+  0.490356,
+  0.884279,
+  1.0,
+  0.923453,
+  0.803337,
+  0.630406,
+  0.586673,
+  0.853692
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

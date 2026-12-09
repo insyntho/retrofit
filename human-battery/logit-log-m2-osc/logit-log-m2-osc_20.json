@@ -1,0 +1,56 @@
+{
+ "id": "logit-log-m2-osc_20",
+ "blind_no": 434,
+ "object": "logit-log-m2-osc",
+ "rune": {
+  "y": "logit",
+  "x": "log",
+  "m": 2,
+  "osc": true
+ },
+ "formula": "y = sigmoid(r1*(u-mid1)) + a2*sigmoid(r2*(u-mid2)) + range(base) * amp * sigmoid(r_env*(u-mid_env)) * sin(2*pi*cycles*u + phase); u = log(1 + t/t0) / log(1 + 1/t0)",
+ "params": {
+  "x": "log",
+  "t0": 0.337385,
+  "base": {
+   "r1": 10.385296,
+   "mid1": 0.215094,
+   "r2": 26.451905,
+   "mid2": 0.511378,
+   "a2": -0.826932,
+   "kind": "rise-then-fall (opposite)"
+  },
+  "osc": {
+   "cycles_in_u": 1.048359,
+   "phase": 5.708066,
+   "amp": 0.670945,
+   "r_env": 24.576238,
+   "mid_env": 0.581123
+  }
+ },
+ "n_pins": 9,
+ "pin_layout": "uniform",
+ "pins_t": [
+  0.0,
+  0.125,
+  0.25,
+  0.375,
+  0.5,
+  0.625,
+  0.75,
+  0.875,
+  1.0
+ ],
+ "pins_y": [
+  0.398471,
+  0.755082,
+  1.0,
+  0.654731,
+  0.258813,
+  0.077499,
+  0.078395,
+  0.189745,
+  0.352937
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

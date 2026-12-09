@@ -1,0 +1,50 @@
+{
+ "id": "logit-plain-m1_13",
+ "blind_no": 44,
+ "object": "logit-plain-m1",
+ "rune": {
+  "y": "logit",
+  "x": "plain",
+  "m": 1,
+  "osc": false
+ },
+ "formula": "y = sigmoid(r*(u - mid)); u = t",
+ "params": {
+  "x": "plain",
+  "base": {
+   "r": -12.282159,
+   "mid": 0.538691
+  }
+ },
+ "n_pins": 12,
+ "pin_layout": "jittered",
+ "pins_t": [
+  0.0,
+  0.109571,
+  0.186672,
+  0.297533,
+  0.339735,
+  0.462227,
+  0.52406,
+  0.653711,
+  0.756063,
+  0.79954,
+  0.937169,
+  1.0
+ ],
+ "pins_y": [
+  1.0,
+  0.996432,
+  0.988909,
+  0.954815,
+  0.925788,
+  0.73578,
+  0.571318,
+  0.241687,
+  0.117926,
+  0.093599,
+  0.063763,
+  0.06
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

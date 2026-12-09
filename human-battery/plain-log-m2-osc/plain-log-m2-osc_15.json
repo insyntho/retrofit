@@ -1,0 +1,66 @@
+{
+ "id": "plain-log-m2-osc_15",
+ "blind_no": 187,
+ "object": "plain-log-m2-osc",
+ "rune": {
+  "y": "plain",
+  "x": "log",
+  "m": 2,
+  "osc": true
+ },
+ "formula": "y = s*(u - v)^2 + range(base) * amp * 1 * sin(2*pi*cycles*u + phase); u = log(1 + t/t0) / log(1 + 1/t0)",
+ "params": {
+  "x": "log",
+  "t0": 0.072874,
+  "base": {
+   "vertex_u": 0.178555,
+   "sign": 1.0
+  },
+  "osc": {
+   "cycles_in_u": 1.02223,
+   "phase": 3.587731,
+   "amp": 0.522877
+  }
+ },
+ "n_pins": 17,
+ "pin_layout": "uniform",
+ "pins_t": [
+  0.0,
+  0.0625,
+  0.125,
+  0.1875,
+  0.25,
+  0.3125,
+  0.375,
+  0.4375,
+  0.5,
+  0.5625,
+  0.625,
+  0.6875,
+  0.75,
+  0.8125,
+  0.875,
+  0.9375,
+  1.0
+ ],
+ "pins_y": [
+  0.283553,
+  0.083761,
+  0.331588,
+  0.597756,
+  0.791242,
+  0.911021,
+  0.974566,
+  0.999566,
+  1.0,
+  0.98602,
+  0.964701,
+  0.940834,
+  0.917579,
+  0.896945,
+  0.880143,
+  0.867836,
+  0.860309
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

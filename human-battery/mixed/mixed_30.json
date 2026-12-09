@@ -1,0 +1,106 @@
+{
+ "id": "mixed_30",
+ "blind_no": 183,
+ "object": "mixed",
+ "rune": null,
+ "formula": "y = sum_i weight_i * normalize01(component_i(t))",
+ "params": {
+  "kind": "sum",
+  "components": [
+   {
+    "object": "logit-log-m2",
+    "weight": -0.672973,
+    "rune_params": {
+     "x": "log",
+     "t0": 0.012419,
+     "base": {
+      "r1": 9.151563,
+      "mid1": 0.252233,
+      "r2": 24.715709,
+      "mid2": 0.813139,
+      "a2": 0.797523,
+      "kind": "two-step (same sign)"
+     }
+    },
+    "formula": "y = sigmoid(r1*(u-mid1)) + a2*sigmoid(r2*(u-mid2)); u = log(1 + t/t0) / log(1 + 1/t0)"
+   },
+   {
+    "object": "log-log-m2-osc",
+    "weight": -0.694337,
+    "rune_params": {
+     "x": "log",
+     "t0": 0.475939,
+     "base": {
+      "k1": 1.821295,
+      "k2": 12.354317,
+      "kind": "pulse (opposite signs)"
+     },
+     "osc": {
+      "cycles_in_u": 2.572785,
+      "phase": 3.514619,
+      "amp": 0.714325,
+      "lam": 2.376837
+     }
+    },
+    "formula": "y = exp(-k1*u) - exp(-k2*u) + range(base) * amp * exp(-lam*u) (normalized) * sin(2*pi*cycles*u + phase); u = log(1 + t/t0) / log(1 + 1/t0)"
+   }
+  ]
+ },
+ "n_pins": 25,
+ "pin_layout": "jittered",
+ "pins_t": [
+  0.0,
+  0.054884,
+  0.078308,
+  0.111329,
+  0.154791,
+  0.209816,
+  0.260725,
+  0.291347,
+  0.335327,
+  0.383174,
+  0.426406,
+  0.454883,
+  0.508264,
+  0.548491,
+  0.573108,
+  0.618249,
+  0.672188,
+  0.705482,
+  0.754009,
+  0.778065,
+  0.836261,
+  0.889301,
+  0.923025,
+  0.955229,
+  1.0
+ ],
+ "pins_y": [
+  1.0,
+  0.519827,
+  0.35492,
+  0.165007,
+  0.060503,
+  0.147108,
+  0.284325,
+  0.333779,
+  0.338671,
+  0.276988,
+  0.201774,
+  0.159033,
+  0.112897,
+  0.108672,
+  0.115903,
+  0.139816,
+  0.171302,
+  0.186145,
+  0.19781,
+  0.199227,
+  0.193598,
+  0.182722,
+  0.175767,
+  0.170391,
+  0.166176
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

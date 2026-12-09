@@ -1,0 +1,46 @@
+{
+ "id": "log-log-m1_08",
+ "blind_no": 23,
+ "object": "log-log-m1",
+ "rune": {
+  "y": "log",
+  "x": "log",
+  "m": 1,
+  "osc": false
+ },
+ "formula": "y = exp(k*u); u = log(1 + t/t0) / log(1 + 1/t0)",
+ "params": {
+  "x": "log",
+  "t0": 0.021143,
+  "base": {
+   "k": 2.868392
+  }
+ },
+ "n_pins": 10,
+ "pin_layout": "jittered",
+ "pins_t": [
+  0.0,
+  0.141665,
+  0.192129,
+  0.31654,
+  0.442367,
+  0.58221,
+  0.682264,
+  0.812009,
+  0.877973,
+  1.0
+ ],
+ "pins_y": [
+  0.06,
+  0.259622,
+  0.316268,
+  0.442943,
+  0.558994,
+  0.678659,
+  0.759825,
+  0.860739,
+  0.910453,
+  1.0
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

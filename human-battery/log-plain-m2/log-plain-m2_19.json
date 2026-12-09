@@ -1,0 +1,54 @@
+{
+ "id": "log-plain-m2_19",
+ "blind_no": 52,
+ "object": "log-plain-m2",
+ "rune": {
+  "y": "log",
+  "x": "plain",
+  "m": 2,
+  "osc": false
+ },
+ "formula": "y = a*exp(-k2*u) + (1-a)*exp(-k1*u); u = t",
+ "params": {
+  "x": "plain",
+  "base": {
+   "k1": 1.079793,
+   "k2": 7.979632,
+   "a_fast": 0.570821,
+   "kind": "bi-exponential (same sign)"
+  }
+ },
+ "n_pins": 13,
+ "pin_layout": "uniform",
+ "pins_t": [
+  0.0,
+  0.083333,
+  0.166667,
+  0.25,
+  0.333333,
+  0.416667,
+  0.5,
+  0.583333,
+  0.666667,
+  0.75,
+  0.833333,
+  0.916667,
+  1.0
+ ],
+ "pins_y": [
+  1.0,
+  0.654186,
+  0.460091,
+  0.345422,
+  0.272879,
+  0.223168,
+  0.186267,
+  0.156929,
+  0.132373,
+  0.11109,
+  0.092236,
+  0.075311,
+  0.06
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

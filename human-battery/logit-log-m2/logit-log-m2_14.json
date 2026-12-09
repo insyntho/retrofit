@@ -1,0 +1,57 @@
+{
+ "id": "logit-log-m2_14",
+ "blind_no": 152,
+ "object": "logit-log-m2",
+ "rune": {
+  "y": "logit",
+  "x": "log",
+  "m": 2,
+  "osc": false
+ },
+ "formula": "y = sigmoid(r1*(u-mid1)) + a2*sigmoid(r2*(u-mid2)); u = log(1 + t/t0) / log(1 + 1/t0)",
+ "params": {
+  "x": "log",
+  "t0": 0.033756,
+  "base": {
+   "r1": 9.147199,
+   "mid1": 0.354505,
+   "r2": 17.80881,
+   "mid2": 0.790873,
+   "a2": -0.964084,
+   "kind": "rise-then-fall (opposite)"
+  }
+ },
+ "n_pins": 13,
+ "pin_layout": "uniform",
+ "pins_t": [
+  0.0,
+  0.083333,
+  0.166667,
+  0.25,
+  0.333333,
+  0.416667,
+  0.5,
+  0.583333,
+  0.666667,
+  0.75,
+  0.833333,
+  0.916667,
+  1.0
+ ],
+ "pins_y": [
+  0.06002,
+  0.601632,
+  0.930079,
+  1.0,
+  0.921408,
+  0.729268,
+  0.505306,
+  0.328943,
+  0.216952,
+  0.15188,
+  0.114765,
+  0.093311,
+  0.080589
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

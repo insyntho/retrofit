@@ -1,0 +1,52 @@
+{
+ "id": "log-plain-m2-osc_12",
+ "blind_no": 94,
+ "object": "log-plain-m2-osc",
+ "rune": {
+  "y": "log",
+  "x": "plain",
+  "m": 2,
+  "osc": true
+ },
+ "formula": "y = a*exp(-k2*u) + (1-a)*exp(-k1*u) + range(base) * amp * exp(-lam*u) (normalized) * sin(2*pi*cycles*u + phase); u = t",
+ "params": {
+  "x": "plain",
+  "base": {
+   "k1": 2.410421,
+   "k2": 9.182204,
+   "a_fast": 0.392289,
+   "kind": "bi-exponential (same sign)"
+  },
+  "osc": {
+   "cycles_in_u": 1.217362,
+   "phase": 2.965466,
+   "amp": 0.843972,
+   "lam": -1.871758
+  }
+ },
+ "n_pins": 9,
+ "pin_layout": "uniform",
+ "pins_t": [
+  0.0,
+  0.125,
+  0.25,
+  0.375,
+  0.5,
+  0.625,
+  0.75,
+  0.875,
+  1.0
+ ],
+ "pins_y": [
+  1.0,
+  0.69365,
+  0.536098,
+  0.520814,
+  0.623702,
+  0.728952,
+  0.674682,
+  0.397896,
+  0.06
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

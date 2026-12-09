@@ -1,0 +1,46 @@
+{
+ "id": "plain-plain-m2_01",
+ "blind_no": 53,
+ "object": "plain-plain-m2",
+ "rune": {
+  "y": "plain",
+  "x": "plain",
+  "m": 2,
+  "osc": false
+ },
+ "formula": "y = s*(u - v)^2; u = t",
+ "params": {
+  "x": "plain",
+  "base": {
+   "vertex_u": 0.171305,
+   "sign": 1.0
+  }
+ },
+ "n_pins": 10,
+ "pin_layout": "jittered",
+ "pins_t": [
+  0.0,
+  0.105146,
+  0.237484,
+  0.323883,
+  0.418581,
+  0.551646,
+  0.695573,
+  0.804908,
+  0.91686,
+  1.0
+ ],
+ "pins_y": [
+  0.100168,
+  0.065991,
+  0.065995,
+  0.091866,
+  0.143696,
+  0.258009,
+  0.436223,
+  0.609507,
+  0.820847,
+  1.0
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

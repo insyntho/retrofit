@@ -1,0 +1,119 @@
+{
+ "id": "mixed_21",
+ "blind_no": 382,
+ "object": "mixed",
+ "rune": null,
+ "formula": "piecewise: each piece = its rune's curve, affinely mapped to [start, start+delta] on [t0, t1]",
+ "params": {
+  "kind": "sequence",
+  "pieces": [
+   {
+    "t0": 0.0,
+    "t1": 0.363766,
+    "object": "plain-plain-m2",
+    "rune_params": {
+     "x": "plain",
+     "base": {
+      "vertex_u": 0.561737,
+      "sign": -1.0
+     }
+    },
+    "formula": "y = s*(u - v)^2; u = t",
+    "start": 0.812558,
+    "delta": 0.825381
+   },
+   {
+    "t0": 0.363766,
+    "t1": 0.583791,
+    "object": "logit-plain-m1-osc",
+    "rune_params": {
+     "x": "plain",
+     "base": {
+      "r": 10.494482,
+      "mid": 0.743336
+     },
+     "osc": {
+      "cycles_in_u": 1.02979,
+      "phase": 6.071938,
+      "amp": 0.382961,
+      "r_env": -16.974358,
+      "mid_env": 0.574261
+     }
+    },
+    "formula": "y = sigmoid(r*(u - mid)) + range(base) * amp * sigmoid(r_env*(u-mid_env)) * sin(2*pi*cycles*u + phase); u = t",
+    "start": 1.63794,
+    "delta": 0.902031
+   },
+   {
+    "t0": 0.583791,
+    "t1": 0.776933,
+    "object": "plain-plain-m1",
+    "rune_params": {
+     "x": "plain",
+     "base": {
+      "slope_sign": 1.0
+     }
+    },
+    "formula": "y = s*u; u = t",
+    "start": 2.539971,
+    "delta": 0.834792
+   },
+   {
+    "t0": 0.776933,
+    "t1": 1.0,
+    "object": "hold",
+    "start": 3.374763,
+    "delta": 0.0
+   }
+  ]
+ },
+ "n_pins": 21,
+ "pin_layout": "uniform",
+ "pins_t": [
+  0.0,
+  0.05,
+  0.1,
+  0.15,
+  0.2,
+  0.25,
+  0.3,
+  0.35,
+  0.4,
+  0.45,
+  0.5,
+  0.55,
+  0.6,
+  0.65,
+  0.7,
+  0.75,
+  0.8,
+  0.85,
+  0.9,
+  0.95,
+  1.0
+ ],
+ "pins_y": [
+  0.06,
+  0.392376,
+  0.632085,
+  0.779129,
+  0.833506,
+  0.795218,
+  0.664263,
+  0.440642,
+  0.476409,
+  0.477082,
+  0.434493,
+  0.630663,
+  0.719441,
+  0.798725,
+  0.878009,
+  0.957293,
+  1.0,
+  1.0,
+  1.0,
+  1.0,
+  1.0
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

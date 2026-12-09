@@ -1,0 +1,94 @@
+{
+ "id": "mixed_06",
+ "blind_no": 267,
+ "object": "mixed",
+ "rune": null,
+ "formula": "y = sum_i weight_i * normalize01(component_i(t))",
+ "params": {
+  "kind": "sum",
+  "components": [
+   {
+    "object": "plain-plain-m2",
+    "weight": 0.401127,
+    "rune_params": {
+     "x": "plain",
+     "base": {
+      "vertex_u": 0.24873,
+      "sign": -1.0
+     }
+    },
+    "formula": "y = s*(u - v)^2; u = t"
+   },
+   {
+    "object": "plain-plain-m2-osc",
+    "weight": 0.44691,
+    "rune_params": {
+     "x": "plain",
+     "base": {
+      "vertex_u": 0.826226,
+      "sign": -1.0
+     },
+     "osc": {
+      "cycles_in_u": 3.216625,
+      "phase": 0.729616,
+      "amp": 0.589623
+     }
+    },
+    "formula": "y = s*(u - v)^2 + range(base) * amp * 1 * sin(2*pi*cycles*u + phase); u = t"
+   }
+  ]
+ },
+ "n_pins": 23,
+ "pin_layout": "jittered",
+ "pins_t": [
+  0.0,
+  0.057872,
+  0.094708,
+  0.140331,
+  0.191801,
+  0.219411,
+  0.283892,
+  0.308731,
+  0.352453,
+  0.409934,
+  0.449594,
+  0.4981,
+  0.558294,
+  0.600181,
+  0.62718,
+  0.679768,
+  0.714555,
+  0.767636,
+  0.832051,
+  0.87144,
+  0.896647,
+  0.948373,
+  1.0
+ ],
+ "pins_y": [
+  0.454584,
+  0.654865,
+  0.568058,
+  0.35367,
+  0.234405,
+  0.295267,
+  0.698573,
+  0.859511,
+  1.0,
+  0.826128,
+  0.580879,
+  0.384506,
+  0.507731,
+  0.742513,
+  0.867217,
+  0.882444,
+  0.704543,
+  0.307905,
+  0.060053,
+  0.140151,
+  0.245629,
+  0.40929,
+  0.286047
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

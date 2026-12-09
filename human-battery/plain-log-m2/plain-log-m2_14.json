@@ -1,0 +1,49 @@
+{
+ "id": "plain-log-m2_14",
+ "blind_no": 84,
+ "object": "plain-log-m2",
+ "rune": {
+  "y": "plain",
+  "x": "log",
+  "m": 2,
+  "osc": false
+ },
+ "formula": "y = s*(u - v)^2; u = log(1 + t/t0) / log(1 + 1/t0)",
+ "params": {
+  "x": "log",
+  "t0": 0.103765,
+  "base": {
+   "vertex_u": 0.656343,
+   "sign": -1.0
+  }
+ },
+ "n_pins": 11,
+ "pin_layout": "jittered",
+ "pins_t": [
+  0.0,
+  0.124083,
+  0.192345,
+  0.319968,
+  0.36621,
+  0.48088,
+  0.614914,
+  0.666245,
+  0.82852,
+  0.899894,
+  1.0
+ ],
+ "pins_y": [
+  0.06004,
+  0.771912,
+  0.901753,
+  0.99247,
+  1.0,
+  0.988422,
+  0.943231,
+  0.920707,
+  0.838829,
+  0.79961,
+  0.742792
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

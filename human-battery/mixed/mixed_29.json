@@ -1,0 +1,91 @@
+{
+ "id": "mixed_29",
+ "blind_no": 24,
+ "object": "mixed",
+ "rune": null,
+ "formula": "y = sum_i weight_i * normalize01(component_i(t))",
+ "params": {
+  "kind": "sum",
+  "components": [
+   {
+    "object": "logit-log-m1-osc",
+    "weight": 0.762228,
+    "rune_params": {
+     "x": "log",
+     "t0": 0.085431,
+     "base": {
+      "r": 24.287545,
+      "mid": 0.71428
+     },
+     "osc": {
+      "cycles_in_u": 1.024192,
+      "phase": 0.069097,
+      "amp": 0.309992,
+      "r_env": 16.403609,
+      "mid_env": 0.407779
+     }
+    },
+    "formula": "y = sigmoid(r*(u - mid)) + range(base) * amp * sigmoid(r_env*(u-mid_env)) * sin(2*pi*cycles*u + phase); u = log(1 + t/t0) / log(1 + 1/t0)"
+   },
+   {
+    "object": "plain-log-m1",
+    "weight": 0.537494,
+    "rune_params": {
+     "x": "log",
+     "t0": 0.095721,
+     "base": {
+      "slope_sign": 1.0
+     }
+    },
+    "formula": "y = s*u; u = log(1 + t/t0) / log(1 + 1/t0)"
+   }
+  ]
+ },
+ "n_pins": 20,
+ "pin_layout": "uniform",
+ "pins_t": [
+  0.0,
+  0.052632,
+  0.105263,
+  0.157895,
+  0.210526,
+  0.263158,
+  0.315789,
+  0.368421,
+  0.421053,
+  0.473684,
+  0.526316,
+  0.578947,
+  0.631579,
+  0.684211,
+  0.736842,
+  0.789474,
+  0.842105,
+  0.894737,
+  0.947368,
+  1.0
+ ],
+ "pins_y": [
+  0.06,
+  0.139269,
+  0.21128,
+  0.259972,
+  0.253426,
+  0.232165,
+  0.236847,
+  0.292848,
+  0.404165,
+  0.532479,
+  0.635942,
+  0.708657,
+  0.76193,
+  0.805236,
+  0.843471,
+  0.878747,
+  0.911872,
+  0.943101,
+  0.972482,
+  1.0
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

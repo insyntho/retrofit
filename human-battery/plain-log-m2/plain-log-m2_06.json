@@ -1,0 +1,47 @@
+{
+ "id": "plain-log-m2_06",
+ "blind_no": 230,
+ "object": "plain-log-m2",
+ "rune": {
+  "y": "plain",
+  "x": "log",
+  "m": 2,
+  "osc": false
+ },
+ "formula": "y = s*(u - v)^2; u = log(1 + t/t0) / log(1 + 1/t0)",
+ "params": {
+  "x": "log",
+  "t0": 0.077389,
+  "base": {
+   "vertex_u": 0.661171,
+   "sign": 1.0
+  }
+ },
+ "n_pins": 10,
+ "pin_layout": "uniform",
+ "pins_t": [
+  0.0,
+  0.111111,
+  0.222222,
+  0.333333,
+  0.444444,
+  0.555556,
+  0.666667,
+  0.777778,
+  0.888889,
+  1.0
+ ],
+ "pins_y": [
+  1.0,
+  0.284499,
+  0.106563,
+  0.061611,
+  0.068683,
+  0.100268,
+  0.144523,
+  0.195593,
+  0.250313,
+  0.306867
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

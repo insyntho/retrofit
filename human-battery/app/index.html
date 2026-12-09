@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Human battery: red/blue labeller</title>
+<style>
+  :root { --blue:#2f6fde; --red:#e0413a; --ink:#111; --mute:#777; --line:#ddd; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 14px/1.4 Inter, system-ui, -apple-system, Segoe UI, sans-serif; color:var(--ink); background:#fafafa; }
+  header { display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:10px 14px; background:#fff; border-bottom:1px solid var(--line); }
+  header h1 { font-size:15px; margin:0 8px 0 0; }
+  label { color:var(--mute); font-size:12px; display:flex; gap:6px; align-items:center; }
+  input, select, button { font:inherit; padding:5px 9px; border:1px solid #ccc; border-radius:7px; background:#fff; }
+  input[type=text] { width:110px; }
+  button { cursor:pointer; }
+  button:hover { background:#f1f1f1; }
+  button.primary { background:var(--ink); color:#fff; border-color:var(--ink); }
+  button.primary:hover { background:#333; }
+  #startBtn { min-width:120px; font-weight:600; }
+  #startBtn.blue { color:#fff; background:var(--blue); border-color:var(--blue); }
+  #startBtn.red { color:#fff; background:var(--red); border-color:var(--red); }
+  main { padding:12px 14px; max-width:1300px; margin:0 auto; }
+  #wrap { background:#fff; border:1px solid var(--line); border-radius:10px; padding:8px; position:relative; }
+  canvas { width:100%; display:block; touch-action:manipulation; cursor:crosshair; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0; }
+  .grow { flex:1; }
+  #status { color:var(--mute); }
+  #help { color:var(--mute); font-size:12.5px; margin-top:8px; }
+  kbd { border:1px solid #ccc; border-bottom-width:2px; border-radius:4px; padding:0 4px; font-size:11px; background:#fff; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:99px; font-size:12px; color:#fff; }
+  .pill.blue { background:var(--blue);} .pill.red{ background:var(--red);}
+  #done { font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Human battery</h1>
+  <label>you <input id="who" type="text" placeholder="your name"></label>
+  <label>slot
+    <select id="slot">
+      <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+      <option value="4">4</option><option value="5">5</option><option value="0">all, in order</option>
+    </select>
+  </label>
+  <label>curves
+    <select id="mode">
+      <option value="battery">battery (fixed set)</option>
+      <option value="random">∞ random</option>
+    </select>
+  </label>
+  <span class="grow"></span>
+  <span id="done"></span>
+  <button id="exportBtn" class="primary">Export labels JSON</button>
+  <button id="importBtn" title="load a JSON you exported earlier">Import</button>
+  <input id="importFile" type="file" accept=".json,application/json" hidden>
+</header>
+<main>
+  <div class="bar">
+    <button id="prevBtn">◀ prev</button>
+    <strong id="title">#—</strong>
+    <span id="status"></span>
+    <span class="grow"></span>
+    <button id="startBtn" class="blue" title="which colour the first segment is (S)">starts BLUE</button>
+    <button id="undoBtn" title="remove last ruler (Z / Ctrl+Z)">undo</button>
+    <button id="clearBtn">clear</button>
+    <button id="skipBtn" title="next without saving (K)">skip</button>
+    <button id="nextBtn" class="primary" title="save and go to next (N / Enter / →)">save + next ▶</button>
+  </div>
+  <div id="wrap"><canvas id="cv"></canvas></div>
+  <div id="help">
+    Tap the plot to drop a vertical ruler. Segments alternate
+    <span class="pill blue">blue = interesting (the heading turns)</span> and
+    <span class="pill red">red = flat (straight, at any slope)</span>.
+    Tap an existing ruler to remove it. <kbd>S</kbd> flip the start colour, <kbd>Z</kbd> undo,
+    <kbd>N</kbd>/<kbd>Enter</kbd>/<kbd>→</kbd> save + next, <kbd>←</kbd> prev, <kbd>K</kbd> skip. No rulers = one colour for the whole curve (e.g. a straight line = all red).
+    Labels autosave in this browser; hit <b>Export</b> when you're done and send the file over.
+  </div>
+</main>
+<script src="curves.js"></script>
+<script>
+"use strict";
+const APP_VERSION = "hb-1";
+const TARGET = 50;          // per person
+const CALIBRATION = 10;     // everyone labels #001-#010 first (inter-rater check)
+const BLUE = "#2f6fde", RED = "#e0413a";
+
+// ------------------------------------------------------------------ state
+const LS = "hb_labels_v1";
+const store = JSON.parse(localStorage.getItem(LS) || "{}");   // key -> label
+const $ = (id) => document.getElementById(id);
+const who = $("who"), slotSel = $("slot"), modeSel = $("mode");
+who.value = localStorage.getItem("hb_who") || "";
+slotSel.value = localStorage.getItem("hb_slot") || "1";
+modeSel.value = localStorage.getItem("hb_mode") || (window.BATTERY ? "battery" : "random");
+if (!window.BATTERY) { modeSel.value = "random"; modeSel.querySelector('[value=battery]').disabled = true; }
+
+let queue = [], pos = 0, cur = null, rulers = [], startBlue = true;
+
+function save() { localStorage.setItem(LS, JSON.stringify(store)); }
+function batteryQueue() {
+  const all = window.BATTERY;
+  const slot = +slotSel.value;
+  if (slot === 0) return all.slice();
+  const calib = all.filter(c => c.no <= CALIBRATION);
+  const mine = all.filter(c => c.no > CALIBRATION && (c.no - CALIBRATION - 1) % 5 === slot - 1);
+  return calib.concat(mine);
+}
+function rebuild() {
+  if (modeSel.value === "battery") {
+    queue = batteryQueue();
+    pos = queue.findIndex(c => !store["b:" + c.id]);
+    if (pos < 0) pos = 0;
+  } else {
+    queue = [randomCurve()]; pos = 0;
+  }
+  load();
+}
+function keyOf(c) { return (c.random ? "r:" : "b:") + c.id; }
+function load() {
+  cur = queue[pos];
+  const prev = store[keyOf(cur)];
+  rulers = prev ? prev.rulers.slice() : [];
+  startBlue = prev ? prev.start === "blue" : startBlue;
+  draw(); ui();
+}
+function ui() {
+  $("title").textContent = cur.random ? "random " + cur.id.slice(-6) : "#" + String(cur.no).padStart(3, "0");
+  const st = $("startBtn");
+  st.className = startBlue ? "blue" : "red";
+  st.textContent = startBlue ? "starts BLUE" : "starts RED";
+  const n = rulers.length;
+  $("status").textContent = (cur.random ? "" : `${pos + 1} / ${queue.length} in your list · `) +
+    `${n} ruler${n === 1 ? "" : "s"} → ${n + 1} segment${n ? "s" : ""}` + (store[keyOf(cur)] ? " · saved" : "");
+  const mine = Object.values(store).filter(l => l.labeler === (who.value || "anon")).length;
+  $("done").textContent = `${mine} / ${TARGET} labelled`;
+  $("prevBtn").disabled = pos === 0;
+}
+
+// ------------------------------------------------------------------ drawing
+const cv = $("cv"), ctx = cv.getContext("2d");
+const PAD = { l: 18, r: 14, t: 16, b: 38 };
+let W = 0, H = 0, ylo = 0, yhi = 1;
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  const w = $("wrap").clientWidth - 16;
+  const h = Math.max(260, Math.min(window.innerHeight - 220, w * 0.5));
+  cv.style.height = h + "px";
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  W = w; H = h; draw();
+}
+const X = (t) => PAD.l + t * (W - PAD.l - PAD.r);
+const Y = (v) => PAD.t + (1 - (v - ylo) / (yhi - ylo)) * (H - PAD.t - PAD.b);
+const T = (px) => (px - PAD.l) / (W - PAD.l - PAD.r);
+
+function segments() {
+  const cuts = [0, ...rulers.slice().sort((a, b) => a - b), 1];
+  const out = [];
+  for (let i = 0; i < cuts.length - 1; i++)
+    out.push({ t0: cuts[i], t1: cuts[i + 1], color: (i % 2 === 0) === startBlue ? "blue" : "red" });
+  return out;
+}
+function draw() {
+  if (!cur || !W) return;
+  const s = cur.string, n = s.length;
+  let lo = Math.min(...s), hi = Math.max(...s);
+  const pad = 0.06 * (hi - lo || 1);
+  ylo = lo - pad; yhi = hi + 2 * pad;
+  ctx.clearRect(0, 0, W, H);
+  const segs = segments();
+  // colour bands
+  for (const g of segs) {
+    ctx.fillStyle = g.color === "blue" ? "rgba(47,111,222,0.10)" : "rgba(224,65,58,0.08)";
+    ctx.fillRect(X(g.t0), PAD.t, X(g.t1) - X(g.t0), H - PAD.t - PAD.b);
+  }
+  // grid, 0.05 minor / 0.1 major
+  for (let k = 0; k <= 20; k++) {
+    const t = k / 20;
+    ctx.strokeStyle = k % 2 ? "#ececec" : "#cfcfcf"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(X(t), PAD.t); ctx.lineTo(X(t), H - PAD.b); ctx.stroke();
+    if (k % 2 === 0) {
+      ctx.fillStyle = "#555"; ctx.font = "11px Inter, system-ui, sans-serif"; ctx.textAlign = "center";
+      ctx.fillText(t.toFixed(1), X(t), H - PAD.b + 14);
+    }
+  }
+  ctx.fillStyle = "#555"; ctx.textAlign = "center"; ctx.fillText("normalized time", W / 2, H - 6);
+  ctx.strokeStyle = "#333"; ctx.lineWidth = 1; ctx.strokeRect(PAD.l, PAD.t, W - PAD.l - PAD.r, H - PAD.t - PAD.b);
+  // dreptele
+  ctx.strokeStyle = "#e07b39"; ctx.lineWidth = 1.1; ctx.beginPath();
+  cur.pins.forEach(([t, v], i) => i ? ctx.lineTo(X(t), Y(v)) : ctx.moveTo(X(t), Y(v))); ctx.stroke();
+  // string: black underlay + coloured by segment on top
+  const pt = (i) => [X(i / (n - 1)), Y(s[i])];
+  ctx.lineJoin = "round"; ctx.lineCap = "round";
+  ctx.strokeStyle = "#000"; ctx.lineWidth = 2.6; ctx.beginPath();
+  for (let i = 0; i < n; i++) { const [a, b] = pt(i); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b); } ctx.stroke();
+  if (rulers.length || true) {
+    for (const g of segs) {
+      ctx.strokeStyle = g.color === "blue" ? BLUE : RED; ctx.lineWidth = 1.6; ctx.beginPath();
+      let first = true;
+      for (let i = 0; i < n; i++) {
+        const t = i / (n - 1);
+        if (t < g.t0 - 1e-9 || t > g.t1 + 1e-9) continue;
+        const [a, b] = pt(i); first ? ctx.moveTo(a, b) : ctx.lineTo(a, b); first = false;
+      }
+      ctx.stroke();
+    }
+  }
+  // pins
+  ctx.fillStyle = "#777";
+  for (const [t, v] of cur.pins) { ctx.beginPath(); ctx.arc(X(t), Y(v), 3.6, 0, 2 * Math.PI); ctx.fill(); }
+  // rulers
+  for (const r of rulers) {
+    ctx.strokeStyle = "#111"; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
+    ctx.beginPath(); ctx.moveTo(X(r), PAD.t); ctx.lineTo(X(r), H - PAD.b); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = "#111"; ctx.font = "10px Inter, system-ui, sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(r.toFixed(3), X(r), PAD.t - 4);
+  }
+}
+
+// ------------------------------------------------------------------ interaction
+cv.addEventListener("pointerdown", (e) => {
+  const rect = cv.getBoundingClientRect();
+  const px = e.clientX - rect.left;
+  const t = T(px);
+  if (t <= 0.002 || t >= 0.998) return;
+  const hit = rulers.findIndex(r => Math.abs(X(r) - px) < 9);
+  if (hit >= 0) rulers.splice(hit, 1);
+  else rulers.push(Math.round(t * 1000) / 1000);
+  draw(); ui();
+});
+function commit() {
+  if (!cur) return;
+  const sorted = rulers.slice().sort((a, b) => a - b);
+  const lab = {
+    curve_id: cur.id, no: cur.no ?? null, mode: cur.random ? "random" : "battery",
+    labeler: who.value.trim() || "anon", start: startBlue ? "blue" : "red",
+    rulers: sorted, segments: segments(), ts: new Date().toISOString(), app: APP_VERSION,
+  };
+  if (cur.random) { lab.pins = cur.pins; lab.truth = cur.truth; }
+  store[keyOf(cur)] = lab; save();
+}
+function next() {
+  commit();
+  if (modeSel.value === "random") { queue.push(randomCurve()); pos = queue.length - 1; }
+  else if (pos < queue.length - 1) pos++;
+  rulers = []; load();
+}
+function skip() {
+  if (modeSel.value === "random") { queue.push(randomCurve()); pos = queue.length - 1; }
+  else if (pos < queue.length - 1) pos++;
+  rulers = []; load();
+}
+function prev() { if (pos > 0) { commit(); pos--; load(); } }
+$("nextBtn").onclick = next; $("skipBtn").onclick = skip; $("prevBtn").onclick = prev;
+$("undoBtn").onclick = () => { rulers.pop(); draw(); ui(); };
+$("clearBtn").onclick = () => { rulers = []; draw(); ui(); };
+$("startBtn").onclick = () => { startBlue = !startBlue; draw(); ui(); };
+who.onchange = () => { localStorage.setItem("hb_who", who.value.trim()); ui(); };
+slotSel.onchange = () => { localStorage.setItem("hb_slot", slotSel.value); rebuild(); };
+modeSel.onchange = () => { localStorage.setItem("hb_mode", modeSel.value); rebuild(); };
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  const k = e.key.toLowerCase();
+  if (k === "z") { rulers.pop(); draw(); ui(); e.preventDefault(); }
+  else if (k === "s") { startBlue = !startBlue; draw(); ui(); }
+  else if (k === "n" || k === "enter" || k === "arrowright") { next(); e.preventDefault(); }
+  else if (k === "arrowleft") prev();
+  else if (k === "k") skip();
+});
+$("exportBtn").onclick = () => {
+  commit();
+  const name = who.value.trim() || "anon";
+  const labels = Object.values(store).sort((a, b) => (a.no ?? 1e9) - (b.no ?? 1e9) || a.ts.localeCompare(b.ts));
+  const payload = { format: "human-battery-labels", version: 1, labeler: name, slot: +slotSel.value,
+    exported_at: new Date().toISOString(), n: labels.length, labels };
+  const blob = new Blob([JSON.stringify(payload, null, 1)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `labels_${name.replace(/[^\w-]+/g, "_")}_${new Date().toISOString().slice(0, 10)}.json`;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+$("importBtn").onclick = () => $("importFile").click();
+$("importFile").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const data = JSON.parse(await f.text());
+  for (const l of data.labels || []) store[(l.mode === "random" ? "r:" : "b:") + l.curve_id] = l;
+  save(); load();
+};
+window.addEventListener("resize", resize);
+
+// ------------------------------------------------------------------ ∞ random curves (same rune grammar as eval/human_battery.py)
+let rs = (Date.now() ^ (Math.random() * 1e9)) >>> 0;
+function rnd() { rs = (rs + 0x6D2B79F5) >>> 0; let t = rs; t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const U = (a, b) => a + (b - a) * rnd();
+const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+const sig = (z) => 0.5 * (1 + Math.tanh(0.5 * z));
+
+function runeFn(y, x, m, osc, nPins) {
+  const p = { y, x, m, osc };
+  let u = (t) => t, du0 = 1;
+  if (x === "log") {
+    const t0 = Math.pow(10, osc ? U(-1.2, -0.3) : U(-2.5, -0.7)), den = Math.log1p(1 / t0);
+    u = (t) => Math.log1p(t / t0) / den; du0 = 1 / (t0 * den); p.t0 = t0;
+  }
+  let base;
+  if (y === "plain") {
+    if (m === 1) { const s = pick([-1, 1]); base = (v) => s * v; }
+    else { const v0 = U(0.15, 0.85), s = pick([-1, 1]); base = (v) => s * (v - v0) ** 2; p.vertex = v0; }
+  } else if (y === "log") {
+    if (m === 1) { const k = pick([-1, 1]) * U(1.8, 6); base = (v) => Math.exp(k * v); p.k = k; }
+    else { const k1 = U(1, 3.5), k2 = k1 * U(3, 8);
+      if (rnd() < 0.5) base = (v) => Math.exp(-k1 * v) - Math.exp(-k2 * v);
+      else { const a = U(0.3, 0.75); base = (v) => a * Math.exp(-k2 * v) + (1 - a) * Math.exp(-k1 * v); }
+      p.k1 = k1; p.k2 = k2; }
+  } else {
+    if (m === 1) { const r = pick([-1, 1]) * U(7, 28), mid = U(0.25, 0.75); base = (v) => sig(r * (v - mid)); }
+    else { const m1 = U(0.15, 0.45), m2 = U(m1 + 0.22, 0.88), r1 = U(9, 30), r2 = U(9, 30);
+      const a2 = rnd() < 0.5 ? -U(0.5, 1) : U(0.4, 1.4);
+      base = (v) => sig(r1 * (v - m1)) + a2 * sig(r2 * (v - m2)); }
+  }
+  if (!osc) return { f: (t) => base(u(t)), p, line: y === "plain" && m === 1 && x === "plain", cyc: 0, du0 };
+  const maxc = (nPins - 1) / (4.5 * du0);
+  const cyc = U(1, Math.max(1.05, Math.min(6, maxc))), phi = U(0, 2 * Math.PI);
+  const amp = y === "log" ? U(0.5, 1.1) : U(0.25, 0.7);
+  let env = () => 1;
+  if (y === "log") { const lam = pick([1, 1, -1]) * U(0.8, 3); env = (v) => Math.exp(-lam * (v - (lam > 0 ? 0 : 1))); }
+  if (y === "logit") { const rr = pick([-1, 1]) * U(8, 25), mm = U(0.25, 0.7); env = (v) => sig(rr * (v - mm)); }
+  let rb = 0; for (let i = 0; i <= 200; i++) { const b = base(i / 200); rb = Math.max(rb, b); }
+  let mn = Infinity; for (let i = 0; i <= 200; i++) mn = Math.min(mn, base(i / 200));
+  const scale = (rb - mn) || 1;
+  const flat = y === "plain" && m === 1 && rnd() < 0.35;
+  p.cycles = cyc;
+  return { f: (t) => (flat ? 0 : base(u(t))) + scale * amp * env(u(t)) * Math.sin(2 * Math.PI * cyc * u(t) + phi), p, cyc, du0 };
+}
+
+// not-a-knot cubic through the pins (same string as lib/curve/string.round_corners)
+function solve(A, b) {
+  const n = b.length;
+  for (let i = 0; i < n; i++) {
+    let mx = i; for (let r = i + 1; r < n; r++) if (Math.abs(A[r][i]) > Math.abs(A[mx][i])) mx = r;
+    [A[i], A[mx]] = [A[mx], A[i]]; [b[i], b[mx]] = [b[mx], b[i]];
+    for (let r = i + 1; r < n; r++) { const f = A[r][i] / A[i][i]; if (!f) continue;
+      for (let c = i; c < n; c++) A[r][c] -= f * A[i][c]; b[r] -= f * b[i]; }
+  }
+  const x = new Array(n).fill(0);
+  for (let i = n - 1; i >= 0; i--) { let s = b[i]; for (let c = i + 1; c < n; c++) s -= A[i][c] * x[c]; x[i] = s / A[i][i]; }
+  return x;
+}
+function notAKnot(xs, ys) {
+  const n = xs.length, h = [];
+  for (let i = 0; i < n - 1; i++) h.push(xs[i + 1] - xs[i]);
+  const A = Array.from({ length: n }, () => new Array(n).fill(0)), b = new Array(n).fill(0);
+  for (let i = 1; i < n - 1; i++) {
+    A[i][i - 1] = h[i - 1]; A[i][i] = 2 * (h[i - 1] + h[i]); A[i][i + 1] = h[i];
+    b[i] = 6 * ((ys[i + 1] - ys[i]) / h[i] - (ys[i] - ys[i - 1]) / h[i - 1]);
+  }
+  if (n === 3) { A[0][0] = 1; A[0][1] = -1; A[2][1] = 1; A[2][2] = -1; }   // falls back to one parabola-ish piece
+  else {
+    A[0][0] = h[1]; A[0][1] = -(h[0] + h[1]); A[0][2] = h[0];
+    A[n - 1][n - 3] = h[n - 2]; A[n - 1][n - 2] = -(h[n - 3] + h[n - 2]); A[n - 1][n - 1] = h[n - 3];
+  }
+  const M = solve(A, b);
+  return (t) => {
+    let i = 0; while (i < n - 2 && t > xs[i + 1]) i++;
+    const a = xs[i + 1] - t, c = t - xs[i], hi = h[i];
+    return (M[i] * a ** 3 + M[i + 1] * c ** 3) / (6 * hi) + (ys[i] / hi - M[i] * hi / 6) * a + (ys[i + 1] / hi - M[i + 1] * hi / 6) * c;
+  };
+}
+function lineDev(ts, v) {
+  const n = ts.length; let st = 0, sv = 0, stt = 0, stv = 0;
+  for (let i = 0; i < n; i++) { st += ts[i]; sv += v[i]; stt += ts[i] ** 2; stv += ts[i] * v[i]; }
+  const k = (n * stv - st * sv) / (n * stt - st * st), c = (sv - k * st) / n;
+  return Math.max(...v.map((y, i) => Math.abs(y - (k * ts[i] + c))));
+}
+function turns(v) {
+  let cnt = 0, last = v[0], dir = 0, ext = v[0];
+  for (const y of v) {
+    if (dir >= 0 && y < ext - 0.05) { if (dir > 0) cnt++; dir = -1; ext = y; }
+    else if (dir <= 0 && y > ext + 0.05) { if (dir < 0) cnt++; dir = 1; ext = y; }
+    else if ((dir >= 0 && y > ext) || (dir <= 0 && y < ext)) ext = y;
+    last = y;
+  }
+  return cnt;
+}
+function randomCurve() {
+  const Ys = ["plain", "log", "logit"], Xs = ["plain", "log"];
+  for (let tries = 0; tries < 500; tries++) {
+    const y = pick(Ys), x = pick(Xs), m = pick([1, 2]), osc = rnd() < 0.5;
+    const n = 8 + Math.floor(rnd() * 18);
+    const pinsT = Array.from({ length: n }, (_, i) => i / (n - 1));
+    if (rnd() < 0.35) for (let i = 1; i < n - 1; i++) pinsT[i] += U(-0.35, 0.35) / (n - 1);
+    const R = runeFn(y, x, m, osc, n);
+    const td = Array.from({ length: 401 }, (_, i) => i / 400), yd = td.map(R.f);
+    if (!yd.every(Number.isFinite)) continue;
+    const lo = Math.min(...yd), hi = Math.max(...yd); if (hi - lo <= 0) continue;
+    const yn = yd.map(v => (v - lo) / (hi - lo));
+    if (!R.line && lineDev(td, yn) < 0.08) continue;
+    if (osc && turns(yn) < 2) continue;
+    if (osc) { let bad = false; for (let i = 0; i < n - 1; i++) { const g = pinsT[i + 1] - pinsT[i];
+        const du = x === "log" ? R.du0 * (R.p.t0 / (R.p.t0 + 0.5 * (pinsT[i] + pinsT[i + 1]))) : 1;
+        if (g * R.cyc * du > 0.25) bad = true; } if (bad) continue; }
+    const pinsY = pinsT.map(t => 0.06 + 0.94 * (R.f(t) - lo) / (hi - lo));
+    const sp = notAKnot(pinsT, pinsY);
+    const string = td.slice(0, 301).map((_, i) => Math.max(0, sp(i / 300)));
+    let err = 0; for (let i = 0; i <= 300; i++) err = Math.max(err, Math.abs(string[i] - (0.06 + 0.94 * yn[Math.round(i * 400 / 300)])));
+    if (err > 0.08 * 0.94) continue;
+    const id = "rnd-" + Date.now().toString(36) + "-" + Math.floor(rnd() * 1e6).toString(36);
+    return { id, random: true, object: `${y}-${x}-m${m}${osc ? "-osc" : ""}`,
+      truth: { object: `${y}-${x}-m${m}${osc ? "-osc" : ""}`, params: R.p },
+      pins: pinsT.map((t, i) => [+t.toFixed(5), +pinsY[i].toFixed(5)]), string: string.map(v => +v.toFixed(5)) };
+  }
+  throw new Error("no clean random curve");
+}
+
+rebuild(); resize();
+</script>
+</body>
+</html>
