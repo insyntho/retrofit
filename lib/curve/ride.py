@@ -222,76 +222,45 @@ def _ring_follow(t: FloatArray, x: FloatArray, rate: float) -> FloatArray:
     return y
 
 
-def heat_bursts(
-    s: FloatArray,
-    width: FloatArray,
-    omega: float = _CABIN_OMEGA,
-    clock: FloatArray | None = None,
-) -> tuple[tuple[float, float], ...]:
-    """Where the stroke is thick, read off the whole strip rather than bump by bump.
+# Where the "interesting" boxes go. Read off Edy's own hand-drawn boxes on 12 curves
+# (2026-12-09): "flat" means STRAIGHT at any slope, interesting means where the car turns.
+# On every clearly drawn bend the box held 89-98% (median ~92%) of that bend's turning, and
+# the turns Edy marked "flat" were all <= 19 deg while every one kept was >= 25 deg.
+# Two numbers, both measured from the owner's labels, not tuned on tests. Phase 3's learned
+# reader replaces them.
+_BEND_CORE = 0.90
+_BEND_MIN_TURN = math.pi / 8.0  # 22.5 deg, between the 19 deg Edy dropped and 25 deg kept
 
-    1. **Loud vs quiet** is one split of the strip's own ink: Otsu's two-class split of the
-       stroke width along arc length (the level that best separates "something happening" from
-       "baseline"). No typed threshold; it is fixed by this curve's own heat. A whisper next to
-       silence stays quiet because it is quiet *for this curve*; a real but smaller bump next to
-       a bigger one stays loud because it is loud for this curve.
-    2. **A run is one feature.** Loud stretches separated by a quiet gap shorter than one cabin
-       period (in ride time) are merged: the cabin can't have calmed down in between, so it is
-       one burst (evenly spaced wiggles, a damped wave, "www").
 
-    A width that is zero to float64 resolution everywhere (a straight line) has no bursts.
+def bend_boxes(s: FloatArray, bend: FloatArray) -> tuple[tuple[float, float], ...]:
+    """One box per bend: the middle ``_BEND_CORE`` of the turning the car does in it.
+
+    A bend is a stretch where the string turns one way (between sign changes of ``bend``).
+    Its total turn is ``integral |bend| ds`` (radians). Bends turning less than
+    ``_BEND_MIN_TURN`` are straight-ish (spline ripples on a flat, a slow decay tail). A box
+    runs from where 5% of the bend's turn is done to where 95% is done.
     """
-    w = np.asarray(width, dtype=np.float64)
-    n = w.size
+    s = np.asarray(s, dtype=np.float64)
+    k = np.asarray(bend, dtype=np.float64)
+    n = k.size
     if n < 3:
         return ()
-    floor = math.sqrt(float(np.finfo(np.float64).eps)) * omega
-    if float(np.max(w)) <= floor:
-        return ()
-
-    # Otsu on the arc-length-weighted distribution of log stroke width (loudness is heard on a
-    # log scale: twice as loud is the same step anywhere).
-    ds = np.gradient(np.asarray(s, dtype=np.float64))
-    lw = np.log(np.maximum(w, floor))
-    order = np.argsort(lw)
-    ws, wt = lw[order], ds[order]
-    cw = np.cumsum(wt)
-    cm = np.cumsum(wt * ws)
-    tot_w, tot_m = float(cw[-1]), float(cm[-1])
-    w0 = cw[:-1]
-    w1 = tot_w - w0
-    ok = (w0 > 0) & (w1 > 0)
-    mu0 = np.where(ok, cm[:-1] / np.where(ok, w0, 1.0), 0.0)
-    mu1 = np.where(ok, (tot_m - cm[:-1]) / np.where(ok, w1, 1.0), 0.0)
-    between = np.where(ok, w0 * w1 * (mu1 - mu0) ** 2, -1.0)
-    k = int(np.argmax(between))
-    level = 0.5 * (float(ws[k]) + float(ws[k + 1]))
-    loud = lw > level
-
-    runs: list[list[int]] = []
-    i = 0
-    while i < n:
-        if loud[i]:
-            j = i
-            while j + 1 < n and loud[j + 1]:
-                j += 1
-            runs.append([i, j])
-            i = j + 1
-        else:
-            i += 1
-    if not runs:
-        return ()
-
-    # Merge runs whose quiet gap is shorter than one cabin period of ride time.
-    t = np.asarray(clock, dtype=np.float64) if clock is not None else np.asarray(s)
-    period = 2.0 * math.pi / omega
-    merged = [runs[0]]
-    for r in runs[1:]:
-        if float(t[r[0]] - t[merged[-1][1]]) < period:
-            merged[-1][1] = r[1]
-        else:
-            merged.append(r)
-    return tuple((float(s[a]), float(s[b])) for a, b in merged if s[b] > s[a])
+    ak = np.abs(k)
+    cum = np.concatenate([[0.0], np.cumsum(0.5 * (ak[1:] + ak[:-1]) * np.diff(s))])
+    sg = np.sign(k)
+    cuts = [0, *list(np.flatnonzero(sg[1:] * sg[:-1] < 0) + 1), n - 1]
+    tail = 0.5 * (1.0 - _BEND_CORE)
+    out: list[tuple[float, float]] = []
+    for a, b in zip(cuts[:-1], cuts[1:], strict=True):
+        turn = float(cum[b] - cum[a])
+        if b <= a or turn < _BEND_MIN_TURN:
+            continue
+        c, ss = cum[a : b + 1], s[a : b + 1]
+        lo = float(np.interp(cum[a] + tail * turn, c, ss))
+        hi = float(np.interp(cum[b] - tail * turn, c, ss))
+        if hi > lo:
+            out.append((lo, hi))
+    return tuple(out)
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,7 +324,7 @@ class Ride:
         return np.hypot(self.swing_x, self.swing_y)
 
     def hot_segments(self) -> tuple[tuple[float, float], ...]:
-        """Arc-length intervals of the heat bursts (see ``heat_bursts``)."""
+        """Arc-length intervals of the bends (see ``bend_boxes``)."""
         return self.hot
 
     def hot_windows(self) -> tuple[tuple[float, float], ...]:
@@ -487,7 +456,7 @@ def ride_path(
     # The jerk channels are kept as Ride channels for the learned reader, but not summed in:
     # jerk_norm carries d(bend)/ds, which jumps at every knot (knot = pin = dots leaking in).
     heat = _ring_follow(clock, cabin_energy, 2.0 * _CABIN_DAMPING * omega)
-    hot_s = heat_bursts(s_eval, np.sqrt(heat), omega, clock)
+    hot_s = bend_boxes(s_eval, bend)
     ruler = np.interp(s_eval, s_mid, prof)
 
     return Ride(

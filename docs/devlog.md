@@ -322,3 +322,14 @@ Edy on `03_logistic.png`, verbatim: "now this is a problem. this is logistic. bu
 - Fix: cabin ridden forward only, heat = causal one-pole follower at the cabin's ring-down rate. Start of every string is now cold; heat starts at a bend and rings on after it.
 - Consequence: strips are asymmetric (ring trails the bend), so a parabola's outgoing flank stays warm. Test now only requires the incoming flank cold.
 - Tried and parked: a braking driver (min-time speed profile, grip and brakes at 1 g, lookahead = its own braking distance) + fore/aft cabin pitch. Start is cold, but the pitch drowns the swing and bang-bang braking makes hard-edged, fragmented strips. Sheets in /mnt/project-files/gallery/experiment-braking-driver/.
+
+### 2026-12-09 (night): boxes = bends, read off Edy's own drawings
+
+Edy, verbatim: "give me a few graphs / let me draw my own boxes ish / just don't make them very vague", then on the fills: "at the start, red is "flat" and blue is "interesting" ... green for overlap or look a fancy detail".
+
+- Edy's "flat" = STRAIGHT at any slope (steep sine flanks, steep rise/fall of the composite all labelled FLAT). Interesting = where the car turns.
+- On every clearly drawn bend, Edy's box held 89-98% (median ~0.92) of that bend's turning (integral |bend| ds). Turns Edy filled red were <= 19 deg, kept ones >= 25 deg.
+- `bend_boxes`: split the string at inflections, drop bends turning < pi/8, box = middle 90% of the turn. Replaces Otsu-on-heat bursts (`heat_bursts` removed). Heat strip unchanged.
+- S-curves: code gives two bends; Edy filled the whole S ("i can either see this as two components, or a single S"). Two levels: bends (geometry) and units built from bends (the learned rune reader's job).
+- Open: interpolating cubic rings near very sharp steps (r=40 centred at 0.5 overshoots by 0.005 and makes two ~28 deg ripple bends). Shape-preserving C2 string is the fix to look at.
+- Comparison sheets: /mnt/project-files/gallery/box-rules/.

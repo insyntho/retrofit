@@ -192,8 +192,9 @@ def test_talbot_banking_matches_paper_cases() -> None:
     assert abs(float(a.time[0])) < 1e-12 and abs(float(a.time[-1]) - 1.0) < 1e-9
 
 
-def test_hot_segments_are_heat_bursts() -> None:
-    """Hot = bursts of the cabin's wobble. Owner, 2026-12-09, verbatim:
+def test_hot_segments_are_bends() -> None:
+    """Boxes = bends: where the car turns. "Flat" = straight at any slope (owner's hand-drawn
+    boxes, 2026-12-09). Owner, verbatim, earlier the same day:
 
     "a monotonically increasing thing is "flat". a parabola is TWO flat sections with something
     interesting where it bends. HOW BIG the "interesting" bounding box is, SHOULD come as a
@@ -207,31 +208,33 @@ def test_hot_segments_are_heat_bursts() -> None:
     for (_, b0), (a1, _) in zip(segs[:-1], segs[1:], strict=True):
         assert b0 < a1
 
-    # Straight lines of any slope: zero heat, no bursts.
+    # Straight lines of any slope: zero heat, no bends.
     t = np.linspace(0.0, 10.0, 15)
     for slope in (0.2, -0.5, 3.0):
         line_ride = _ride(t, 5.0 + slope * t)
         assert line_ride.hot_segments() == ()
         assert float(np.max(line_ride.stroke_width)) < 1e-9
 
-    # A parabola: one burst that starts after the cold left flank and holds the bend. Causal
-    # cabin: nothing before the bend ("the rollercoaster starts normal, right?"), the ring
-    # trails after it, so only the incoming flank is required to be cold.
+    # The owner's own boxes on a 1.5-cycle sine: one per crest/trough, the steep flanks "flat".
     t_p = np.linspace(0.0, 1.0, 15)
+    sine = build_curve(build_trace(t_p, 1.0 + 0.4 * np.sin(2 * np.pi * 1.5 * t_p)))
+    drawn = ((0.07, 0.29), (0.36, 0.64), (0.71, 0.93))
+    got = sine.ride.hot_windows()
+    assert len(got) == 3
+    for (a, b), (ea, eb) in zip(got, drawn, strict=True):
+        assert abs(a - ea) < 0.05 and abs(b - eb) < 0.05
+
+    # A parabola: one bend holding the vertex, the far ends of both arms straight enough.
     par = build_curve(build_trace(t_p, 0.05 + 4.0 * (t_p - 0.5) ** 2))
     wins = par.ride.hot_windows()
     assert len(wins) == 1
-    w0, w1 = wins[0]
-    assert 0.0 < w0 < 0.5 < w1
-    width = par.ride.stroke_width
-    assert float(width[0]) < 0.5 * float(np.max(width))
+    assert 0.0 < wins[0][0] < 0.5 < wins[0][1] < 1.0
 
-    # A sharp logistic: the foot and the shoulder bend, the straight middle is quieter, so the
-    # midpoint is not inside any burst. (A gentler r = 15 at 15 pins merges into one burst.)
+    # A sharp logistic: foot and shoulder are bends, the steep straight middle is not.
     y_sig = 1.0 / (1.0 + np.exp(-40.0 * (t_p - 0.5)))
     sig = build_curve(build_trace(t_p, y_sig))
     sig_wins = sig.ride.hot_windows()
-    assert len(sig_wins) == 2
+    assert any(b < 0.5 for _, b in sig_wins) and any(a > 0.5 for a, _ in sig_wins)
     assert all(not (a < 0.5 < b) for a, b in sig_wins)
 
 

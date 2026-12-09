@@ -161,7 +161,7 @@ def _render_family(
         ax.set_yticks([])
         n_hot = len(ride.hot_segments())
         ax.set_title(
-            f"taut strip (stroke width), {n_hot} burst{'s' if n_hot != 1 else ''}, "
+            f"taut strip (stroke width), {n_hot} bend{"s" if n_hot != 1 else ""}, "
             f"peak sqrt(heat) = {float(np.max(ride.stroke_width)):.3g}",
             fontsize=9,
             loc="left",
