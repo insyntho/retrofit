@@ -60,7 +60,7 @@ PARAMETER_GLOSSARY: dict[str, str] = {
     "swing-y": "Bottom view (gondola): cabin angular rate / omega (phase-plane partner).",
     "jerk-tan": "Rate of change of the coaster's along-track acceleration, in ride time.",
     "jerk-norm": "Rate of change of the coaster's felt G-force, in ride time.",
-    "heat": "Cabin wobble loudness, ridden forward + backward: how hard the ride is changing.",
+    "heat": "Cabin wobble loudness, ridden forward only (causal): how hard the ride is changing.",
     "polyline": "Step 2: straight-line linkage through the raw normalized dots (tau, u).",
     "ruler": "0th-derivative orthogonal Total-Least-Squares straight-ruler deviation along s "
     "(kept as a channel; no longer the stroke width).",

@@ -13,9 +13,9 @@ constants:
   turn rate. Logarithmic decrement 1 per cycle (``zeta ~= 0.157``), natural frequency ``2*pi``
   (1 cycle per arena unit at crest speed). Only *changes* in turning kick it; then it rings and
   dies out (owner, 2026-12-09: "don't let it wobble forever. ammortize it"). Ridden forward
-  and backward on the same string so a bend's ring covers both flanks.
+  only: the cabin can't feel a bend it hasn't reached yet, so a bend's ring trails after it.
   ``swing_x = psi``, ``swing_y = psi' / omega``; ``swing`` = wobble amplitude.
-* **Heat / stroke width**: heat = cabin wobble energy (forward + backward);
+* **Heat / stroke width**: heat = cabin wobble energy, ridden forward only (causal);
   ``stroke_width = sqrt(heat)``; ``hot`` = heat bursts sized by the cabin's own decay.
 * **Jerk**: ``jerk_tan = d(coaster_tan)/dt`` and ``jerk_norm = d(coaster_norm)/dt``, exact from
   the cubic's third derivative.
@@ -206,14 +206,10 @@ def _cabin_omega_geom(bend: FloatArray, total_len: float) -> float:
     return 2.0 * math.pi * k
 
 
-def _ring_smooth(t: FloatArray, x: FloatArray, rate: float) -> FloatArray:
-    """Zero-phase exponential smoothing in ride time at the cabin's own energy decay rate.
+def _ring_follow(t: FloatArray, x: FloatArray, rate: float) -> FloatArray:
+    """Causal one-pole follower at the cabin's own ring-down rate.
 
-    A forward pass then a backward pass of ``y' = rate * (x - y)``. The time constant is the
-    cabin's ring-down (``1 / (2 zeta omega)``), so this adds no knob: it blurs exactly over
-    "how long one kick keeps ringing". What it removes is the knot-to-knot stutter (each spline
-    knot - a pin position - nudges the cabin); what it keeps is the swell of a bend, like a
-    bending-moment diagram being the smooth integral of the load.
+    Only the past and the present: heat can't show up before the thing that causes it.
     """
     n = x.size
     if n < 2 or rate <= 0.0:
@@ -223,11 +219,7 @@ def _ring_smooth(t: FloatArray, x: FloatArray, rate: float) -> FloatArray:
     y[0] = x[0]
     for i in range(1, n):
         y[i] = a[i - 1] * y[i - 1] + (1.0 - a[i - 1]) * x[i]
-    z = np.empty(n, dtype=np.float64)
-    z[-1] = y[-1]
-    for i in range(n - 2, -1, -1):
-        z[i] = a[i] * z[i + 1] + (1.0 - a[i]) * y[i]
-    return z
+    return y
 
 
 def heat_bursts(
@@ -332,9 +324,8 @@ class Ride:
     # jerk_tan = d(coaster_tan)/dt, jerk_norm = d(coaster_norm)/dt.
     jerk_tan: FloatArray | None = None
     jerk_norm: FloatArray | None = None
-    # Cabin energy |dp/dt|^2 + omega^2 |p - T|^2 of the gondola riding forward / backward.
+    # Cabin energy |dp/dt|^2 + omega^2 |p - T|^2 of the gondola, ridden forward.
     cabin_energy: FloatArray | None = None
-    cabin_energy_back: FloatArray | None = None
     # Heat: how much the ride is *changing* here. Stroke width = sqrt(heat).
     heat: FloatArray | None = None
 
@@ -482,30 +473,20 @@ def ride_path(
     jerk_tan = coaster_speed * (-tx * bend)
     jerk_norm = coaster_speed * (-3.0 * ty * bend + v_c2 * bend_rate)
 
-    # Car 2 (bottom): 2-axis underdamped Gondola riding at the coaster's energy speed.
+    # Car 2 (bottom): underdamped gondola riding at the coaster's energy speed, forward only.
     # swing_x = cabin angle off its rest, swing_y = its angular rate / omega (phase plane).
     omega = _cabin_omega_geom(bend, total_len)
-    swing_x, swing_y, cabin_energy, env_fwd = _gondola(s_eval, bend, coaster_speed, omega)
-    # Same gondola, same string, driven the other way. Not a second path: one string, ridden
-    # in both directions, so a bend's ring shows up on both of its flanks (the original pitch's
-    # "run forward + backward", and "each feature keeps its flanks"). Reversing the direction
-    # flips the sign of the bend.
-    _, _, back_rev, env_back_rev = _gondola(
-        total_len - s_eval[::-1], -bend[::-1], coaster_speed[::-1], omega
-    )
-    cabin_energy_back = back_rev[::-1].copy()
-    env_back = env_back_rev[::-1].copy()
+    swing_x, swing_y, cabin_energy, _ = _gondola(s_eval, bend, coaster_speed, omega)
 
-    # Heat = how hard the ride is *changing*: the cabin's wobble loudness, ridden both ways.
-    # The cabin only moves when the turn rate changes, then rings and dies out, so a steady
-    # climb, a steady bend or a straight line are cold and a bend lights up with its flanks.
+    # Heat = how hard the ride is *changing*: the cabin's wobble loudness. CAUSAL: the cabin
+    # only knows what it has already ridden through, so heat starts at a bend and rings on
+    # after it ("don't let it wobble forever. ammortize it"), never before. Edy on the old
+    # version (string ridden both ways + zero-phase blur): "the taut strip starts THICK as
+    # fuck? that shouldn't happen, because "how" would it happen? the rollercoaster starts
+    # normal, right?" - the backward ride arrived at the start still ringing from the bend.
     # The jerk channels are kept as Ride channels for the learned reader, but not summed in:
-    # jerk_norm carries d(bend)/ds, which on a cubic spline jumps at every knot (knot = pin
-    # position, i.e. the dots leaking back in); the cabin integrates the same information
-    # smoothly. Units: 1 / ride-time^2, g = 1.
-    heat = _ring_smooth(
-        clock, cabin_energy + cabin_energy_back, 2.0 * _CABIN_DAMPING * omega
-    )
+    # jerk_norm carries d(bend)/ds, which jumps at every knot (knot = pin = dots leaking in).
+    heat = _ring_follow(clock, cabin_energy, 2.0 * _CABIN_DAMPING * omega)
     hot_s = heat_bursts(s_eval, np.sqrt(heat), omega, clock)
     ruler = np.interp(s_eval, s_mid, prof)
 
@@ -526,6 +507,5 @@ def ride_path(
         jerk_tan=jerk_tan,
         jerk_norm=jerk_norm,
         cabin_energy=cabin_energy,
-        cabin_energy_back=cabin_energy_back,
         heat=heat,
     )

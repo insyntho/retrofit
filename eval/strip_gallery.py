@@ -143,8 +143,7 @@ def _render_family(
         ax = axes[r, 1]
         ax.plot(prog, np.abs(ride.jerk_tan), lw=1, label="|jerk tan|")
         ax.plot(prog, np.abs(ride.jerk_norm), lw=1, label="|jerk norm|")
-        ax.plot(prog, np.sqrt(ride.cabin_energy), lw=1.2, label="cabin fwd")
-        ax.plot(prog, np.sqrt(ride.cabin_energy_back), lw=1.2, ls="--", label="cabin back")
+        ax.plot(prog, np.sqrt(ride.cabin_energy), lw=1.2, label="cabin swing")
         ax.set_yscale("symlog", linthresh=0.1)
         ax.set_xlim(0, 1)
         ax.set_title("ride channels on s/L", fontsize=9, loc="left")

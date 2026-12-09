@@ -214,16 +214,17 @@ def test_hot_segments_are_heat_bursts() -> None:
         assert line_ride.hot_segments() == ()
         assert float(np.max(line_ride.stroke_width)) < 1e-9
 
-    # A parabola: one burst around the bend, both flanks cold.
+    # A parabola: one burst that starts after the cold left flank and holds the bend. Causal
+    # cabin: nothing before the bend ("the rollercoaster starts normal, right?"), the ring
+    # trails after it, so only the incoming flank is required to be cold.
     t_p = np.linspace(0.0, 1.0, 15)
     par = build_curve(build_trace(t_p, 0.05 + 4.0 * (t_p - 0.5) ** 2))
     wins = par.ride.hot_windows()
     assert len(wins) == 1
     w0, w1 = wins[0]
-    assert 0.0 < w0 < 0.5 < w1 < 1.0
+    assert 0.0 < w0 < 0.5 < w1
     width = par.ride.stroke_width
     assert float(width[0]) < 0.5 * float(np.max(width))
-    assert float(width[-1]) < 0.5 * float(np.max(width))
 
     # A sharp logistic: the foot and the shoulder bend, the straight middle is quieter, so the
     # midpoint is not inside any burst. (A gentler r = 15 at 15 pins merges into one burst.)

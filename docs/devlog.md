@@ -313,3 +313,12 @@ And on the sine crest: "am i stupid{ red is what i would EXPECT it to be? if any
 - Gallery left panel draws the dreptele (orange) between pins and string.
 - Known residual: the interpolating cubic overshoots a hair on very sharp monotone steps (exp k=20, logistic r=40, hill n=6). Heat gallery v4 shows no fake bursts from it. Akima is the drop-in if that ever matters.
 - Open: Otsu always splits two classes, so a gentle curve with ~1.3x width contrast (logistic r=8) still gets a "burst" on the faster (lower) bend. Physics-correct asymmetry, but contrast is mild.
+
+### 2026-12-09 (evening): heat is causal
+
+Edy on `03_logistic.png`, verbatim: "now this is a problem. this is logistic. but. look at the graph. it's basically an S curve almost like a digital pulse.  but the taut strip starts THICK as fuck? that shouldn't happen, because "how" would it happen? the rollercoaster starts normal, right? and the curve is only later? i guess this is because of my analogy of "the [car] knows the road so it knows how to brake"... but the car needs visibility. the car is only allowed to see like, dunno, 100 meters in front, right? just like when ur driving. u can't brake too early because why would you break, you wanna go fast (like just below the speed limit)!!! does that make sense? kinda? like why is it already fat?"
+
+- Cause (measured, logistic r=15 at s/L=0.03): forward cabin energy 0.07, backward cabin 9.1. The backward ride reached the start still ringing from the foot bend, and the zero-phase blur smeared heat backwards too.
+- Fix: cabin ridden forward only, heat = causal one-pole follower at the cabin's ring-down rate. Start of every string is now cold; heat starts at a bend and rings on after it.
+- Consequence: strips are asymmetric (ring trails the bend), so a parabola's outgoing flank stays warm. Test now only requires the incoming flank cold.
+- Tried and parked: a braking driver (min-time speed profile, grip and brakes at 1 g, lookahead = its own braking distance) + fore/aft cabin pitch. Start is cold, but the pitch drowns the swing and bang-bang braking makes hard-edged, fragmented strips. Sheets in /mnt/project-files/gallery/experiment-braking-driver/.
