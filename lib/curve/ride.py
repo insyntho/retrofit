@@ -41,24 +41,8 @@ _CRUISE = 1.0
 _CABIN_DECREMENT = 1.0
 _CABIN_DAMPING = _CABIN_DECREMENT / math.sqrt(_CABIN_DECREMENT**2 + 4.0 * math.pi**2)
 # Fallback natural frequency: one cycle per arena unit at crest speed (v = 1). ``ride_path``
-# overrides it with the string's own resolution (see ``_cabin_omega``).
+# overrides it from the string's geometry (see ``_cabin_omega_geom``).
 _CABIN_OMEGA = 2.0 * math.pi
-
-
-def _cabin_omega(spl_x: BSpline, total_len: float) -> float:
-    """Cabin natural frequency from the string's own resolution, not from a typed-in number.
-
-    A cubic B-spline with ``n`` control points has ``n - 1`` legs in its control polygon; it
-    cannot hold a feature finer than one leg. So the cabin gets one natural cycle per average
-    leg length, ridden at crest speed: ``omega = 2 pi (n - 1) / L``. With decrement 1 per cycle
-    a ring then dies out within about one leg of the string, so flats between features can go
-    quiet. (A cabin slower than the string's features just integrates the turning and never
-    calms down - that was the first gallery's failure.)
-    """
-    n_ctrl = int(np.asarray(spl_x.c).size)
-    if total_len <= 1e-12 or n_ctrl < 2:
-        return _CABIN_OMEGA
-    return 2.0 * math.pi * max(n_ctrl - 1, 1) / total_len
 _CHEBYSHEV_FOOT_DIV = 6.0
 _ARCH_BEND = (math.pi / 4.0) / math.sqrt(2.0)
 _LEGENDRE_P2_DIV = 12.0 * math.sqrt(5.0)
@@ -207,6 +191,44 @@ def _gondola(
 
 
 _E = math.e
+
+
+def _cabin_omega_geom(bend: FloatArray, total_len: float) -> float:
+    """Cabin frequency from the string's geometry: one cycle per tightest bend radius.
+
+    ``omega = 2 pi max|bend|`` (crest speed 1): the cabin's period is the time to travel the
+    radius of the sharpest bend the string has. Pin count does not enter, only the shape.
+    (First version used one cycle per control-polygon leg. That made the cabin hear every
+    knot - knots sit on pins - so the strip stuttered and changed with the number of dots.)
+    """
+    k = float(np.max(np.abs(bend))) if bend.size else 0.0
+    if not np.isfinite(k) or k <= 1e-12:
+        return 2.0 * math.pi / max(total_len, 1e-12)
+    return 2.0 * math.pi * k
+
+
+def _ring_smooth(t: FloatArray, x: FloatArray, rate: float) -> FloatArray:
+    """Zero-phase exponential smoothing in ride time at the cabin's own energy decay rate.
+
+    A forward pass then a backward pass of ``y' = rate * (x - y)``. The time constant is the
+    cabin's ring-down (``1 / (2 zeta omega)``), so this adds no knob: it blurs exactly over
+    "how long one kick keeps ringing". What it removes is the knot-to-knot stutter (each spline
+    knot - a pin position - nudges the cabin); what it keeps is the swell of a bend, like a
+    bending-moment diagram being the smooth integral of the load.
+    """
+    n = x.size
+    if n < 2 or rate <= 0.0:
+        return x.copy()
+    a = np.exp(-rate * np.diff(t))
+    y = np.empty(n, dtype=np.float64)
+    y[0] = x[0]
+    for i in range(1, n):
+        y[i] = a[i - 1] * y[i - 1] + (1.0 - a[i - 1]) * x[i]
+    z = np.empty(n, dtype=np.float64)
+    z[-1] = y[-1]
+    for i in range(n - 2, -1, -1):
+        z[i] = a[i] * z[i + 1] + (1.0 - a[i]) * y[i]
+    return z
 
 
 def heat_bursts(
@@ -464,7 +486,7 @@ def ride_path(
 
     # Car 2 (bottom): 2-axis underdamped Gondola riding at the coaster's energy speed.
     # swing_x = cabin angle off its rest, swing_y = its angular rate / omega (phase plane).
-    omega = _cabin_omega(spl_x, total_len)
+    omega = _cabin_omega_geom(bend, total_len)
     swing_x, swing_y, cabin_energy, env_fwd = _gondola(s_eval, bend, coaster_speed, omega)
     # Same gondola, same string, driven the other way. Not a second path: one string, ridden
     # in both directions, so a bend's ring shows up on both of its flanks (the original pitch's
@@ -483,7 +505,9 @@ def ride_path(
     # jerk_norm carries d(bend)/ds, which on a cubic spline jumps at every knot (knot = pin
     # position, i.e. the dots leaking back in); the cabin integrates the same information
     # smoothly. Units: 1 / ride-time^2, g = 1.
-    heat = env_fwd + env_back
+    heat = _ring_smooth(
+        clock, cabin_energy + cabin_energy_back, 2.0 * _CABIN_DAMPING * omega
+    )
     hot_s = heat_bursts(s_eval, np.sqrt(heat), omega)
     ruler = np.interp(s_eval, s_mid, prof)
 

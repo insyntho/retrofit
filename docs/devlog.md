@@ -71,6 +71,30 @@ inflection. Exponential decay: one burst at the knee, the long tail goes cold. P
 the peak, cold tail. Sine: the troughs burn hotter than the crests because the coaster is fastest at
 the bottom (energy speed), which is the physics, not a bug.
 
+### Follow-up same day: smoothing the strip (one bend = one swell)
+
+**Owner, verbatim (2026-12-09), on the parabola sheet:**
+
+> the taut strip is kinda weird. though it may be right! i half expected them to be... smoother? because if it's jittery like that it tells me the thing goes "MORE DATA" "oh it's ok" "MORE DATA" "nah it's fine" lol
+> because IN MY HEAD it's "one curve... the thickness should be smooth increasing then decreasing? no?"
+
+> if this was similar to anything i think
+> was the FUCKING effort diagrams in materials resistance I ALWAYS HATED
+
+- Cause: cabin period = one control-polygon leg, so every knot (= a pin) kicked it. Dots poking
+  through, like supports putting kinks in a moment diagram.
+- Fix 1: heat = cabin energy (both directions) smoothed zero-phase in ride time at the cabin's own
+  energy decay rate `2 zeta omega`. Replaces the release-only envelope. No new knob.
+- Fix 2 (from the pin-count check, 8/15/25 pins of the same curve): leg-based timing made the strip
+  depend on how many dots you had. The cabin is now timed off the shape: `omega = 2 pi max|bend|`
+  (one cycle per tightest bend radius). 15 and 25 pins now give near-identical strips; 8 pins
+  differ because the string itself is less resolved.
+- Cost: gentle curves get a slower cabin, so their strips are uniformly warm instead of having
+  sharp cold flanks (gentle exp, r = 15 logistic reads as one burst). Sharp features (k = 20 decay,
+  r = 40 logistic) give clean swells with cold sides. Shown to Edy.
+- tried and dropped: cabin period = one cubic basis support (4 legs). Smooth, but nothing ever
+  went cold.
+
 **Open (asked of Edy).** Logistic / sharp decay on the strip: the physics says 2 and 1 bursts, not
 "flat". Kept that pending an answer. Alpha/beta blocks are not built; the heat strip is the
 candidate replacement (Edy: "the heatmap is the closest thing and probably better?").

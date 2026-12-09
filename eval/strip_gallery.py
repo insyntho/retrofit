@@ -182,8 +182,12 @@ def main() -> None:
     ap.add_argument("--pins", type=int, default=15)
     ap.add_argument("--noise", type=float, default=0.0)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--invariance", action="store_true", help="only the pin-count sheet")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
+    if args.invariance:
+        print(render_pin_invariance(args.out))
+        return
     fams = _families()
     # One absolute width scale for every sheet, so "thin" means cold everywhere.
     w_ref = max(
@@ -202,6 +206,40 @@ def main() -> None:
             w_ref=w_ref,
         )
         print(p)
+
+
+
+def render_pin_invariance(out_dir: Path, pins: tuple[int, ...] = (8, 15, 25)) -> Path:
+    """Same true curve, different pin counts: do the strips agree? (box width must not be
+    an artifact of how many dots you had)."""
+    fams = _families()
+    picks = [
+        fams["05_parabola"][1],
+        fams["03_logistic"][1],
+        fams["02_exp_decay"][1],
+        fams["06_pulse"][1],
+        fams["09_wavy"][0],
+    ]
+    fig, axes = plt.subplots(len(picks), 1, figsize=(10, 2.2 * len(picks)))
+    for ax, (label, fn) in zip(axes, picks, strict=True):
+        for n in pins:
+            t = np.linspace(0.0, 1.0, n)
+            c = build_curve(build_trace(t, np.maximum(fn(t), 1e-6)))
+            r = c.ride
+            (ln,) = ax.plot(r.progress, r.stroke_width, lw=1.4, label=f"{n} pins")
+            L = float(r.distance[-1]) or 1.0
+            for a, b in r.hot_segments():
+                ax.plot([a / L, b / L], [0, 0], lw=5, color=ln.get_color(), alpha=0.5)
+        ax.set_title(label, fontsize=9, loc="left")
+        ax.set_xlim(0, 1)
+        ax.set_ylabel("stroke width")
+    axes[0].legend(fontsize=8)
+    axes[-1].set_xlabel("s / L   (bars at y = 0: hot bursts)")
+    fig.tight_layout()
+    path = out_dir / "10_pin_invariance.png"
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+    return path
 
 
 if __name__ == "__main__":
