@@ -5,15 +5,11 @@ owner's canonical workbench literally, with no tuned thresholds:
 
 1. **Raw pins** - the normalized dots ``(tau, u_mean)`` from the measurement contract.
 2. **Straight-line linkage** - the initial string is the polyline through every pin.
-3. **Drop nodes that are too close & round the corners** - a pin is redundant when its
-   vertical deviation from the chord of its neighbours is inside the *measured* observation
-   noise ``sigma`` (vertical Ramer-Douglas-Peucker; ``sigma`` comes from replicates or from
-   local polynomial pseudo-residuals, never from a magic constant). The surviving pins become
-   the control polygon of a clamped cubic B-spline (chord-length Greville knots, Schoenberg
-   1946). A cubic B-spline is exactly corner rounding: it is C^2, stays in the convex hull of
-   the control polygon, and is *allowed to overshoot* the polyline between pins.
-4. **Ride** - ``ride_path`` sends the physical Tracers along the exact spline
-   (Rollercoaster + 2-axis Butterworth Gondola + TLS ruler).
+3. **Round the corners** - the dots are exact (owner, 2026-12-09: "we assume the dots are
+   "perfect" and that there is no noise"). Pins that lie exactly on the line through their
+   neighbours add nothing and are dropped; a C^2 cubic then goes *through* every remaining pin
+   and is free to overshoot between them.
+4. **Ride** - ``ride_path`` sends the coaster and the gondola along the exact string.
 5. **Pull taut** - arc length ``s`` is the pulled-taut coordinate (``progress = s / L`` in
    ``[0, 1]``) and the local stretch ``ds / dtau`` is the variable stroke width of the string
    once pulled straight. ``Ride.progress`` / ``Ride.stroke_width`` expose both.
@@ -25,10 +21,10 @@ physical units of time and concentration.
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.interpolate import BSpline
+from scipy.interpolate import BSpline, make_interp_spline
 
 from lib.curve.geometry import talbot_aspect
-from lib.curve.pen import chord_greville_knots, estimate_noise
+from lib.curve.pen import estimate_noise
 from lib.types import FloatArray, TraceData
 
 # A cubic is the lowest-degree polynomial with continuous curvature (C^2): the minimal
@@ -89,25 +85,32 @@ def round_corners(
     kx: float = 1.0,
     ky: float = 1.0,
 ) -> tuple[BSpline, BSpline]:
-    """Step 3b: round the polyline corners with a clamped cubic B-spline.
+    """Step 3: round the polyline's corners with a cubic that passes through every pin.
 
-    The surviving pins are the control polygon; chord-length Greville knots make the spline
-    parameter follow the string itself. The curve is C^2, stays in the convex hull of the
-    polygon (it cannot invent a peak the pins do not support), and rounds every corner.
+    Owner, 2026-12-09: "we assume the dots are "perfect" and that there is no noise. that is
+    one assumption we make." So the pins are points the string goes *through*, not magnets.
+    Between pins the cubic is free to swing past them (overshoot allowed), which is how a peak
+    that falls between two pins gets put where the neighbouring slopes say it is.
+
+    The string is parameterized by time itself (``q`` = normalized time), so ``x(q)`` is a
+    straight line and ``y(q)`` is the not-a-knot interpolating cubic through the pins. (The
+    previous control-point B-spline with chord-length knots shaved peaks and pushed them toward
+    the steeper side: a sine crest at 0.167 came out at 0.177.)
     """
     xc = np.asarray(tau_ctrl, dtype=np.float64) * kx
     yc = np.asarray(u_ctrl, dtype=np.float64) * ky
+    lin = np.array([0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], dtype=np.float64)
+    spl_x = BSpline(lin, np.linspace(xc[0], xc[-1], 4), 3)
     if xc.size == 2:
-        # Two pins: the rounded string is just the segment, written as one cubic piece so
-        # the ride can still take two exact derivatives.
-        knots = np.array([0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], dtype=np.float64)
-        return (
-            BSpline(knots, np.linspace(xc[0], xc[1], 4), 3),
-            BSpline(knots, np.linspace(yc[0], yc[1], 4), 3),
-        )
+        return spl_x, BSpline(lin, np.linspace(yc[0], yc[1], 4), 3)
+    q = (xc - xc[0]) / (xc[-1] - xc[0])
     degree = max(2, min(_STRING_DEGREE, xc.size - 1))
-    knots = chord_greville_knots(xc, yc, degree)
-    return BSpline(knots, xc, degree), BSpline(knots, yc, degree)
+    spl_y = make_interp_spline(q, yc, k=degree)
+    if degree < 3:
+        # Raise to a cubic representation so the ride can always take three derivatives.
+        dense = np.linspace(0.0, 1.0, 64)
+        spl_y = make_interp_spline(dense, spl_y(dense), k=3)
+    return spl_x, spl_y
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,18 +159,19 @@ def _rounded_at(
     return keep, spl_x, spl_y, float(np.max(np.abs(y_eval - y_poly)))
 
 
-def build_string(trace: TraceData, *, denoise: bool = True) -> StringWorkbench:
+def build_string(trace: TraceData, *, denoise: bool = False) -> StringWorkbench:
     """Run steps 1-3 of the canonical workbench on one normalized trace.
 
-    ``denoise=False`` keeps every pin (noise tolerance zero), which is the exact interpolation
-    used for ground-truth curves; the corner rounding is identical in both cases.
+    Owner, 2026-12-09, verbatim: "we assume the dots are "perfect" and that there is no noise.
+    that is one assumption we make. it always has to follow the same thing / raw points ->
+    connect with 1D straight lines -> smoothing and whatever".
 
-    When denoising, the prune tolerance starts at the measured noise ``sigma`` (the largest
-    prune the data can justify) and is *bisected downward* until the rounded string stays
-    within ``sigma`` of the pin polyline. This keeps the maximum parsimony that is still
-    consistent with the measurements - the resolution of the bisection is machine precision,
-    not a tuning constant.
+    So: pins -> polyline -> drop only pins that lie exactly on the line through their
+    neighbours (they add nothing) -> a cubic through the rest. ``denoise`` is kept for API
+    compatibility and has no effect. ``noise`` is still estimated and reported for Stage II,
+    but it does not shape the string.
     """
+    del denoise
     tau = np.asarray(trace.tau, dtype=np.float64)
     u = np.asarray(trace.u_mean, dtype=np.float64)
     priority, height = link_pins(tau, u)
@@ -177,35 +181,7 @@ def build_string(trace: TraceData, *, denoise: bool = True) -> StringWorkbench:
     kx, ky = 1.0 / np.sqrt(banking), np.sqrt(banking)
     floor = _EPS * max(float(np.ptp(height)), 1.0)
 
-    if not denoise:
-        keep, spl_x, spl_y, rounding = _rounded_at(
-            priority, height, 0.0, kx=kx, ky=ky
-        )
-        tolerance = 0.0
-    else:
-        # The string must stay within the measurement band (noise, or float64's own
-        # resolution when the data are exact). That band is the only acceptance criterion.
-        band = max(float(noise), floor)
-        keep, spl_x, spl_y, rounding = _rounded_at(priority, height, 0.0, kx=kx, ky=ky)
-        tolerance = 0.0
-        if rounding <= band:
-            cand = _rounded_at(priority, height, band, kx=kx, ky=ky)
-            if cand[3] <= band:
-                keep, spl_x, spl_y, rounding = cand
-                tolerance = band
-            else:
-                lo = 0.0
-                hi = band
-                while hi - lo > _EPS * max(hi, 1.0):
-                    mid = 0.5 * (lo + hi)
-                    cand = _rounded_at(priority, height, mid, kx=kx, ky=ky)
-                    if cand[3] <= band:
-                        lo = mid
-                        keep, spl_x, spl_y, rounding = cand
-                        tolerance = mid
-                    else:
-                        hi = mid
-
+    keep, spl_x, spl_y, rounding = _rounded_at(priority, height, floor, kx=kx, ky=ky)
     kept_tau, kept_u = priority[keep], height[keep]
     return StringWorkbench(
         pins_tau=priority,
@@ -216,7 +192,7 @@ def build_string(trace: TraceData, *, denoise: bool = True) -> StringWorkbench:
         spline_y=spl_y,
         banking=float(banking),
         noise=float(noise),
-        prune_tolerance=float(tolerance),
+        prune_tolerance=float(floor),
         rounding_error=float(rounding),
     )
 

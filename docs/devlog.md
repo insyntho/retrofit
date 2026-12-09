@@ -301,3 +301,15 @@ A deep web-research pass was run; the full report is at
 1. Trim the registry and training config to the conference set; check downstream.
 2. Run the separability matrix over the three nuclei and their modifiers.
 3. Rename the classes (aliases preserved) once names are chosen.
+
+### 2026-12-09 (later): the string goes THROUGH the dots
+
+Edy, verbatim: "no that's the thing y'all keep saying "on noisy data" is NOT a thing we assume the dots are "perfect" and that there is no noise. that is one assumption we make. it always has to follow the same thing raw points -> connect with 1D straight lines -> smoothing and whatever so please, in the graphs, also draw me the "dreptele" which connect the dots so we can SEE the process work."
+
+And on the sine crest: "am i stupid{ red is what i would EXPECT it to be? if anything from the straight lines it would be skewed to the left not the right"
+
+- Cause of the skew: chord-length knots on the control-point B-spline (crest at 0.1765 vs truth 0.1667). Uniform knots: 0.1705. Interpolating C2 not-a-knot cubic through the pins: 0.1665.
+- `round_corners` is now that interpolating cubic (x linear in time). `build_string(denoise=...)` is ignored; RDP prunes only exactly collinear pins.
+- Gallery left panel draws the dreptele (orange) between pins and string.
+- Known residual: the interpolating cubic overshoots a hair on very sharp monotone steps (exp k=20, logistic r=40, hill n=6). Heat gallery v4 shows no fake bursts from it. Akima is the drop-in if that ever matters.
+- Open: Otsu always splits two classes, so a gentle curve with ~1.3x width contrast (logistic r=8) still gets a "burst" on the faster (lower) bend. Physics-correct asymmetry, but contrast is mild.

@@ -2,7 +2,8 @@
 
 The point is to *look* before Phase 3 trains anything on the strip. Each row is one curve:
 
-1. left: the sparse pins (grey) and the string built from them (black), hot bursts shaded;
+1. left: the pins (grey), the straight lines joining them (dreptele, orange), and the string
+   smoothed from them (black), hot bursts shaded;
 2. middle: the ride channels on s/L - felt jerk (tangential, normal) and the gondola's ringing
    amplitude riding forward and backward;
 3. right: the pulled-taut strip. Stroke width = sqrt(heat), drawn as a band along s/L, so it
@@ -129,6 +130,7 @@ def _render_family(
         ax = axes[r, 0]
         y_true = np.asarray(fn(t_dense), dtype=np.float64) / ys
         ax.plot(t_dense, y_true, color="#bbbbbb", lw=1, ls="--", label="truth")
+        ax.plot(curve.trace.tau, curve.trace.u_mean, color="#e07b39", lw=0.9, label="dreptele (straight lines)")
         ax.plot(curve.trace.tau, curve.trace.u_mean, "o", color="#777777", ms=4, label="pins")
         ax.plot(curve.time, curve.height, color="black", lw=1.6, label="string")
         for a, b in ride.hot_windows():
