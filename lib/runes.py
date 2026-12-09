@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from scipy.optimize import least_squares
 
+from lib.curve.taut import TautString, as_taut
 from lib.types import FloatArray
 
 if TYPE_CHECKING:
@@ -513,15 +514,14 @@ def _fit_string_shapes(
     x: FloatArray,
     u: FloatArray,
     *,
-    n_obs: int,
-    sigma_data: float,
+    n_dof: int,
 ) -> tuple[RuneShapeMatch, ...]:
     """Score every conference Rune on the pulled-taut string segment ``(x, u)`` via Schwarz BIC.
 
     ``(x, u)`` are sampled uniformly along pulled-taut arc length so ``rmse_u`` is the continuous
     L^2 arc-length discrepancy (independent of grid density). Parsimony and posterior weights use
-    exact Schwarz BIC with the data's own pin count ``n_obs`` and noise scale ``sigma_data`` —
-    zero arbitrary penalty or temperature constants.
+    Schwarz BIC with the noise variance profiled out and ``n_dof`` = the string's own control
+    points in the window. Nothing here sees the dots.
     """
     u_amp = max(float(np.ptp(u)), 0.1 * float(np.max(np.abs(u))), 1e-6)
     n_pts = max(int(x.size), 1)
@@ -727,19 +727,21 @@ def _fit_string_shapes(
     p_pu[2], p_pu[3] = math.exp(float(q_pu[2])), math.exp(float(q_pu[3]))
     raw_entries.append((two_exp_rune, "Pulse", *_errs(rss_pu), 4, p_pu, True))
 
-    # Exact Schwarz BIC on the continuous pulled-taut string using data-derived noise & pin budget.
-    n_eff = max(int(n_obs), 2)
+    # Schwarz BIC on the continuous string with the noise variance profiled out
+    # (n * ln(RSS / n) + k * ln n; Schwarz 1978 for the Gaussian case with unknown sigma). No
+    # dot-derived sigma enters: n is the string's own degrees of freedom (its control points in
+    # this window). This ranking is the interim Stage-I verdict until the learned rune reader
+    # replaces it (plan Phase 3); it is kept only so Stage I still answers something.
+    n_eff = max(int(n_dof), 2)
     log_n = math.log(n_eff)
-    min_rmse = min(entry[2] for entry in raw_entries)
-    eps_floor = math.sqrt(float(np.finfo(np.float64).eps))
-    sigma_scale = max(float(sigma_data), float(min_rmse), eps_floor)
+    eps_floor = math.sqrt(float(np.finfo(np.float64).eps)) * u_amp
 
     scored = [
         (
             rune,
             obj_name,
             nrmse,
-            n_eff * (rmse_u / sigma_scale) ** 2 + n_params * log_n,
+            n_eff * math.log(max(rmse_u, eps_floor) ** 2) + n_params * log_n,
             n_params,
             params,
             opp,
@@ -773,47 +775,37 @@ def _fit_string_shapes(
 
 
 def _sample_string_window(
-    curve: "Curve",
+    string: TautString,
     tau_start: float,
     tau_end: float,
 ) -> tuple[FloatArray, FloatArray, int]:
     """Dense uniform-time samples of the continuous string on ``[tau_start, tau_end]``.
 
-    Reads ``curve.time`` / ``curve.height`` (the fitted string, never the raw jagged dots),
-    reparameterizes the window to ``x in [0, 1]``, and counts how many pins fall inside for
-    the exact BIC sample size ``n_obs``. Uniform in normalized time keeps each family in its
-    own natural independent variable, so e.g. an exponential is exactly linear in the log-y
-    Chart instead of being distorted by arc-length clustering near steep flanks.
+    Reads the string only. Returns ``(x, u, n_dof)`` where ``n_dof`` is how many of the
+    string's own control points fall inside the window. Uniform in normalized time keeps each
+    family in its own natural independent variable, so an exponential is exactly linear in
+    the log-y Chart instead of being distorted by arc-length clustering near steep flanks.
     """
     ts = float(np.clip(tau_start, 0.0, 1.0))
     te = float(np.clip(tau_end, ts, 1.0))
-    n_arc = int(curve.time.size)
+    n_arc = int(string.time.size)
     tau_q = np.linspace(ts, te, n_arc, dtype=np.float64)
-    u_q = np.interp(tau_q, curve.time, curve.height)
+    u_q = np.interp(tau_q, string.time, string.height)
     span = max(float(tau_q[-1] - tau_q[0]), 1e-9)
     x_q = (tau_q - float(tau_q[0])) / span
-    n_in = int(np.sum((curve.trace.tau >= ts - 1e-9) & (curve.trace.tau <= te + 1e-9)))
-    return x_q, u_q, max(n_in, 2)
+    return x_q, u_q, max(string.controls_in(ts, te), 2)
 
 
-def _effective_noise_scale(curve: "Curve") -> float:
-    """Data-derived noise scale in normalized ``u`` units (zero free constants).
+def read_string_shape(source: "TautString | Curve") -> StringShape:
+    """Stage I: read Charts, Runes, and shape confidence set from the pulled-taut string & Ride.
 
-    Uses exact replicate SD when replicates exist; otherwise ``min(noise, rmse)`` so noisy curves
-    retain their empirical noise floor while noiseless sparse curves aren't penalized by curvature
-    pseudo-residuals.
+    A ``Curve`` is accepted for convenience but is immediately cut down to its ``TautString``:
+    nothing below this line can see the dots.
     """
-    if curve.trace.replicate_var is not None and curve.trace.replicate_var > 0.0:
-        return float(curve.noise)
-    return float(min(curve.noise, curve.rmse))
-
-
-def read_string_shape(curve: "Curve") -> StringShape:
-    """Stage I: read Charts, Runes, and shape confidence set from the pulled-taut string & Ride."""
-    sigma_data = _effective_noise_scale(curve)
+    curve = as_taut(source)
     x_full, u_full, n_full = _sample_string_window(curve, 0.0, 1.0)
     linearity = chart_linearity_on_string(x_full, u_full)
-    matches = _fit_string_shapes(x_full, u_full, n_obs=n_full, sigma_data=sigma_data)
+    matches = _fit_string_shapes(x_full, u_full, n_dof=n_full)
     top = matches[0]
 
     min_bic = top.score
@@ -829,7 +821,7 @@ def read_string_shape(curve: "Curve") -> StringShape:
             best_w = top
         else:
             xw, uw, nw = _sample_string_window(curve, w0, w1)
-            best_w = _fit_string_shapes(xw, uw, n_obs=nw, sigma_data=sigma_data)[0]
+            best_w = _fit_string_shapes(xw, uw, n_dof=nw)[0]
         win_runes.append(
             WindowRune(
                 window_index=idx,

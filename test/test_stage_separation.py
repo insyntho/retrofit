@@ -12,9 +12,11 @@ from lib import (
     stage1_read_shape,
     stage2_fit_parameters,
 )
+from lib.curve.taut import DOT_DERIVED_NAMES, TautString
 from lib.objects import Exponential, Linear, Logistic, Pulse
 from lib.runes import Chart
 from lib.types import Stage1Result, Stage2Result
+from src.model.features import extract_curve_features
 
 
 def _logistic_trace():
@@ -35,20 +37,51 @@ def test_stage1_carries_no_parameter_fit_and_reads_only_the_string() -> None:
         assert not hasattr(match, "theta")
         assert not hasattr(match, "aicc")
 
-    # Replace every raw dot height with zeros but keep the string: the shape must not move.
+
+
+def test_stage1_cannot_reach_the_dots() -> None:
+    """Build the string, throw the dots away, and run every Stage-I reader on what's left.
+
+    Owner, 2026-12-09: "once you have the string, ignore the dots and whatever. you only have
+    the wavy bendy path". The TautString has no field that remembers the dots, and the readers
+    give identical answers whether they start from the Curve or from the bare string.
+    """
+    trace = _logistic_trace()
     curve = build_curve(trace)
-    fake_trace = replace(
-        trace,
-        u_mean=np.zeros_like(trace.u_mean),
-        y_raw=np.zeros_like(trace.y_raw),
+    string = curve.taut
+    assert isinstance(string, TautString)
+    field_names = {f.name for f in fields(TautString)}
+    assert not (field_names & DOT_DERIVED_NAMES), field_names & DOT_DERIVED_NAMES
+
+    # Poison every dot-derived field on the Curve. If any Stage-I reader still looked at the
+    # dots, the noise, the residuals or the pin layout, its answer would move.
+    rng = np.random.default_rng(0)
+    poisoned = replace(
+        curve,
+        trace=replace(
+            trace,
+            u_mean=rng.uniform(0, 5, trace.u_mean.size),
+            y_raw=rng.uniform(0, 5, trace.y_raw.shape),
+        ),
+        noise=0.37,
+        rmse=0.91,
+        residual=rng.normal(size=curve.residual.size),
+        sample_time=np.sort(rng.uniform(0, 1, curve.sample_time.size)),
+        gap=rng.uniform(size=curve.gap.size),
+        corridor_low=-np.ones_like(curve.corridor_low),
+        corridor_high=np.ones_like(curve.corridor_high),
     )
-    shape_real = read_string_shape(curve)
-    shape_fake = read_string_shape(replace(curve, trace=fake_trace))
-    assert shape_real.primary_rune == shape_fake.primary_rune
-    assert shape_real.contenders == shape_fake.contenders
-    assert [m.object_name for m in shape_real.matches] == [
-        m.object_name for m in shape_fake.matches
-    ]
+
+    from_string = read_string_shape(string)
+    from_poison = read_string_shape(poisoned)
+    assert from_string.primary_rune == from_poison.primary_rune
+    assert from_string.contenders == from_poison.contenders
+    assert [m.score for m in from_string.matches] == [m.score for m in from_poison.matches]
+
+    ch_a, ctx_a = extract_curve_features(string)
+    ch_b, ctx_b = extract_curve_features(poisoned)
+    np.testing.assert_array_equal(ch_a, ch_b)
+    np.testing.assert_array_equal(ctx_a, ctx_b)
 
 
 def test_stage2_runs_without_stage1() -> None:

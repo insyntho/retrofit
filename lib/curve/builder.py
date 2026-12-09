@@ -27,6 +27,7 @@ from lib.curve.geometry import (
 from lib.curve.pen import check_flank_ceiling
 from lib.curve.ride import Ride, ride_path
 from lib.curve.string import build_string
+from lib.curve.taut import TautString
 from lib.types import FloatArray, TraceData
 
 PARAMETER_GLOSSARY: dict[str, str] = {
@@ -100,6 +101,7 @@ class Curve:
     ceiling_violation: float
     banking: float
     control_count: int
+    control_time: FloatArray
     dropped_count: int
     rounding_error: float
 
@@ -140,6 +142,11 @@ class Curve:
     max_gap: float
     corridor_low: FloatArray
     corridor_high: FloatArray
+
+    @property
+    def taut(self) -> "TautString":
+        """The Stage-I view: the string and its ride only. The dots stay behind."""
+        return TautString.from_curve(self)
 
     @property
     def taut_progress(self) -> FloatArray:
@@ -239,6 +246,7 @@ def build_curve(trace: TraceData, *, config: CurveConfig | None = None) -> Curve
         ceiling_violation=float(ceiling_viol),
         banking=banking,
         control_count=int(tau_ctrl.size),
+        control_time=np.asarray(tau_ctrl, dtype=np.float64),
         dropped_count=int(string.dropped_count),
         rounding_error=float(string.rounding_error),
         length=length,

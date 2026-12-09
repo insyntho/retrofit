@@ -14,6 +14,7 @@ from lib.curve.pen import (
     whittaker_smoother,
 )
 from lib.curve.ride import Ride, ride_path, ruler_profile_on_grid
+from lib.curve.taut import TautString, as_taut
 from lib.curve.significance import CornerTest, corner_test, corner_test_many
 from lib.curve.string import (
     StringWorkbench,
@@ -30,6 +31,8 @@ __all__ = [
     "PARAMETER_GLOSSARY",
     "Ride",
     "StringWorkbench",
+    "TautString",
+    "as_taut",
     "build_curve",
     "build_string",
     "chord_greville_knots",
