@@ -1,0 +1,41 @@
+{
+ "id": "plain-plain-m1_19",
+ "blind_no": 127,
+ "object": "plain-plain-m1",
+ "rune": {
+  "y": "plain",
+  "x": "plain",
+  "m": 1,
+  "osc": false
+ },
+ "formula": "y = s*u; u = t",
+ "params": {
+  "x": "plain",
+  "base": {
+   "slope_sign": -1.0
+  }
+ },
+ "n_pins": 8,
+ "pin_layout": "uniform",
+ "pins_t": [
+  0.0,
+  0.142857,
+  0.285714,
+  0.428571,
+  0.571429,
+  0.714286,
+  0.857143,
+  1.0
+ ],
+ "pins_y": [
+  1.0,
+  0.865714,
+  0.731429,
+  0.597143,
+  0.462857,
+  0.328571,
+  0.194286,
+  0.06
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

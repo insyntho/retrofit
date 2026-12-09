@@ -1,0 +1,95 @@
+{
+ "id": "mixed_36",
+ "blind_no": 350,
+ "object": "mixed",
+ "rune": null,
+ "formula": "piecewise: each piece = its rune's curve, affinely mapped to [start, start+delta] on [t0, t1]",
+ "params": {
+  "kind": "sequence",
+  "pieces": [
+   {
+    "t0": 0.0,
+    "t1": 0.587976,
+    "object": "log-plain-m2",
+    "rune_params": {
+     "x": "plain",
+     "base": {
+      "k1": 1.014986,
+      "k2": 3.822254,
+      "kind": "pulse (opposite signs)"
+     }
+    },
+    "formula": "y = exp(-k1*u) - exp(-k2*u); u = t",
+    "start": 0.354973,
+    "delta": 0.964877
+   },
+   {
+    "t0": 0.587976,
+    "t1": 1.0,
+    "object": "plain-plain-m1",
+    "rune_params": {
+     "x": "plain",
+     "base": {
+      "slope_sign": -1.0
+     }
+    },
+    "formula": "y = s*u; u = t",
+    "start": 1.319849,
+    "delta": -0.842385
+   }
+  ]
+ },
+ "n_pins": 23,
+ "pin_layout": "jittered",
+ "pins_t": [
+  0.0,
+  0.051689,
+  0.076954,
+  0.122998,
+  0.171841,
+  0.226206,
+  0.268743,
+  0.316574,
+  0.36041,
+  0.406689,
+  0.466792,
+  0.499935,
+  0.534739,
+  0.602157,
+  0.639206,
+  0.68603,
+  0.733218,
+  0.759788,
+  0.821563,
+  0.852263,
+  0.903973,
+  0.95791,
+  1.0
+ ],
+ "pins_y": [
+  0.060026,
+  0.473686,
+  0.616801,
+  0.802828,
+  0.920498,
+  0.984268,
+  1.0,
+  0.993265,
+  0.971494,
+  0.937866,
+  0.884415,
+  0.852322,
+  0.817684,
+  0.743092,
+  0.687808,
+  0.617936,
+  0.547522,
+  0.507874,
+  0.415693,
+  0.369882,
+  0.292721,
+  0.212236,
+  0.149428
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

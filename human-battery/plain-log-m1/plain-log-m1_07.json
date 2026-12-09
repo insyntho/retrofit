@@ -1,0 +1,46 @@
+{
+ "id": "plain-log-m1_07",
+ "blind_no": 254,
+ "object": "plain-log-m1",
+ "rune": {
+  "y": "plain",
+  "x": "log",
+  "m": 1,
+  "osc": false
+ },
+ "formula": "y = s*u; u = log(1 + t/t0) / log(1 + 1/t0)",
+ "params": {
+  "x": "log",
+  "t0": 0.087006,
+  "base": {
+   "slope_sign": -1.0
+  }
+ },
+ "n_pins": 10,
+ "pin_layout": "uniform",
+ "pins_t": [
+  0.0,
+  0.111111,
+  0.222222,
+  0.333333,
+  0.444444,
+  0.555556,
+  0.666667,
+  0.777778,
+  0.888889,
+  1.0
+ ],
+ "pins_y": [
+  1.0,
+  0.693685,
+  0.527953,
+  0.413679,
+  0.32637,
+  0.255698,
+  0.196326,
+  0.145134,
+  0.100138,
+  0.06
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

@@ -1,0 +1,97 @@
+{
+ "id": "mixed_02",
+ "blind_no": 70,
+ "object": "mixed",
+ "rune": null,
+ "formula": "y = sum_i weight_i * normalize01(component_i(t))",
+ "params": {
+  "kind": "sum",
+  "components": [
+   {
+    "object": "plain-log-m1",
+    "weight": 0.631911,
+    "rune_params": {
+     "x": "log",
+     "t0": 0.058933,
+     "base": {
+      "slope_sign": 1.0
+     }
+    },
+    "formula": "y = s*u; u = log(1 + t/t0) / log(1 + 1/t0)"
+   },
+   {
+    "object": "logit-log-m2-osc",
+    "weight": -0.945476,
+    "rune_params": {
+     "x": "log",
+     "t0": 0.355211,
+     "base": {
+      "r1": 14.642185,
+      "mid1": 0.271709,
+      "r2": 23.21194,
+      "mid2": 0.809356,
+      "a2": 0.823165,
+      "kind": "two-step (same sign)"
+     },
+     "osc": {
+      "cycles_in_u": 1.516598,
+      "phase": 4.277802,
+      "amp": 0.296115,
+      "r_env": 22.147708,
+      "mid_env": 0.371061
+     }
+    },
+    "formula": "y = sigmoid(r1*(u-mid1)) + a2*sigmoid(r2*(u-mid2)) + range(base) * amp * sigmoid(r_env*(u-mid_env)) * sin(2*pi*cycles*u + phase); u = log(1 + t/t0) / log(1 + 1/t0)"
+   }
+  ]
+ },
+ "n_pins": 21,
+ "pin_layout": "jittered",
+ "pins_t": [
+  0.0,
+  0.058832,
+  0.115297,
+  0.136229,
+  0.189555,
+  0.233097,
+  0.287904,
+  0.350899,
+  0.386489,
+  0.459975,
+  0.510213,
+  0.535719,
+  0.597578,
+  0.65447,
+  0.70198,
+  0.764443,
+  0.787499,
+  0.838111,
+  0.887715,
+  0.964207,
+  1.0
+ ],
+ "pins_y": [
+  0.541051,
+  0.728327,
+  0.734442,
+  0.699846,
+  0.544234,
+  0.391684,
+  0.34098,
+  0.507674,
+  0.639833,
+  0.880039,
+  0.97764,
+  1.0,
+  0.969404,
+  0.836329,
+  0.673346,
+  0.454817,
+  0.384483,
+  0.25628,
+  0.16395,
+  0.078592,
+  0.060231
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

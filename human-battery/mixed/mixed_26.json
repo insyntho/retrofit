@@ -1,0 +1,129 @@
+{
+ "id": "mixed_26",
+ "blind_no": 369,
+ "object": "mixed",
+ "rune": null,
+ "formula": "piecewise: each piece = its rune's curve, affinely mapped to [start, start+delta] on [t0, t1]",
+ "params": {
+  "kind": "sequence",
+  "pieces": [
+   {
+    "t0": 0.0,
+    "t1": 0.31484,
+    "object": "logit-log-m1-osc",
+    "rune_params": {
+     "x": "log",
+     "t0": 0.191699,
+     "base": {
+      "r": -15.929886,
+      "mid": 0.584498
+     },
+     "osc": {
+      "cycles_in_u": 1.038127,
+      "phase": 3.99073,
+      "amp": 0.673844,
+      "r_env": 13.403891,
+      "mid_env": 0.48877
+     }
+    },
+    "formula": "y = sigmoid(r*(u - mid)) + range(base) * amp * sigmoid(r_env*(u-mid_env)) * sin(2*pi*cycles*u + phase); u = log(1 + t/t0) / log(1 + 1/t0)",
+    "start": 0.274417,
+    "delta": 0.475926
+   },
+   {
+    "t0": 0.31484,
+    "t1": 0.496833,
+    "object": "logit-plain-m2",
+    "rune_params": {
+     "x": "plain",
+     "base": {
+      "r1": 10.050132,
+      "mid1": 0.161172,
+      "r2": 16.451695,
+      "mid2": 0.609151,
+      "a2": 0.452304,
+      "kind": "two-step (same sign)"
+     }
+    },
+    "formula": "y = sigmoid(r1*(u-mid1)) + a2*sigmoid(r2*(u-mid2)); u = t",
+    "start": 0.750343,
+    "delta": 0.844003
+   },
+   {
+    "t0": 0.496833,
+    "t1": 0.69706,
+    "object": "hold",
+    "start": 1.594346,
+    "delta": 0.0
+   },
+   {
+    "t0": 0.69706,
+    "t1": 1.0,
+    "object": "logit-plain-m1",
+    "rune_params": {
+     "x": "plain",
+     "base": {
+      "r": -11.270008,
+      "mid": 0.557499
+     }
+    },
+    "formula": "y = sigmoid(r*(u - mid)); u = t",
+    "start": 1.594346,
+    "delta": 0.764184
+   }
+  ]
+ },
+ "n_pins": 23,
+ "pin_layout": "jittered",
+ "pins_t": [
+  0.0,
+  0.042134,
+  0.092888,
+  0.142559,
+  0.18894,
+  0.22614,
+  0.274354,
+  0.333966,
+  0.347978,
+  0.401657,
+  0.462098,
+  0.490856,
+  0.537489,
+  0.577977,
+  0.630096,
+  0.694103,
+  0.728652,
+  0.784642,
+  0.829584,
+  0.872725,
+  0.898355,
+  0.95445,
+  1.0
+ ],
+ "pins_y": [
+  0.073127,
+  0.076495,
+  0.060246,
+  0.10362,
+  0.168169,
+  0.215149,
+  0.261515,
+  0.342448,
+  0.397878,
+  0.530182,
+  0.655245,
+  0.659966,
+  0.660142,
+  0.660142,
+  0.660142,
+  0.660142,
+  0.661565,
+  0.675382,
+  0.729921,
+  0.852406,
+  0.923309,
+  0.99004,
+  1.0
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

@@ -1,0 +1,59 @@
+{
+ "id": "log-plain-m2_20",
+ "blind_no": 202,
+ "object": "log-plain-m2",
+ "rune": {
+  "y": "log",
+  "x": "plain",
+  "m": 2,
+  "osc": false
+ },
+ "formula": "y = exp(-k1*u) - exp(-k2*u); u = t",
+ "params": {
+  "x": "plain",
+  "base": {
+   "k1": 1.397968,
+   "k2": 9.71089,
+   "kind": "pulse (opposite signs)"
+  }
+ },
+ "n_pins": 16,
+ "pin_layout": "uniform",
+ "pins_t": [
+  0.0,
+  0.066667,
+  0.133333,
+  0.2,
+  0.266667,
+  0.333333,
+  0.4,
+  0.466667,
+  0.533333,
+  0.6,
+  0.666667,
+  0.733333,
+  0.8,
+  0.866667,
+  0.933333,
+  1.0
+ ],
+ "pins_y": [
+  0.060383,
+  0.653777,
+  0.911561,
+  0.998382,
+  1.0,
+  0.960922,
+  0.904096,
+  0.841218,
+  0.77812,
+  0.717593,
+  0.66086,
+  0.608341,
+  0.560059,
+  0.515846,
+  0.475447,
+  0.43858
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

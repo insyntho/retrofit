@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Human battery labeller</title>
+<meta name="claude:search" content="A labelling tool for curve plots. You tap the plot to drop vertical rulers that split each curve into alternating blue (bending) and red (straight) segments, then each graph's labels download as a JSON file. Plain white chart with grey pins, an orange polyline and a black smooth curve, like an annotation or segmentation tool.">
+<style>
+  /* landscape app: desktop + tablet. top bar, big plot, big tap buttons at the bottom. */
+  :root { --blue:#2f6fde; --red:#e0413a; --ink:#111; --mute:#6b6b6b; --line:#ddd; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { height:100%; margin:0; overflow:hidden; }
+  body { font:15px/1.35 Inter, system-ui, -apple-system, Segoe UI, sans-serif; color:var(--ink); background:#f4f4f2;
+         display:grid; grid-template-rows:56px 1fr 76px; user-select:none; -webkit-user-select:none; }
+  header, footer { display:flex; align-items:center; gap:12px; padding:0 18px; background:#fff; }
+  header { border-bottom:1px solid var(--line); }
+  footer { border-top:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; }
+  .mute { color:var(--mute); font-size:13px; }
+  .grow { flex:1; }
+  button, select, input { font:inherit; }
+  button { height:52px; min-width:88px; padding:0 18px; border:1px solid #c9c9c9; border-radius:12px; background:#fff; cursor:pointer; font-weight:600; }
+  button:active { transform:translateY(1px); background:#eee; }
+  header button, header select { height:38px; min-width:0; font-weight:500; border-radius:9px; }
+  select { padding:0 8px; border:1px solid #c9c9c9; background:#fff; }
+  #completeBtn { background:#111; color:#fff; border-color:#111; min-width:210px; font-size:17px; }
+  #completeBtn:active { background:#333; }
+  #startBtn { min-width:170px; color:#fff; }
+  #startBtn.blue { background:var(--blue); border-color:var(--blue); }
+  #startBtn.red { background:var(--red); border-color:var(--red); }
+  #title { font-size:18px; font-weight:700; min-width:64px; }
+  main { position:relative; padding:12px 18px; min-height:0; }
+  #wrap { position:absolute; inset:12px 18px; background:#fff; border:1px solid var(--line); border-radius:14px; padding:8px; }
+  canvas { width:100%; height:100%; display:block; touch-action:none; cursor:crosshair; }
+  .pill { display:inline-block; padding:2px 9px; border-radius:99px; font-size:12.5px; color:#fff; }
+  .pill.blue { background:var(--blue); } .pill.red { background:var(--red); }
+  .modal { position:fixed; inset:0; background:rgba(20,20,20,.45); display:none; align-items:center; justify-content:center; z-index:10; }
+  .modal.on { display:flex; }
+  .card { background:#fff; border-radius:16px; padding:26px 28px; width:560px; display:flex; flex-direction:column; gap:14px; }
+  .card h2 { margin:0; font-size:22px; }
+  .card input[type=text] { height:52px; font-size:20px; padding:0 14px; border:1px solid #bbb; border-radius:10px; }
+  .card .row { display:flex; gap:10px; align-items:center; }
+  .card ul { margin:0; padding-left:20px; color:#333; }
+  .card textarea { width:100%; height:300px; font:12px/1.35 ui-monospace, monospace; }
+  #toast { position:fixed; left:50%; top:70px; transform:translateX(-50%); background:#111; color:#fff; padding:8px 14px;
+           border-radius:10px; font-size:13px; opacity:0; transition:opacity .2s; pointer-events:none; }
+  #toast.on { opacity:.92; }
+  #rotate { position:fixed; inset:0; background:#111; color:#fff; display:none; align-items:center; justify-content:center;
+            text-align:center; font-size:22px; padding:30px; z-index:20; }
+  @media (orientation: portrait) and (max-width: 1100px) { #rotate { display:flex; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Human battery</h1>
+  <span class="mute">labeller: <b id="whoShow">—</b></span>
+  <button id="switchBtn" title="change name / slot">change</button>
+  <span class="mute">slot <b id="slotShow">—</b></span>
+  <span class="grow"></span>
+  <span class="mute"><span class="pill blue">blue = bend</span> <span class="pill red">red = straight</span></span>
+  <span id="done" class="mute"></span>
+  <select id="mode" title="curve source">
+    <option value="battery">battery set</option>
+    <option value="random">∞ random</option>
+  </select>
+  <button id="exportBtn" title="all your labels in one file">export all</button>
+</header>
+<main><div id="wrap"><canvas id="cv"></canvas></div></main>
+<footer>
+  <button id="prevBtn">◀</button>
+  <span id="title">#—</span>
+  <span id="status" class="mute"></span>
+  <span class="grow"></span>
+  <button id="startBtn" class="blue" title="which colour the first segment is (S)">starts BLUE</button>
+  <button id="undoBtn" title="remove last ruler (Z)">undo</button>
+  <button id="clearBtn">clear</button>
+  <button id="skipBtn" title="next without saving (K)">skip</button>
+  <button id="completeBtn" title="save, download this graph's JSON, next (Enter / N)">complete ▶</button>
+</footer>
+
+<div id="join" class="modal"><div class="card">
+  <h2>Who's labelling?</h2>
+  <input id="who" type="text" placeholder="your name" autocomplete="off">
+  <div class="row"><span class="mute">slot</span>
+    <select id="slot" style="height:44px">
+      <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+      <option value="4">4</option><option value="5">5</option><option value="0">all, in order</option>
+    </select>
+    <span class="mute">(5 of you: pick different slots; everyone shares the first 10)</span>
+  </div>
+  <ul>
+    <li>Tap the plot to drop a vertical ruler. Tap a ruler to remove it.</li>
+    <li>Segments alternate <span class="pill blue">blue = interesting, the heading turns</span> and <span class="pill red">red = flat, straight at any slope</span>.</li>
+    <li>"starts BLUE / RED" flips which colour comes first. No rulers = one colour for the whole graph.</li>
+    <li><b>complete</b> saves, downloads that graph's JSON, and moves on. Send the files over when done.</li>
+  </ul>
+  <div class="row"><span class="grow"></span><button id="joinBtn" style="background:#111;color:#fff;border-color:#111;min-width:160px">start</button></div>
+</div></div>
+
+<div id="dlg" class="modal"><div class="card">
+  <h2>All your labels</h2>
+  <span class="mute">If no file downloaded, copy this into a file called <code id="dlgName"></code>.</span>
+  <textarea id="dlgText" readonly></textarea>
+  <div class="row"><span class="grow"></span><button id="copyBtn">copy</button><button id="dlgClose">close</button></div>
+</div></div>
+<div id="toast"></div>
+<div id="rotate">Turn the tablet sideways (landscape).</div>
+
+<script src="curves.js"></script>
+<script>
+"use strict";
+const APP_VERSION = "hb-2";
+const TARGET = 50;          // per person
+const CALIBRATION = 10;     // everyone labels #001-#010 first (inter-rater check)
+const BLUE = "#2f6fde", RED = "#e0413a";
+
+// ------------------------------------------------------------------ state
+const LS = "hb_labels_v1";
+const mem = {};
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return mem[k] ?? null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { mem[k] = v; } };
+const store = JSON.parse(lsGet(LS) || "{}");   // key -> label
+const $ = (id) => document.getElementById(id);
+const modeSel = $("mode");
+let WHO = "", SLOT = 1;
+modeSel.value = lsGet("hb_mode") || "battery";
+if (!window.BATTERY) { modeSel.value = "random"; modeSel.querySelector("[value=battery]").disabled = true; }
+
+let queue = [], pos = 0, cur = null, rulers = [], startBlue = true;
+
+function save() { lsSet(LS, JSON.stringify(store)); }
+function batteryQueue() {
+  const all = window.BATTERY;
+  if (SLOT === 0) return all.slice();
+  const calib = all.filter(c => c.no <= CALIBRATION);
+  const mine = all.filter(c => c.no > CALIBRATION && (c.no - CALIBRATION - 1) % 5 === SLOT - 1);
+  return calib.concat(mine);
+}
+function keyOf(c) { return WHO + "|" + (c.random ? "r:" : "b:") + c.id; }
+function rebuild() {
+  if (modeSel.value === "battery") {
+    queue = batteryQueue();
+    pos = queue.findIndex(c => !store[keyOf(c)]);
+    if (pos < 0) pos = 0;
+  } else { queue = [randomCurve()]; pos = 0; }
+  load();
+}
+function load() {
+  cur = queue[pos];
+  const prev = store[keyOf(cur)];
+  rulers = prev ? prev.rulers.slice() : [];
+  if (prev) startBlue = prev.start === "blue";
+  draw(); ui();
+}
+function ui() {
+  $("title").textContent = cur.random ? "∞" : "#" + String(cur.no).padStart(3, "0");
+  const st = $("startBtn");
+  st.className = startBlue ? "blue" : "red";
+  st.textContent = startBlue ? "starts BLUE" : "starts RED";
+  const n = rulers.length;
+  $("status").textContent = (cur.random ? "random curve · " : `${pos + 1} / ${queue.length} · `) +
+    `${n} ruler${n === 1 ? "" : "s"}` + (store[keyOf(cur)] ? " · done ✓" : "");
+  const mine = Object.values(store).filter(l => l.labeler === WHO).length;
+  $("done").textContent = `${mine} / ${TARGET} done`;
+  $("prevBtn").disabled = pos === 0;
+  $("whoShow").textContent = WHO || "—";
+  $("slotShow").textContent = SLOT === 0 ? "all" : SLOT;
+}
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 1600); }
+
+// ------------------------------------------------------------------ drawing
+const cv = $("cv"), ctx = cv.getContext("2d");
+const PAD = { l: 18, r: 14, t: 16, b: 38 };
+let W = 0, H = 0, ylo = 0, yhi = 1;
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  const w = $("wrap").clientWidth - 16;
+  const h = $("wrap").clientHeight - 16;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  W = w; H = h; draw();
+}
+const X = (t) => PAD.l + t * (W - PAD.l - PAD.r);
+const Y = (v) => PAD.t + (1 - (v - ylo) / (yhi - ylo)) * (H - PAD.t - PAD.b);
+const T = (px) => (px - PAD.l) / (W - PAD.l - PAD.r);
+
+function segments() {
+  const cuts = [0, ...rulers.slice().sort((a, b) => a - b), 1];
+  const out = [];
+  for (let i = 0; i < cuts.length - 1; i++)
+    out.push({ t0: cuts[i], t1: cuts[i + 1], color: (i % 2 === 0) === startBlue ? "blue" : "red" });
+  return out;
+}
+function draw() {
+  if (!cur || !W) return;
+  const s = cur.string, n = s.length;
+  let lo = Math.min(...s), hi = Math.max(...s);
+  const pad = 0.06 * (hi - lo || 1);
+  ylo = lo - pad; yhi = hi + 2 * pad;
+  ctx.clearRect(0, 0, W, H);
+  const segs = segments();
+  // colour bands
+  for (const g of segs) {
+    ctx.fillStyle = g.color === "blue" ? "rgba(47,111,222,0.10)" : "rgba(224,65,58,0.08)";
+    ctx.fillRect(X(g.t0), PAD.t, X(g.t1) - X(g.t0), H - PAD.t - PAD.b);
+  }
+  // grid, 0.05 minor / 0.1 major
+  for (let k = 0; k <= 20; k++) {
+    const t = k / 20;
+    ctx.strokeStyle = k % 2 ? "#ececec" : "#cfcfcf"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(X(t), PAD.t); ctx.lineTo(X(t), H - PAD.b); ctx.stroke();
+    if (k % 2 === 0) {
+      ctx.fillStyle = "#555"; ctx.font = "11px Inter, system-ui, sans-serif"; ctx.textAlign = "center";
+      ctx.fillText(t.toFixed(1), X(t), H - PAD.b + 14);
+    }
+  }
+  ctx.fillStyle = "#555"; ctx.textAlign = "center"; ctx.fillText("normalized time", W / 2, H - 6);
+  ctx.strokeStyle = "#333"; ctx.lineWidth = 1; ctx.strokeRect(PAD.l, PAD.t, W - PAD.l - PAD.r, H - PAD.t - PAD.b);
+  // dreptele
+  ctx.strokeStyle = "#e07b39"; ctx.lineWidth = 1.1; ctx.beginPath();
+  cur.pins.forEach(([t, v], i) => i ? ctx.lineTo(X(t), Y(v)) : ctx.moveTo(X(t), Y(v))); ctx.stroke();
+  // string: black underlay + coloured by segment on top
+  const pt = (i) => [X(i / (n - 1)), Y(s[i])];
+  ctx.lineJoin = "round"; ctx.lineCap = "round";
+  ctx.strokeStyle = "#000"; ctx.lineWidth = 2.6; ctx.beginPath();
+  for (let i = 0; i < n; i++) { const [a, b] = pt(i); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b); } ctx.stroke();
+  if (rulers.length || true) {
+    for (const g of segs) {
+      ctx.strokeStyle = g.color === "blue" ? BLUE : RED; ctx.lineWidth = 1.6; ctx.beginPath();
+      let first = true;
+      for (let i = 0; i < n; i++) {
+        const t = i / (n - 1);
+        if (t < g.t0 - 1e-9 || t > g.t1 + 1e-9) continue;
+        const [a, b] = pt(i); first ? ctx.moveTo(a, b) : ctx.lineTo(a, b); first = false;
+      }
+      ctx.stroke();
+    }
+  }
+  // pins
+  ctx.fillStyle = "#777";
+  for (const [t, v] of cur.pins) { ctx.beginPath(); ctx.arc(X(t), Y(v), 3.6, 0, 2 * Math.PI); ctx.fill(); }
+  // rulers
+  for (const r of rulers) {
+    ctx.strokeStyle = "#111"; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
+    ctx.beginPath(); ctx.moveTo(X(r), PAD.t); ctx.lineTo(X(r), H - PAD.b); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = "#111"; ctx.font = "10px Inter, system-ui, sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(r.toFixed(3), X(r), PAD.t - 4);
+  }
+}
+
+
+// ------------------------------------------------------------------ interaction
+cv.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  const rect = cv.getBoundingClientRect();
+  const px = e.clientX - rect.left;
+  const t = T(px);
+  if (t <= 0.002 || t >= 0.998) return;
+  const hit = rulers.findIndex(r => Math.abs(X(r) - px) < (e.pointerType === "touch" ? 16 : 9));
+  if (hit >= 0) rulers.splice(hit, 1);
+  else rulers.push(Math.round(t * 1000) / 1000);
+  draw(); ui();
+});
+function makeLabel() {
+  const lab = {
+    curve_id: cur.id, no: cur.no ?? null, mode: cur.random ? "random" : "battery",
+    labeler: WHO, slot: SLOT, start: startBlue ? "blue" : "red",
+    rulers: rulers.slice().sort((a, b) => a - b), segments: segments(), ts: new Date().toISOString(), app: APP_VERSION,
+  };
+  if (cur.random) { lab.pins = cur.pins; lab.truth = cur.truth; }
+  return lab;
+}
+const safe = (s) => String(s).replace(/[^\w-]+/g, "_");
+function download(name, obj) {
+  try {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 1)], { type: "application/json" }));
+    a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    return true;
+  } catch { return false; }
+}
+function advance() {
+  if (modeSel.value === "random") { queue.push(randomCurve()); pos = queue.length - 1; }
+  else if (pos < queue.length - 1) pos++;
+  else { toast("that was the last one in your list 🎉"); }
+  rulers = []; load();
+}
+function complete() {
+  const lab = makeLabel();
+  store[keyOf(cur)] = lab; save();
+  const tag = cur.random ? cur.id : String(cur.no).padStart(3, "0") + "_" + cur.id;
+  download(`hb_${safe(WHO)}_${safe(tag)}.json`,
+    { format: "human-battery-labels", version: 2, labeler: WHO, slot: SLOT, n: 1, labels: [lab] });
+  toast(`saved + downloaded ${cur.random ? "random curve" : "#" + String(cur.no).padStart(3, "0")}`);
+  advance();
+}
+function prev() { if (pos > 0) { pos--; load(); } }
+$("completeBtn").onclick = complete; $("skipBtn").onclick = advance; $("prevBtn").onclick = prev;
+$("undoBtn").onclick = () => { rulers.pop(); draw(); ui(); };
+$("clearBtn").onclick = () => { rulers = []; draw(); ui(); };
+$("startBtn").onclick = () => { startBlue = !startBlue; draw(); ui(); };
+modeSel.onchange = () => { lsSet("hb_mode", modeSel.value); rebuild(); };
+document.addEventListener("keydown", (e) => {
+  if ($("join").classList.contains("on") || $("dlg").classList.contains("on")) return;
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  const k = e.key.toLowerCase();
+  if (k === "z") { rulers.pop(); draw(); ui(); e.preventDefault(); }
+  else if (k === "s") { startBlue = !startBlue; draw(); ui(); }
+  else if (k === "n" || k === "enter") { complete(); e.preventDefault(); }
+  else if (k === "k" || k === "arrowright") advance();
+  else if (k === "arrowleft") prev();
+});
+$("exportBtn").onclick = () => {
+  const labels = Object.values(store).filter(l => l.labeler === WHO)
+    .sort((a, b) => (a.no ?? 1e9) - (b.no ?? 1e9) || a.ts.localeCompare(b.ts));
+  const payload = { format: "human-battery-labels", version: 2, labeler: WHO, slot: SLOT,
+    exported_at: new Date().toISOString(), n: labels.length, labels };
+  const fname = `hb_${safe(WHO)}_ALL_${new Date().toISOString().slice(0, 10)}.json`;
+  download(fname, payload);
+  $("dlgName").textContent = fname; $("dlgText").value = JSON.stringify(payload, null, 1); $("dlg").classList.add("on");
+};
+$("dlgClose").onclick = () => $("dlg").classList.remove("on");
+$("copyBtn").onclick = async () => {
+  try { await navigator.clipboard.writeText($("dlgText").value); $("copyBtn").textContent = "copied"; }
+  catch { $("dlgText").select(); document.execCommand("copy"); $("copyBtn").textContent = "copied"; }
+  setTimeout(() => $("copyBtn").textContent = "copy", 1500);
+};
+
+// join: every session asks for the name (prefilled), so it's always on every JSON
+function openJoin() {
+  $("who").value = lsGet("hb_who") || ""; $("slot").value = lsGet("hb_slot") || "1";
+  $("join").classList.add("on"); setTimeout(() => $("who").focus(), 50);
+}
+function join() {
+  const name = $("who").value.trim();
+  if (!name) { $("who").focus(); $("who").style.borderColor = RED; return; }
+  WHO = name; SLOT = +$("slot").value;
+  lsSet("hb_who", WHO); lsSet("hb_slot", String(SLOT));
+  $("join").classList.remove("on");
+  rebuild(); resize();
+}
+$("joinBtn").onclick = join;
+$("who").addEventListener("keydown", (e) => { if (e.key === "Enter") join(); });
+$("switchBtn").onclick = openJoin;
+window.addEventListener("resize", resize);
+
+// ------------------------------------------------------------------ ∞ random curves (same rune grammar as eval/human_battery.py)
+let rs = (Date.now() ^ (Math.random() * 1e9)) >>> 0;
+function rnd() { rs = (rs + 0x6D2B79F5) >>> 0; let t = rs; t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const U = (a, b) => a + (b - a) * rnd();
+const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+const sig = (z) => 0.5 * (1 + Math.tanh(0.5 * z));
+
+function runeFn(y, x, m, osc, nPins) {
+  const p = { y, x, m, osc };
+  let u = (t) => t, du0 = 1;
+  if (x === "log") {
+    const t0 = Math.pow(10, osc ? U(-1.2, -0.3) : U(-2.5, -0.7)), den = Math.log1p(1 / t0);
+    u = (t) => Math.log1p(t / t0) / den; du0 = 1 / (t0 * den); p.t0 = t0;
+  }
+  let base;
+  if (y === "plain") {
+    if (m === 1) { const s = pick([-1, 1]); base = (v) => s * v; }
+    else { const v0 = U(0.15, 0.85), s = pick([-1, 1]); base = (v) => s * (v - v0) ** 2; p.vertex = v0; }
+  } else if (y === "log") {
+    if (m === 1) { const k = pick([-1, 1]) * U(1.8, 6); base = (v) => Math.exp(k * v); p.k = k; }
+    else { const k1 = U(1, 3.5), k2 = k1 * U(3, 8);
+      if (rnd() < 0.5) base = (v) => Math.exp(-k1 * v) - Math.exp(-k2 * v);
+      else { const a = U(0.3, 0.75); base = (v) => a * Math.exp(-k2 * v) + (1 - a) * Math.exp(-k1 * v); }
+      p.k1 = k1; p.k2 = k2; }
+  } else {
+    if (m === 1) { const r = pick([-1, 1]) * U(7, 28), mid = U(0.25, 0.75); base = (v) => sig(r * (v - mid)); }
+    else { const m1 = U(0.15, 0.45), m2 = U(m1 + 0.22, 0.88), r1 = U(9, 30), r2 = U(9, 30);
+      const a2 = rnd() < 0.5 ? -U(0.5, 1) : U(0.4, 1.4);
+      base = (v) => sig(r1 * (v - m1)) + a2 * sig(r2 * (v - m2)); }
+  }
+  if (!osc) return { f: (t) => base(u(t)), p, line: y === "plain" && m === 1 && x === "plain", cyc: 0, du0 };
+  const maxc = (nPins - 1) / (4.5 * du0);
+  const cyc = U(1, Math.max(1.05, Math.min(6, maxc))), phi = U(0, 2 * Math.PI);
+  const amp = y === "log" ? U(0.5, 1.1) : U(0.25, 0.7);
+  let env = () => 1;
+  if (y === "log") { const lam = pick([1, 1, -1]) * U(0.8, 3); env = (v) => Math.exp(-lam * (v - (lam > 0 ? 0 : 1))); }
+  if (y === "logit") { const rr = pick([-1, 1]) * U(8, 25), mm = U(0.25, 0.7); env = (v) => sig(rr * (v - mm)); }
+  let rb = 0; for (let i = 0; i <= 200; i++) { const b = base(i / 200); rb = Math.max(rb, b); }
+  let mn = Infinity; for (let i = 0; i <= 200; i++) mn = Math.min(mn, base(i / 200));
+  const scale = (rb - mn) || 1;
+  const flat = y === "plain" && m === 1 && rnd() < 0.35;
+  p.cycles = cyc;
+  return { f: (t) => (flat ? 0 : base(u(t))) + scale * amp * env(u(t)) * Math.sin(2 * Math.PI * cyc * u(t) + phi), p, cyc, du0 };
+}
+
+// not-a-knot cubic through the pins (same string as lib/curve/string.round_corners)
+function solve(A, b) {
+  const n = b.length;
+  for (let i = 0; i < n; i++) {
+    let mx = i; for (let r = i + 1; r < n; r++) if (Math.abs(A[r][i]) > Math.abs(A[mx][i])) mx = r;
+    [A[i], A[mx]] = [A[mx], A[i]]; [b[i], b[mx]] = [b[mx], b[i]];
+    for (let r = i + 1; r < n; r++) { const f = A[r][i] / A[i][i]; if (!f) continue;
+      for (let c = i; c < n; c++) A[r][c] -= f * A[i][c]; b[r] -= f * b[i]; }
+  }
+  const x = new Array(n).fill(0);
+  for (let i = n - 1; i >= 0; i--) { let s = b[i]; for (let c = i + 1; c < n; c++) s -= A[i][c] * x[c]; x[i] = s / A[i][i]; }
+  return x;
+}
+function notAKnot(xs, ys) {
+  const n = xs.length, h = [];
+  for (let i = 0; i < n - 1; i++) h.push(xs[i + 1] - xs[i]);
+  const A = Array.from({ length: n }, () => new Array(n).fill(0)), b = new Array(n).fill(0);
+  for (let i = 1; i < n - 1; i++) {
+    A[i][i - 1] = h[i - 1]; A[i][i] = 2 * (h[i - 1] + h[i]); A[i][i + 1] = h[i];
+    b[i] = 6 * ((ys[i + 1] - ys[i]) / h[i] - (ys[i] - ys[i - 1]) / h[i - 1]);
+  }
+  if (n === 3) { A[0][0] = 1; A[0][1] = -1; A[2][1] = 1; A[2][2] = -1; }   // falls back to one parabola-ish piece
+  else {
+    A[0][0] = h[1]; A[0][1] = -(h[0] + h[1]); A[0][2] = h[0];
+    A[n - 1][n - 3] = h[n - 2]; A[n - 1][n - 2] = -(h[n - 3] + h[n - 2]); A[n - 1][n - 1] = h[n - 3];
+  }
+  const M = solve(A, b);
+  return (t) => {
+    let i = 0; while (i < n - 2 && t > xs[i + 1]) i++;
+    const a = xs[i + 1] - t, c = t - xs[i], hi = h[i];
+    return (M[i] * a ** 3 + M[i + 1] * c ** 3) / (6 * hi) + (ys[i] / hi - M[i] * hi / 6) * a + (ys[i + 1] / hi - M[i + 1] * hi / 6) * c;
+  };
+}
+function lineDev(ts, v) {
+  const n = ts.length; let st = 0, sv = 0, stt = 0, stv = 0;
+  for (let i = 0; i < n; i++) { st += ts[i]; sv += v[i]; stt += ts[i] ** 2; stv += ts[i] * v[i]; }
+  const k = (n * stv - st * sv) / (n * stt - st * st), c = (sv - k * st) / n;
+  return Math.max(...v.map((y, i) => Math.abs(y - (k * ts[i] + c))));
+}
+function turns(v) {
+  let cnt = 0, last = v[0], dir = 0, ext = v[0];
+  for (const y of v) {
+    if (dir >= 0 && y < ext - 0.05) { if (dir > 0) cnt++; dir = -1; ext = y; }
+    else if (dir <= 0 && y > ext + 0.05) { if (dir < 0) cnt++; dir = 1; ext = y; }
+    else if ((dir >= 0 && y > ext) || (dir <= 0 && y < ext)) ext = y;
+    last = y;
+  }
+  return cnt;
+}
+function randomCurve() {
+  const Ys = ["plain", "log", "logit"], Xs = ["plain", "log"];
+  for (let tries = 0; tries < 500; tries++) {
+    const y = pick(Ys), x = pick(Xs), m = pick([1, 2]), osc = rnd() < 0.5;
+    const n = 8 + Math.floor(rnd() * 18);
+    const pinsT = Array.from({ length: n }, (_, i) => i / (n - 1));
+    if (rnd() < 0.35) for (let i = 1; i < n - 1; i++) pinsT[i] += U(-0.35, 0.35) / (n - 1);
+    const R = runeFn(y, x, m, osc, n);
+    const td = Array.from({ length: 401 }, (_, i) => i / 400), yd = td.map(R.f);
+    if (!yd.every(Number.isFinite)) continue;
+    const lo = Math.min(...yd), hi = Math.max(...yd); if (hi - lo <= 0) continue;
+    const yn = yd.map(v => (v - lo) / (hi - lo));
+    if (!R.line && lineDev(td, yn) < 0.08) continue;
+    if (osc && turns(yn) < 2) continue;
+    if (osc) { let bad = false; for (let i = 0; i < n - 1; i++) { const g = pinsT[i + 1] - pinsT[i];
+        const du = x === "log" ? R.du0 * (R.p.t0 / (R.p.t0 + 0.5 * (pinsT[i] + pinsT[i + 1]))) : 1;
+        if (g * R.cyc * du > 0.25) bad = true; } if (bad) continue; }
+    const pinsY = pinsT.map(t => 0.06 + 0.94 * (R.f(t) - lo) / (hi - lo));
+    const sp = notAKnot(pinsT, pinsY);
+    const string = td.slice(0, 301).map((_, i) => Math.max(0, sp(i / 300)));
+    let err = 0; for (let i = 0; i <= 300; i++) err = Math.max(err, Math.abs(string[i] - (0.06 + 0.94 * yn[Math.round(i * 400 / 300)])));
+    if (err > 0.08 * 0.94) continue;
+    const id = "rnd-" + Date.now().toString(36) + "-" + Math.floor(rnd() * 1e6).toString(36);
+    return { id, random: true, object: `${y}-${x}-m${m}${osc ? "-osc" : ""}`,
+      truth: { object: `${y}-${x}-m${m}${osc ? "-osc" : ""}`, params: R.p },
+      pins: pinsT.map((t, i) => [+t.toFixed(5), +pinsY[i].toFixed(5)]), string: string.map(v => +v.toFixed(5)) };
+  }
+  throw new Error("no clean random curve");
+}
+
+openJoin(); resize();
+</script>
+</body>
+</html>

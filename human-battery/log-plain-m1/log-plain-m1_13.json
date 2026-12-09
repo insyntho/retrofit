@@ -1,0 +1,43 @@
+{
+ "id": "log-plain-m1_13",
+ "blind_no": 296,
+ "object": "log-plain-m1",
+ "rune": {
+  "y": "log",
+  "x": "plain",
+  "m": 1,
+  "osc": false
+ },
+ "formula": "y = exp(k*u); u = t",
+ "params": {
+  "x": "plain",
+  "base": {
+   "k": 1.868583
+  }
+ },
+ "n_pins": 9,
+ "pin_layout": "jittered",
+ "pins_t": [
+  0.0,
+  0.165054,
+  0.261199,
+  0.334104,
+  0.537168,
+  0.667651,
+  0.755545,
+  0.861869,
+  1.0
+ ],
+ "pins_y": [
+  0.06,
+  0.121979,
+  0.167941,
+  0.208733,
+  0.356539,
+  0.485787,
+  0.592409,
+  0.747131,
+  1.0
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

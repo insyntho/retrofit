@@ -1,0 +1,60 @@
+{
+ "id": "logit-log-m1-osc_10",
+ "blind_no": 403,
+ "object": "logit-log-m1-osc",
+ "rune": {
+  "y": "logit",
+  "x": "log",
+  "m": 1,
+  "osc": true
+ },
+ "formula": "y = sigmoid(r*(u - mid)) + range(base) * amp * sigmoid(r_env*(u-mid_env)) * sin(2*pi*cycles*u + phase); u = log(1 + t/t0) / log(1 + 1/t0)",
+ "params": {
+  "x": "log",
+  "t0": 0.357206,
+  "base": {
+   "r": -24.995038,
+   "mid": 0.560098
+  },
+  "osc": {
+   "cycles_in_u": 1.102744,
+   "phase": 3.303972,
+   "amp": 0.254231,
+   "r_env": -14.549677,
+   "mid_env": 0.268228
+  }
+ },
+ "n_pins": 13,
+ "pin_layout": "jittered",
+ "pins_t": [
+  0.0,
+  0.083957,
+  0.176191,
+  0.263338,
+  0.36128,
+  0.41073,
+  0.520202,
+  0.564091,
+  0.658009,
+  0.777974,
+  0.815804,
+  0.896479,
+  1.0
+ ],
+ "pins_y": [
+  0.988307,
+  0.832537,
+  0.951742,
+  1.0,
+  0.754092,
+  0.466594,
+  0.114915,
+  0.083003,
+  0.064024,
+  0.060689,
+  0.060472,
+  0.060291,
+  0.060236
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}

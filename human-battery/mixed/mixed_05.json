@@ -1,0 +1,95 @@
+{
+ "id": "mixed_05",
+ "blind_no": 107,
+ "object": "mixed",
+ "rune": null,
+ "formula": "y = sum_i weight_i * normalize01(component_i(t))",
+ "params": {
+  "kind": "sum",
+  "components": [
+   {
+    "object": "log-plain-m1-osc",
+    "weight": -0.487366,
+    "rune_params": {
+     "x": "plain",
+     "base": {
+      "k": -5.694986
+     },
+     "osc": {
+      "cycles_in_u": 3.661945,
+      "phase": 2.672034,
+      "amp": 0.926703,
+      "lam": 1.628012
+     }
+    },
+    "formula": "y = exp(k*u) + range(base) * amp * exp(-lam*u) (normalized) * sin(2*pi*cycles*u + phase); u = t"
+   },
+   {
+    "object": "log-plain-m1",
+    "weight": 0.550827,
+    "rune_params": {
+     "x": "plain",
+     "base": {
+      "k": -5.255031
+     }
+    },
+    "formula": "y = exp(k*u); u = t"
+   }
+  ]
+ },
+ "n_pins": 24,
+ "pin_layout": "uniform",
+ "pins_t": [
+  0.0,
+  0.043478,
+  0.086957,
+  0.130435,
+  0.173913,
+  0.217391,
+  0.26087,
+  0.304348,
+  0.347826,
+  0.391304,
+  0.434783,
+  0.478261,
+  0.521739,
+  0.565217,
+  0.608696,
+  0.652174,
+  0.695652,
+  0.73913,
+  0.782609,
+  0.826087,
+  0.869565,
+  0.913043,
+  0.956522,
+  1.0
+ ],
+ "pins_y": [
+  0.554144,
+  0.894153,
+  1.0,
+  0.737952,
+  0.322801,
+  0.084181,
+  0.165229,
+  0.422133,
+  0.584552,
+  0.50417,
+  0.265484,
+  0.081495,
+  0.092563,
+  0.254529,
+  0.400729,
+  0.401469,
+  0.270657,
+  0.134642,
+  0.10831,
+  0.197441,
+  0.308018,
+  0.340335,
+  0.2756,
+  0.181396
+ ],
+ "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]"
+}
