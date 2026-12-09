@@ -190,7 +190,6 @@ def _gondola(
     return psi_out, rate_out, energy, envelope
 
 
-_E = math.e
 
 
 def _cabin_omega_geom(bend: FloatArray, total_len: float) -> float:
@@ -232,19 +231,21 @@ def _ring_smooth(t: FloatArray, x: FloatArray, rate: float) -> FloatArray:
 
 
 def heat_bursts(
-    s: FloatArray, width: FloatArray, omega: float = _CABIN_OMEGA
+    s: FloatArray,
+    width: FloatArray,
+    omega: float = _CABIN_OMEGA,
+    clock: FloatArray | None = None,
 ) -> tuple[tuple[float, float], ...]:
-    """Where the stroke is thick: one interval per heat burst, sized by the cabin's own decay.
+    """Where the stroke is thick, read off the whole strip rather than bump by bump.
 
-    No threshold is typed in. The only scale is the cabin's decrement: its swing amplitude
-    falls by a factor ``e`` per ring (``_CABIN_DECREMENT = 1``). So
-
-    * a burst is a peak of the stroke width that stands at least ``e`` times above the
-      valley that separates it from its higher neighbour (it rings above what's around it;
-      smaller bumps merge into their neighbour, like topological persistence);
-    * the burst extends from its peak outward until the width has decayed by ``e`` (one
-      ring of the cabin) or until it reaches the valley to the next burst, whichever is
-      first. So the box size comes from how long the cars keep feeling it.
+    1. **Loud vs quiet** is one split of the strip's own ink: Otsu's two-class split of the
+       stroke width along arc length (the level that best separates "something happening" from
+       "baseline"). No typed threshold; it is fixed by this curve's own heat. A whisper next to
+       silence stays quiet because it is quiet *for this curve*; a real but smaller bump next to
+       a bigger one stays loud because it is loud for this curve.
+    2. **A run is one feature.** Loud stretches separated by a quiet gap shorter than one cabin
+       period (in ride time) are merged: the cabin can't have calmed down in between, so it is
+       one burst (evenly spaced wiggles, a damped wave, "www").
 
     A width that is zero to float64 resolution everywhere (a straight line) has no bursts.
     """
@@ -252,56 +253,53 @@ def heat_bursts(
     n = w.size
     if n < 3:
         return ()
-    w_max = float(np.max(w))
     floor = math.sqrt(float(np.finfo(np.float64).eps)) * omega
-    if w_max <= floor:
+    if float(np.max(w)) <= floor:
         return ()
 
-    # Local maxima (plateau-safe: take the first index of a flat top), endpoints included.
-    up = np.concatenate([[True], w[1:] > w[:-1]])
-    down = np.concatenate([w[:-1] >= w[1:], [True]])
-    peaks = [int(i) for i in np.flatnonzero(up & down)]
-    if not peaks:
-        peaks = [int(np.argmax(w))]
+    # Otsu on the arc-length-weighted distribution of log stroke width (loudness is heard on a
+    # log scale: twice as loud is the same step anywhere).
+    ds = np.gradient(np.asarray(s, dtype=np.float64))
+    lw = np.log(np.maximum(w, floor))
+    order = np.argsort(lw)
+    ws, wt = lw[order], ds[order]
+    cw = np.cumsum(wt)
+    cm = np.cumsum(wt * ws)
+    tot_w, tot_m = float(cw[-1]), float(cm[-1])
+    w0 = cw[:-1]
+    w1 = tot_w - w0
+    ok = (w0 > 0) & (w1 > 0)
+    mu0 = np.where(ok, cm[:-1] / np.where(ok, w0, 1.0), 0.0)
+    mu1 = np.where(ok, (tot_m - cm[:-1]) / np.where(ok, w1, 1.0), 0.0)
+    between = np.where(ok, w0 * w1 * (mu1 - mu0) ** 2, -1.0)
+    k = int(np.argmax(between))
+    level = 0.5 * (float(ws[k]) + float(ws[k + 1]))
+    loud = lw > level
 
-    def valley(a: int, b: int) -> int:
-        return a + int(np.argmin(w[a : b + 1]))
+    runs: list[list[int]] = []
+    i = 0
+    while i < n:
+        if loud[i]:
+            j = i
+            while j + 1 < n and loud[j + 1]:
+                j += 1
+            runs.append([i, j])
+            i = j + 1
+        else:
+            i += 1
+    if not runs:
+        return ()
 
-    # Persistence-style merge: drop the weakest peak whose rise above its key valley is < e.
-    while len(peaks) > 1:
-        worst, worst_ratio = -1, math.inf
-        for k, p in enumerate(peaks):
-            vals = []
-            if k > 0:
-                vals.append(w[valley(peaks[k - 1], p)])
-            if k < len(peaks) - 1:
-                vals.append(w[valley(p, peaks[k + 1])])
-            key = max(max(vals), floor)
-            ratio = w[p] / key
-            if ratio < worst_ratio:
-                worst, worst_ratio = k, ratio
-        if worst_ratio >= _E:
-            break
-        # Merge: the dropped peak's basin joins its higher neighbour.
-        peaks.pop(worst)
-
-    out: list[tuple[float, float]] = []
-    for k, p in enumerate(peaks):
-        lo_lim = valley(peaks[k - 1], p) if k > 0 else 0
-        hi_lim = valley(p, peaks[k + 1]) if k < len(peaks) - 1 else n - 1
-        if w[p] <= floor:
-            continue
-        cut = w[p] / _E
-        i = p
-        while i > lo_lim and w[i - 1] >= cut:
-            i -= 1
-        j = p
-        while j < hi_lim and w[j + 1] >= cut:
-            j += 1
-        a, b = float(s[i]), float(s[j])
-        if b > a:
-            out.append((a, b))
-    return tuple(out)
+    # Merge runs whose quiet gap is shorter than one cabin period of ride time.
+    t = np.asarray(clock, dtype=np.float64) if clock is not None else np.asarray(s)
+    period = 2.0 * math.pi / omega
+    merged = [runs[0]]
+    for r in runs[1:]:
+        if float(t[r[0]] - t[merged[-1][1]]) < period:
+            merged[-1][1] = r[1]
+        else:
+            merged.append(r)
+    return tuple((float(s[a]), float(s[b])) for a, b in merged if s[b] > s[a])
 
 
 @dataclass(frozen=True, slots=True)
@@ -508,7 +506,7 @@ def ride_path(
     heat = _ring_smooth(
         clock, cabin_energy + cabin_energy_back, 2.0 * _CABIN_DAMPING * omega
     )
-    hot_s = heat_bursts(s_eval, np.sqrt(heat), omega)
+    hot_s = heat_bursts(s_eval, np.sqrt(heat), omega, clock)
     ruler = np.interp(s_eval, s_mid, prof)
 
     return Ride(

@@ -95,6 +95,13 @@ the bottom (energy speed), which is the physics, not a bug.
 - tried and dropped: cabin period = one cubic basis support (4 legs). Smooth, but nothing ever
   went cold.
 
+- Boxes (owner's gallery comments: "isn't this missing a heat in the middle?", "same here. there
+  are more peaks. this is damped wave", "this honestly looks kinda like an artifact"): the local
+  "peak e x above its valley" rule swallowed real bumps next to bigger ones and boxed whispers next to
+  silence. Replaced by one Otsu split of log stroke width over the whole strip (loud vs quiet for
+  *this* curve), and loud stretches separated by less than one cabin period are merged into one
+  burst (a damped wave or "www" is one feature).
+
 **Open (asked of Edy).** Logistic / sharp decay on the strip: the physics says 2 and 1 bursts, not
 "flat". Kept that pending an answer. Alpha/beta blocks are not built; the heat strip is the
 candidate replacement (Edy: "the heatmap is the closest thing and probably better?").
