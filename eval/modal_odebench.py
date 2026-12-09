@@ -26,7 +26,6 @@ import math
 import pickle
 import re
 import zlib
-from collections import Counter
 from typing import Any
 
 import modal
@@ -105,6 +104,22 @@ def _compile_rhs(eq_str: str, consts: list[float]) -> Any:
         "arctan": np.arctan,
     }
     return eval(f"lambda xv: {body}", ns)  # noqa: S307 - pinned public benchmark expressions
+
+
+def _dense_score(candidate: Any, t_dense: Any, y_true: Any) -> tuple[float, float]:
+    """Compare a fitted equation's dense trajectory with the true one: (NRMSE, correlation)."""
+    import numpy as np
+
+    if candidate is None:
+        return float("nan"), float("nan")
+    y_pred = np.interp(t_dense, candidate.t_sim, candidate.y_sim)
+    amp = max(float(np.ptp(y_true)), 1e-12)
+    nrmse = float(np.sqrt(np.mean((y_pred - y_true) ** 2)) / amp)
+    if float(np.std(y_pred)) <= 0.0 or float(np.std(y_true)) <= 0.0:
+        corr = 0.0
+    else:
+        corr = float(np.corrcoef(y_pred, y_true)[0, 1])
+    return nrmse, corr
 
 
 def _run_trajectory(task: dict[str, Any]) -> list[dict[str, Any]]:
@@ -190,6 +205,16 @@ def _run_trajectory(task: dict[str, Any]) -> list[dict[str, Any]]:
 
             names = [c.object_name for c in s2.candidates] if s2 is not None else []
             top = s2.candidates[0] if (s2 is not None and s2.candidates) else None
+            # Predictive equivalence: does the guessed equation draw the same curve as the
+            # true one on the full dense trajectory (not just at the pins)?
+            dense = [_dense_score(c, sol.t, y_pos) for c in (s2.candidates if s2 else ())]
+            top_dense = dense[0] if dense else (float("nan"), float("nan"))
+            best_dense = min((d[0] for d in dense), default=float("nan"))
+            exp_dense = (
+                dense[names.index(expected)]
+                if expected is not None and expected in names
+                else (float("nan"), float("nan"))
+            )
             rows.append(
                 {
                     "system": eq["id"],
@@ -219,6 +244,10 @@ def _run_trajectory(task: dict[str, Any]) -> list[dict[str, Any]]:
                         if top is not None
                         else {}
                     ),
+                    "dense_nrmse": float(top_dense[0]),
+                    "dense_corr": float(top_dense[1]),
+                    "best_dense_nrmse": float(best_dense),
+                    "expected_dense_nrmse": float(exp_dense[0]),
                     "error": s2_error,
                 }
             )
@@ -240,9 +269,22 @@ def eval_chunk(tasks: list[dict[str, Any]]) -> bytes:
     return zlib.compress(pickle.dumps(rows, protocol=pickle.HIGHEST_PROTOCOL), level=1)
 
 
-def _summarize(rows: list[dict[str, Any]], pin_counts: tuple[int, ...]) -> None:
-    """Print the in-catalog hit rates and the M-open behaviour by dimension."""
-    ok = [r for r in rows if "error" not in r or not r["error"]]
+def _quantile(values: list[float], frac: float) -> float:
+    """Linear-interpolation quantile of a finite list."""
+    arr = sorted(values)
+    if not arr:
+        return float("nan")
+    pos = frac * (len(arr) - 1)
+    lo = int(math.floor(pos))
+    hi = min(lo + 1, len(arr) - 1)
+    return float(arr[lo] + (pos - lo) * (arr[hi] - arr[lo]))
+
+
+def _summarize(
+    rows: list[dict[str, Any]], pin_counts: tuple[int, ...], noise_frac: float
+) -> None:
+    """Grade by predictive equivalence: does the guessed equation draw the true curve?"""
+    ok = [r for r in rows if not r.get("error")]
     errors = [r for r in rows if r.get("error")]
     print(f"curves: {len(rows)} total, {len(ok)} evaluated, {len(errors)} errors")
     if errors:
@@ -251,54 +293,49 @@ def _summarize(rows: list[dict[str, Any]], pin_counts: tuple[int, ...]) -> None:
     in_cat = [r for r in ok if r.get("expected")]
     m_open = [r for r in ok if not r.get("expected")]
     print()
-    print("=== IN-CATALOG (7 ODEBench systems exactly inside our 8 Objects) ===")
-    for pins in pin_counts:
-        sub = [r for r in in_cat if r["pins"] == pins]
-        n = max(len(sub), 1)
-        print(
-            f"  pins={pins:2d}: n={len(sub):3d} | Stage I top1 {sum(r['s1_hit1'] for r in sub)}/{n}"
-            f"  in confidence set {sum(r['s1_hit_set'] for r in sub)}/{n}"
-            f" | Stage II top1 {sum(r['s2_top1'] == r['expected'] for r in sub)}/{n}"
-        )
+    print("=== PREDICTIVE EQUIVALENCE (guessed equation vs the true trajectory) ===")
+    print(
+        "dense NRMSE over the whole [0,10] trajectory, and the correlation of the two shapes;"
+        f" 'within noise' = NRMSE <= {noise_frac:.1%} (the pin noise)"
+    )
+    print(
+        f"{'group':11s} {'dim':>3s} {'pins':>4s} {'n':>4s} {'medNRMSE':>8s} {'p75':>6s}"
+        f" {'p90':>6s} {'within':>7s} {'medCorr':>7s} {'top1-best':>9s}"
+    )
+    for group_name, group in (("in-catalog", in_cat), ("m-open", m_open)):
+        for dim in sorted({r["dim"] for r in group}):
+            for pins in pin_counts:
+                sub = [r for r in group if r["dim"] == dim and r["pins"] == pins]
+                vals = [r["dense_nrmse"] for r in sub if math.isfinite(r["dense_nrmse"])]
+                corrs = [r["dense_corr"] for r in sub if math.isfinite(r["dense_corr"])]
+                gaps = [
+                    r["dense_nrmse"] - r["best_dense_nrmse"]
+                    for r in sub
+                    if math.isfinite(r["dense_nrmse"]) and math.isfinite(r["best_dense_nrmse"])
+                ]
+                if not vals:
+                    continue
+                within = sum(v <= noise_frac for v in vals) / len(vals)
+                print(
+                    f"{group_name:11s} {dim:>3d} {pins:>4d} {len(vals):>4d}"
+                    f" {_quantile(vals, 0.5):>8.3f} {_quantile(vals, 0.75):>6.3f}"
+                    f" {_quantile(vals, 0.90):>6.3f} {within:>7.0%}"
+                    f" {_quantile(corrs, 0.5):>7.3f} {_quantile(gaps, 0.5):>9.3f}"
+                )
 
     print()
-    print("=== M-OPEN (the other 56 systems: no correct Object in our catalog) ===")
-    for dim in sorted({r["dim"] for r in m_open}):
-        sub = [r for r in m_open if r["dim"] == dim]
-        if not sub:
+    print("=== how often the guessed shape is near-identical to the true curve ===")
+    for label, group in (("in-catalog", in_cat), ("m-open", m_open)):
+        vals = [r["dense_nrmse"] for r in group if math.isfinite(r["dense_nrmse"])]
+        corrs = [r["dense_corr"] for r in group if math.isfinite(r["dense_corr"])]
+        if not vals:
             continue
-        status = Counter(r["s1_status"] for r in sub)
-        top = Counter(r["s1_top1"] for r in sub).most_common(3)
-        nrmse = [r["s2_nrmse"] for r in sub if math.isfinite(r["s2_nrmse"])]
-        med = float(np_median(nrmse)) if nrmse else float("nan")
         print(
-            f"  dim={dim}: n={len(sub):4d} | Stage I ok={status.get('ok', 0)}"
-            f" underdetermined={status.get('underdetermined', 0)}"
-            f" | top1 {top} | Stage II median NRMSE={med:.3f}"
+            f"  {label:11s}: n={len(vals):4d} | NRMSE<=2.5% {sum(v <= 0.025 for v in vals):4d}"
+            f"  <=5% {sum(v <= 0.05 for v in vals):4d}  <=10% {sum(v <= 0.10 for v in vals):4d}"
+            f" | corr>=0.99 {sum(c >= 0.99 for c in corrs):4d}"
+            f"  corr>=0.95 {sum(c >= 0.95 for c in corrs):4d}"
         )
-
-    print()
-    print("=== Stage II fit quality by dimension (all systems) ===")
-    for dim in sorted({r["dim"] for r in ok}):
-        sub = [r["s2_nrmse"] for r in ok if r["dim"] == dim and math.isfinite(r["s2_nrmse"])]
-        if not sub:
-            continue
-        arr = sorted(sub)
-        q = lambda f: arr[min(len(arr) - 1, int(f * (len(arr) - 1)))]  # noqa: E731
-        print(
-            f"  dim={dim}: n={len(arr):4d} | NRMSE p25={q(0.25):.3f} median={q(0.5):.3f}"
-            f" p75={q(0.75):.3f} p90={q(0.9):.3f}"
-        )
-
-
-def np_median(values: list[float]) -> float:
-    """Median without importing numpy in the local client."""
-    arr = sorted(values)
-    n = len(arr)
-    if n == 0:
-        return float("nan")
-    mid = n // 2
-    return float(arr[mid]) if n % 2 else 0.5 * (arr[mid - 1] + arr[mid])
 
 
 @app.local_entrypoint()
@@ -337,7 +374,7 @@ def main(
     for blob in eval_chunk.map(chunks):
         rows.extend(pickle.loads(zlib.decompress(blob)))
 
-    _summarize(rows, pin_counts)
+    _summarize(rows, pin_counts, noise_frac)
     out = Path("/tmp/opencode/odebench_rows.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(rows, indent=1))

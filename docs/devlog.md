@@ -21,18 +21,30 @@ mechanisms; the catalog has no general coupled-system Object.
 
 **Run (`eval/modal_odebench.py`, Modal, LSODA exactly as ODEBench, 6 and 11 pins, 2.5%
 noise, every constant set x initial condition x species).** 468 curves, 0 integration errors.
-- In-catalog (14 trajectories per pin count): Stage I top-1 7/14 at 6 pins and 5/14 at 11;
-  the confidence set contains the right family 12/14 at 6 pins but only 7/14 at 11. Stage II
-  top-1 8/14 at both. More pins made Stage I *more* confident and less correct - a calibration
-  problem to fix, not a data problem.
-- M-open: the reader abstains (`underdetermined`) on 29/64 1-D, 162/224 2-D, 98/120 3-D and
-  22/32 4-D curves. Stage II median NRMSE: 0.013 (1-D), 0.128 (2-D), 0.178 (3-D), 0.021 (4-D).
-  So on coupled/oscillatory systems it says "I don't know" most of the time, and when it does
-  fit, the 8-Object catalog approximates 2-D/3-D trajectories only to 13-18% - the honest
-  limit of a single-species mechanism library.
+Graded by **predictive equivalence** - dense NRMSE between the guessed equation's trajectory
+and the true one over the whole [0, 10] span, plus their shape correlation - not by whether
+the family was named (owner, 2026-12-09: "does the shape of the equation it guessed perform
+similar or nearly identical to the true one?").
+- In-catalog: median dense NRMSE 0.019 at 6 pins / 0.016 at 11, median correlation 0.998 /
+  1.000. 19/28 within the 2.5% pin noise, 24/28 within 5%, 26/28 within 10%; corr >= 0.99 in
+  25/28. The worst case is id 9 (Exponential) initial condition 1 at both pin counts
+  (NRMSE 0.15, corr 0.82): the right family was named, but the pins miss the fast transient so
+  the fitted rate does not extrapolate. One 6-pin case chose a 0.072 fit when the shortlist
+  contained a 0.012 one.
+- Naming is not fitting: Hill was never named by Stage I, yet its fitted curve reproduces the
+  truth at 0.008-0.035 NRMSE with corr >= 0.995. The label was wrong; the shape was right.
+- M-open median dense NRMSE / correlation by dimension: 1-D 0.016-0.020 / 0.999,
+  2-D 0.16-0.19 / 0.68-0.76, 3-D 0.20-0.24 / 0.04-0.06, 4-D 0.025-0.035 / 0.995. On
+  oscillatory/chaotic coupled systems the single-species catalog fails (correlation ~ 0), as
+  it must.
+- Stage I calibration is a separate issue: the confidence set narrowed from 12/14 correct at
+  6 pins to 7/14 at 11 while top-1 did not improve. More pins made it more confident, not more
+  correct.
 
-**Takeaway.** ODEBench is a useful M-open stress test, not an in-catalog benchmark. Its
-in-catalog slice is tiny, and the 11-pin overconfidence is a concrete Stage-I bug to chase.
+**Takeaway.** Under the predictive-equivalence criterion the in-catalog slice is strong
+(median ~2% NRMSE, correlation ~1). The weak spots are fast transients the pins do not cover
+and top-1 selection - not the family library. ODEBench remains an M-open stress test, not an
+in-catalog benchmark.
 
 ---
 
