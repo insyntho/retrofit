@@ -47,7 +47,7 @@ def _examples():  # noqa: ANN202
 def fig_pipeline(ckpt: str, width: int, out: Path, w: float = 0.7, n_pins: int = 15) -> Path:
     from lib import build_curve, build_trace
     from src.reader.data import steady_cabins
-    from src.reader.rune_fit import RUNES, fit_rune, pick, rune_key
+    from src.reader.rune_fit import RUNES, fit_rune, loo_rmse, rune_key
 
     from eval.rune_odebench import _reader, _rune_probs
 
@@ -97,8 +97,8 @@ def fig_pipeline(ckpt: str, width: int, out: Path, w: float = 0.7, n_pins: int =
         ax.set_title("3. reader: which rune?", loc="left", fontsize=9, color=INK)
 
         ax = axes[r, 3]
-        fits = [fit_rune(RUNES[i], tpn, ypn) for i in np.argsort(-probs)[:3]]
-        best = pick(fits, tpn.size)
+        fits = [fit_rune(RUNES[i], tpn, ypn) for i in np.argsort(-probs)[:5]]
+        best = min(fits, key=lambda f: loo_rmse(f, tpn, ypn))
         tn = t / w
         ytrue = (y - lo) / sc
         pred = best(tn)
@@ -130,26 +130,36 @@ def fig_pipeline(ckpt: str, width: int, out: Path, w: float = 0.7, n_pins: int =
 
 
 def fig_scores(e2e: str, out: Path) -> Path:
-    from eval.rune_odebench import summarize
-
-    s = summarize(json.load(open(e2e)))
-    a, b = s["odebench window 1.0"], s["odebench window 0.7"]
-    meths = [("reader@1", "reader, top rune\n(1 fit)"), ("reader@3", "reader, top 3\n(3 fits)"),
-             ("all24", "no reader, fit all 24\n(24 fits)"), ("spline", "spline through dots\n(no equation)")]
-    fig, axs = plt.subplots(1, 2, figsize=(11, 3.6), sharey=True)
-    for ax, key, title in ((axs[0], ("interp", a), "inside the interval (all dots seen)"),
-                           (axs[1], ("extrap", b), "past the interval (saw first 70%, predict last 30%)")):
-        k, d = key
-        vals = [d.get(f"{m} {k} <5%", np.nan) for m, _ in meths]
-        cols = [BLUE, BLUE, "#9dc8f7", "#cccccc"]
-        ax.bar(range(4), vals, color=cols, width=0.6)
-        for i, v in enumerate(vals):
-            ax.text(i, v + 0.015, f"{v:.0%}", ha="center", fontsize=10, color=INK)
-        ax.set_xticks(range(4), [lbl for _, lbl in meths], fontsize=8)
-        ax.set_ylim(0, 1)
-        ax.set_title(title, fontsize=10, loc="left", color=INK)
-    axs[0].set_ylabel("trajectories within 5% NRMSE")
-    fig.suptitle(f"ODEBench, {a['n']} trajectories, 15 exact dots each, no answer key", x=0.01, ha="left", fontsize=11)
+    """Inside the interval, split by whether any rune can draw f at all."""
+    rows = json.load(open(e2e))
+    rs = [r["w1.0"] for r in rows if r.get("src") == "odebench" and isinstance(r.get("w1.0"), dict) and "spline" in r["w1.0"]]
+    ins = [x for x in rs if x["oracle best of 24 (diagnostic)"]["interp"] < 0.02]
+    outs = [x for x in rs if x["oracle best of 24 (diagnostic)"]["interp"] >= 0.02]
+    meths = [("reader composite loo", "retrofit (reader → fit, LOO)", BLUE), ("reader@3", "retrofit (reader top-3, BIC)", "#84b9f3"),
+             ("spline", "spline through the dots", "#bbbbbb")]
+    groups = [("all", rs), ("rune can draw f", ins), ("no rune can draw f", outs)]
+    fig, axs = plt.subplots(1, 2, figsize=(12, 3.8))
+    for ax, stat, ttl in ((axs[0], "share", "trajectories matched within 5% everywhere in the interval"),
+                          (axs[1], "median", "median error over the whole interval (NRMSE, lower = better)")):
+        for gi, (gname, grp) in enumerate(groups):
+            for mi, (m, _, col) in enumerate(meths):
+                v = np.asarray([x[m]["interp"] for x in grp])
+                val = float(np.mean(v < 0.05)) if stat == "share" else float(np.median(v))
+                x = gi + (mi - 1) * 0.26
+                ax.bar(x, val, width=0.24, color=col)
+                ax.text(x, val * (1.02 if stat == "share" else 1.15), f"{val:.0%}" if stat == "share" else f"{val:.2%}",
+                        ha="center", fontsize=8, color=INK)
+        ax.set_xticks(range(3), [f"{g}\n(n={len(grp)})" for g, grp in groups], fontsize=9)
+        ax.set_title(ttl, fontsize=10, loc="left", color=INK)
+        if stat == "median":
+            ax.set_yscale("log")
+            ax.set_ylim(5e-5, 1)
+        else:
+            ax.set_ylim(0, 1.1)
+    axs[0].legend(handles=[plt.Rectangle((0, 0), 1, 1, color=c) for *_, c in meths], labels=[l for _, l, _ in meths],
+                  fontsize=8, frameon=False, loc="upper right")
+    fig.suptitle(f"ODEBench, {len(rs)} trajectories, 15 exact dots, graded on a dense grid against the true f (no answer key)",
+                 x=0.01, ha="left", fontsize=11)
     fig.tight_layout()
     p = out / "odebench_scoreboard.png"
     fig.savefig(p, dpi=150)

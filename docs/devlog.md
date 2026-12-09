@@ -366,3 +366,10 @@ A. Reader sees ONLY the blue/red strip (128 cells on the time axis), all-four-ri
 - The binary strip alone carries most of the rune (morse code works). The rule that matches humans best (kavg @ 2:1, .84 agreement with Ioan) is the worst at identifying runes; the code's own rule is best. Wider lenses lose information monotonically (stretching time flattens gentle bends away).
 
 B. Full ride channels + box strip as an extra channel: none .9345, mid90@talbot .9328, kavg@2 .9349, human head .9313. No box adds anything (all within noise): the boxes are a function of the string the reader already sees.
+
+### 2026-12-09 (late night): conference run, honest end-to-end
+
+- Reader r500k14: + steady-speed short/long cabin channels (math thread). Synthetic all-four .965, app curves .977 (43/44). Checkpoint /mnt/project-files/models/rune_reader_r500k14.pt (width 160).
+- Stage II = src/reader/rune_fit.py: each rune is a parametric family, variable projection + multistart, wave frequency capped at Nyquist (aliases fit the pins exactly otherwise). Choice by leave-one-out on the dots; families with more knobs than dots-2 rejected. Optional composite = two runes in sequence, kept only if LOO improves.
+- eval/rune_odebench.py: ODEBench 234 trajectories, 15 exact dots, dense-grid NRMSE vs true f. No answer key anywhere (the "oracle best of 24" row is diagnostic only, used to split in-space vs out-of-space).
+- Inside the interval: retrofit median .32% vs spline .57%; within 5%: 73% vs 72%. Rune-drawable systems (165): median .03% vs .22%, 97% vs 93%. Not drawable (69): we lose (19.5% vs 13.9% median). Saw 70%, predict 30%: 59% vs spline 25% within 5%.
