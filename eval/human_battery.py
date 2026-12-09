@@ -56,7 +56,6 @@ PER_OBJECT = 20
 N_MIXED = 40
 SEED = 20261209
 T_DENSE = np.linspace(0.0, 1.0, 801)
-APP_SAMPLES = 301  # string samples per curve shipped to the web app
 
 Fn = Callable[[np.ndarray], np.ndarray]
 
@@ -406,7 +405,7 @@ def main() -> None:
     rng = np.random.default_rng(SEED)
     if OUT.exists():
         for p in OUT.iterdir():
-            if p.name != "app":
+            if p.name not in ("app", "merge_labels.py", "README.md"):
                 shutil.rmtree(p) if p.is_dir() else p.unlink()
     OUT.mkdir(exist_ok=True)
     bundle: list[dict[str, Any]] = []
@@ -442,25 +441,12 @@ def main() -> None:
             "note": "pins_y and the plot share the same normalized units; x axis = normalized time in [0, 1]",
         }
         (d / f"{cid}.json").write_text(json.dumps(_jsonable(side), indent=1))
-        ts = np.linspace(0, 1, APP_SAMPLES)
-        bundle.append({
-            "id": cid, "no": blind[j], "object": folder,
-            "pins": [[round(float(a), 5), round(float(b), 5)] for a, b in zip(curve.trace.tau, curve.trace.u_mean)],
-            "string": [round(float(v), 5) for v in np.interp(ts, curve.time, curve.height)],
-        })
+        bundle.append({"id": cid, "no": blind[j], "object": folder})
         if (j + 1) % 40 == 0:
             print(f"{j + 1}/{len(jobs)}")
     bundle.sort(key=lambda b: b["no"])
-    app = OUT / "app"
-    app.mkdir(exist_ok=True)
-    (app / "curves.js").write_text("window.BATTERY = " + json.dumps(bundle, separators=(",", ":")) + ";\n")
-    page = app / "index.html"
-    if page.exists():  # one-file copy (data inlined) for sharing / hosting without the folder
-        html = page.read_text().replace('<script src="curves.js"></script>',
-                                        "<script>" + (app / "curves.js").read_text() + "</script>")
-        (app / "labeller_standalone.html").write_text(html)
     (OUT / "index.json").write_text(json.dumps(
-        [{"no": b["no"], "id": b["id"], "object": b["object"]} for b in bundle], indent=0))
+        bundle, indent=0))
     zpath = OUT / "human-battery.zip"
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_STORED) as z:
         for p in sorted(OUT.rglob("*")):
