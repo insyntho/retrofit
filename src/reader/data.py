@@ -25,7 +25,7 @@ from src.model.features import N_SAMPLES, extract_curve_features
 
 Y_AXES = ("plain", "log", "logit")
 X_AXES = ("plain", "log")
-N_CH = 12  # 10 Stage-I channels + time + asinh(bend)
+N_CH = 14  # 10 Stage-I channels + time + asinh(bend) (= signed moment) + short/long steady cabin
 MIXED_FRAC = 0.15
 
 
@@ -54,6 +54,28 @@ class ReaderData:
         return cls(**{k: z[k] for k in z.files})
 
 
+def steady_cabins(s: np.ndarray, bend: np.ndarray, normalize: bool = True) -> list[np.ndarray]:
+    """Two gondola cabins on a steady-speed trolley (no gravity: height can't leak in).
+
+    short: tuned to the tightest bend (omega = 2 pi max|bend|), rings briefly = the drawn width.
+    long:  tuned to the average turning (omega = 2 pi mean|bend|), rings long = a memory of
+           "a bend happened back there and it's still settling" (math thread, 12-09: moment +
+           both cabins beat moment alone on composites).
+    Returned as log(amplitude / max + 1e-3), causal.
+    """
+    from lib.curve import ride as R
+
+    L = float(s[-1]) or 1.0
+    om_s = R._cabin_omega_geom(bend, L)
+    om_l = 2.0 * math.pi * max(float(np.trapezoid(np.abs(bend), s)) / L, 1e-9)
+    out = []
+    for om in (om_s, om_l):
+        _, _, E, _ = R._gondola(s, bend, None, om)
+        h = np.sqrt(np.maximum(R._ring_follow(s, E, 2.0 * R._CABIN_DAMPING * om), 0.0))
+        out.append(np.log(h / (h.max() + 1e-12) + 1e-3) if normalize else h)
+    return out
+
+
 def features_from_curve(curve) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:  # noqa: ANN001
     """(channels, context, bend-box mask, time grid) on the uniform arc-length grid."""
     ch, ctx = extract_curve_features(curve)
@@ -65,7 +87,9 @@ def features_from_curve(curve) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.n
     mask = np.zeros(N_SAMPLES, dtype=np.float32)
     for a, b in ride.hot_segments():
         mask[(sq >= a) & (sq <= b)] = 1.0
-    full = np.concatenate([ch, tq[None].astype(np.float32), bend[None].astype(np.float32)], axis=0)
+    cab = steady_cabins(ride.distance, ride.bend)
+    cabins = np.stack([np.interp(sq, s_all, c) for c in cab])
+    full = np.concatenate([ch, tq[None].astype(np.float32), bend[None].astype(np.float32), cabins.astype(np.float32)], axis=0)
     return full.astype(np.float32), ctx.astype(np.float32), mask, tq.astype(np.float32)
 
 

@@ -35,7 +35,7 @@ app = modal.App("retrofit-rune-reader")
 SHARD = 10_000
 
 
-@app.function(image=IMAGE, cpu=4.0, memory=4096, timeout=1800, volumes={"/data": VOL})
+@app.function(image=IMAGE, cpu=4.0, memory=4096, timeout=1800, volumes={"/data": VOL}, max_containers=20)
 def gen_shard(tag: str, i: int, n: int, seed: int, boxes: bool = False) -> str:
     from src.reader.data import generate
 
