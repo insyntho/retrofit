@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Human battery: red/blue labeller</title>
+<title>Human battery labeller</title>
+<meta name="claude:search" content="A labelling tool for curve plots. You tap the plot to drop vertical rulers that split each curve into alternating blue (bending) and red (straight) segments, then export the labels as JSON. Plain white chart with grey pins, an orange polyline and a black smooth curve, like an annotation or segmentation tool.">
 <style>
   :root { --blue:#2f6fde; --red:#e0413a; --ink:#111; --mute:#777; --line:#ddd; }
   * { box-sizing: border-box; }
@@ -31,6 +32,10 @@
   .pill { display:inline-block; padding:1px 8px; border-radius:99px; font-size:12px; color:#fff; }
   .pill.blue { background:var(--blue);} .pill.red{ background:var(--red);}
   #done { font-weight:600; }
+  #dlg { position:fixed; inset:0; background:rgba(0,0,0,.35); display:none; align-items:center; justify-content:center; padding:16px; }
+  #dlg.on { display:flex; }
+  #dlg .box { background:#fff; border-radius:12px; padding:14px; width:min(760px,100%); display:flex; flex-direction:column; gap:8px; }
+  #dlg textarea { width:100%; height:50vh; font:12px/1.35 ui-monospace, monospace; }
 </style>
 </head>
 <body>
@@ -77,6 +82,12 @@
     Labels autosave in this browser; hit <b>Export</b> when you're done and send the file over.
   </div>
 </main>
+<div id="dlg"><div class="box">
+  <strong>Your labels</strong>
+  <span id="dlgNote" style="color:#777;font-size:12.5px">If no file downloaded, copy this and paste it into a file called <code id="dlgName"></code>, then send it over.</span>
+  <textarea id="dlgText" readonly></textarea>
+  <div class="bar" style="margin:0"><span class="grow"></span><button id="copyBtn" class="primary">Copy</button><button id="dlgClose">Close</button></div>
+</div></div>
 <script src="curves.js"></script>
 <script>
 "use strict";
@@ -87,17 +98,20 @@ const BLUE = "#2f6fde", RED = "#e0413a";
 
 // ------------------------------------------------------------------ state
 const LS = "hb_labels_v1";
-const store = JSON.parse(localStorage.getItem(LS) || "{}");   // key -> label
+const mem = {};
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return mem[k] ?? null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { mem[k] = v; } };
+const store = JSON.parse(lsGet(LS) || "{}");   // key -> label
 const $ = (id) => document.getElementById(id);
 const who = $("who"), slotSel = $("slot"), modeSel = $("mode");
-who.value = localStorage.getItem("hb_who") || "";
-slotSel.value = localStorage.getItem("hb_slot") || "1";
-modeSel.value = localStorage.getItem("hb_mode") || (window.BATTERY ? "battery" : "random");
+who.value = lsGet("hb_who") || "";
+slotSel.value = lsGet("hb_slot") || "1";
+modeSel.value = lsGet("hb_mode") || (window.BATTERY ? "battery" : "random");
 if (!window.BATTERY) { modeSel.value = "random"; modeSel.querySelector('[value=battery]').disabled = true; }
 
 let queue = [], pos = 0, cur = null, rulers = [], startBlue = true;
 
-function save() { localStorage.setItem(LS, JSON.stringify(store)); }
+function save() { lsSet(LS, JSON.stringify(store)); }
 function batteryQueue() {
   const all = window.BATTERY;
   const slot = +slotSel.value;
@@ -256,9 +270,9 @@ $("nextBtn").onclick = next; $("skipBtn").onclick = skip; $("prevBtn").onclick =
 $("undoBtn").onclick = () => { rulers.pop(); draw(); ui(); };
 $("clearBtn").onclick = () => { rulers = []; draw(); ui(); };
 $("startBtn").onclick = () => { startBlue = !startBlue; draw(); ui(); };
-who.onchange = () => { localStorage.setItem("hb_who", who.value.trim()); ui(); };
-slotSel.onchange = () => { localStorage.setItem("hb_slot", slotSel.value); rebuild(); };
-modeSel.onchange = () => { localStorage.setItem("hb_mode", modeSel.value); rebuild(); };
+who.onchange = () => { lsSet("hb_who", who.value.trim()); ui(); };
+slotSel.onchange = () => { lsSet("hb_slot", slotSel.value); rebuild(); };
+modeSel.onchange = () => { lsSet("hb_mode", modeSel.value); rebuild(); };
 document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
   const k = e.key.toLowerCase();
@@ -274,11 +288,21 @@ $("exportBtn").onclick = () => {
   const labels = Object.values(store).sort((a, b) => (a.no ?? 1e9) - (b.no ?? 1e9) || a.ts.localeCompare(b.ts));
   const payload = { format: "human-battery-labels", version: 1, labeler: name, slot: +slotSel.value,
     exported_at: new Date().toISOString(), n: labels.length, labels };
-  const blob = new Blob([JSON.stringify(payload, null, 1)], { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `labels_${name.replace(/[^\w-]+/g, "_")}_${new Date().toISOString().slice(0, 10)}.json`;
-  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  const text = JSON.stringify(payload, null, 1);
+  const fname = `labels_${name.replace(/[^\w-]+/g, "_")}_${new Date().toISOString().slice(0, 10)}.json`;
+  try {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    a.download = fname; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  } catch {}
+  // downloads are blocked in some embeds: always offer copy as well
+  $("dlgName").textContent = fname; $("dlgText").value = text; $("dlg").classList.add("on");
+};
+$("dlgClose").onclick = () => $("dlg").classList.remove("on");
+$("copyBtn").onclick = async () => {
+  try { await navigator.clipboard.writeText($("dlgText").value); $("copyBtn").textContent = "Copied"; }
+  catch { $("dlgText").select(); document.execCommand("copy"); $("copyBtn").textContent = "Copied (selected)"; }
+  setTimeout(() => $("copyBtn").textContent = "Copy", 1500);
 };
 $("importBtn").onclick = () => $("importFile").click();
 $("importFile").onchange = async (e) => {
