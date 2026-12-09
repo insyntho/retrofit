@@ -2,96 +2,115 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>Human battery labeller</title>
-<meta name="claude:search" content="A labelling tool for curve plots. You tap the plot to drop vertical rulers that split each curve into alternating blue (bending) and red (straight) segments, then export the labels as JSON. Plain white chart with grey pins, an orange polyline and a black smooth curve, like an annotation or segmentation tool.">
+<meta name="claude:search" content="A labelling tool for curve plots. You tap the plot to drop vertical rulers that split each curve into alternating blue (bending) and red (straight) segments, then each graph's labels download as a JSON file. Plain white chart with grey pins, an orange polyline and a black smooth curve, like an annotation or segmentation tool.">
 <style>
-  :root { --blue:#2f6fde; --red:#e0413a; --ink:#111; --mute:#777; --line:#ddd; }
-  * { box-sizing: border-box; }
-  body { margin:0; font: 14px/1.4 Inter, system-ui, -apple-system, Segoe UI, sans-serif; color:var(--ink); background:#fafafa; }
-  header { display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:10px 14px; background:#fff; border-bottom:1px solid var(--line); }
-  header h1 { font-size:15px; margin:0 8px 0 0; }
-  label { color:var(--mute); font-size:12px; display:flex; gap:6px; align-items:center; }
-  input, select, button { font:inherit; padding:5px 9px; border:1px solid #ccc; border-radius:7px; background:#fff; }
-  input[type=text] { width:110px; }
-  button { cursor:pointer; }
-  button:hover { background:#f1f1f1; }
-  button.primary { background:var(--ink); color:#fff; border-color:var(--ink); }
-  button.primary:hover { background:#333; }
-  #startBtn { min-width:120px; font-weight:600; }
-  #startBtn.blue { color:#fff; background:var(--blue); border-color:var(--blue); }
-  #startBtn.red { color:#fff; background:var(--red); border-color:var(--red); }
-  main { padding:12px 14px; max-width:1300px; margin:0 auto; }
-  #wrap { background:#fff; border:1px solid var(--line); border-radius:10px; padding:8px; position:relative; }
-  canvas { width:100%; display:block; touch-action:manipulation; cursor:crosshair; }
-  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0; }
+  /* landscape app: desktop + tablet. top bar, big plot, big tap buttons at the bottom. */
+  :root { --blue:#2f6fde; --red:#e0413a; --ink:#111; --mute:#6b6b6b; --line:#ddd; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { height:100%; margin:0; overflow:hidden; }
+  body { font:15px/1.35 Inter, system-ui, -apple-system, Segoe UI, sans-serif; color:var(--ink); background:#f4f4f2;
+         display:grid; grid-template-rows:56px 1fr 76px; user-select:none; -webkit-user-select:none; }
+  header, footer { display:flex; align-items:center; gap:12px; padding:0 18px; background:#fff; }
+  header { border-bottom:1px solid var(--line); }
+  footer { border-top:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; }
+  .mute { color:var(--mute); font-size:13px; }
   .grow { flex:1; }
-  #status { color:var(--mute); }
-  #help { color:var(--mute); font-size:12.5px; margin-top:8px; }
-  kbd { border:1px solid #ccc; border-bottom-width:2px; border-radius:4px; padding:0 4px; font-size:11px; background:#fff; }
-  .pill { display:inline-block; padding:1px 8px; border-radius:99px; font-size:12px; color:#fff; }
-  .pill.blue { background:var(--blue);} .pill.red{ background:var(--red);}
-  #done { font-weight:600; }
-  #dlg { position:fixed; inset:0; background:rgba(0,0,0,.35); display:none; align-items:center; justify-content:center; padding:16px; }
-  #dlg.on { display:flex; }
-  #dlg .box { background:#fff; border-radius:12px; padding:14px; width:min(760px,100%); display:flex; flex-direction:column; gap:8px; }
-  #dlg textarea { width:100%; height:50vh; font:12px/1.35 ui-monospace, monospace; }
+  button, select, input { font:inherit; }
+  button { height:52px; min-width:88px; padding:0 18px; border:1px solid #c9c9c9; border-radius:12px; background:#fff; cursor:pointer; font-weight:600; }
+  button:active { transform:translateY(1px); background:#eee; }
+  header button, header select { height:38px; min-width:0; font-weight:500; border-radius:9px; }
+  select { padding:0 8px; border:1px solid #c9c9c9; background:#fff; }
+  #completeBtn { background:#111; color:#fff; border-color:#111; min-width:210px; font-size:17px; }
+  #completeBtn:active { background:#333; }
+  #startBtn { min-width:170px; color:#fff; }
+  #startBtn.blue { background:var(--blue); border-color:var(--blue); }
+  #startBtn.red { background:var(--red); border-color:var(--red); }
+  #title { font-size:18px; font-weight:700; min-width:64px; }
+  main { position:relative; padding:12px 18px; min-height:0; }
+  #wrap { position:absolute; inset:12px 18px; background:#fff; border:1px solid var(--line); border-radius:14px; padding:8px; }
+  canvas { width:100%; height:100%; display:block; touch-action:none; cursor:crosshair; }
+  .pill { display:inline-block; padding:2px 9px; border-radius:99px; font-size:12.5px; color:#fff; }
+  .pill.blue { background:var(--blue); } .pill.red { background:var(--red); }
+  .modal { position:fixed; inset:0; background:rgba(20,20,20,.45); display:none; align-items:center; justify-content:center; z-index:10; }
+  .modal.on { display:flex; }
+  .card { background:#fff; border-radius:16px; padding:26px 28px; width:560px; display:flex; flex-direction:column; gap:14px; }
+  .card h2 { margin:0; font-size:22px; }
+  .card input[type=text] { height:52px; font-size:20px; padding:0 14px; border:1px solid #bbb; border-radius:10px; }
+  .card .row { display:flex; gap:10px; align-items:center; }
+  .card ul { margin:0; padding-left:20px; color:#333; }
+  .card textarea { width:100%; height:300px; font:12px/1.35 ui-monospace, monospace; }
+  #toast { position:fixed; left:50%; top:70px; transform:translateX(-50%); background:#111; color:#fff; padding:8px 14px;
+           border-radius:10px; font-size:13px; opacity:0; transition:opacity .2s; pointer-events:none; }
+  #toast.on { opacity:.92; }
+  #rotate { position:fixed; inset:0; background:#111; color:#fff; display:none; align-items:center; justify-content:center;
+            text-align:center; font-size:22px; padding:30px; z-index:20; }
+  @media (orientation: portrait) and (max-width: 1100px) { #rotate { display:flex; } }
 </style>
 </head>
 <body>
 <header>
   <h1>Human battery</h1>
-  <label>you <input id="who" type="text" placeholder="your name"></label>
-  <label>slot
-    <select id="slot">
+  <span class="mute">labeller: <b id="whoShow">—</b></span>
+  <button id="switchBtn" title="change name / slot">change</button>
+  <span class="mute">slot <b id="slotShow">—</b></span>
+  <span class="grow"></span>
+  <span class="mute"><span class="pill blue">blue = bend</span> <span class="pill red">red = straight</span></span>
+  <span id="done" class="mute"></span>
+  <select id="mode" title="curve source">
+    <option value="battery">battery set</option>
+    <option value="random">∞ random</option>
+  </select>
+  <button id="exportBtn" title="all your labels in one file">export all</button>
+</header>
+<main><div id="wrap"><canvas id="cv"></canvas></div></main>
+<footer>
+  <button id="prevBtn">◀</button>
+  <span id="title">#—</span>
+  <span id="status" class="mute"></span>
+  <span class="grow"></span>
+  <button id="startBtn" class="blue" title="which colour the first segment is (S)">starts BLUE</button>
+  <button id="undoBtn" title="remove last ruler (Z)">undo</button>
+  <button id="clearBtn">clear</button>
+  <button id="skipBtn" title="next without saving (K)">skip</button>
+  <button id="completeBtn" title="save, download this graph's JSON, next (Enter / N)">complete ▶</button>
+</footer>
+
+<div id="join" class="modal"><div class="card">
+  <h2>Who's labelling?</h2>
+  <input id="who" type="text" placeholder="your name" autocomplete="off">
+  <div class="row"><span class="mute">slot</span>
+    <select id="slot" style="height:44px">
       <option value="1">1</option><option value="2">2</option><option value="3">3</option>
       <option value="4">4</option><option value="5">5</option><option value="0">all, in order</option>
     </select>
-  </label>
-  <label>curves
-    <select id="mode">
-      <option value="battery">battery (fixed set)</option>
-      <option value="random">∞ random</option>
-    </select>
-  </label>
-  <span class="grow"></span>
-  <span id="done"></span>
-  <button id="exportBtn" class="primary">Export labels JSON</button>
-  <button id="importBtn" title="load a JSON you exported earlier">Import</button>
-  <input id="importFile" type="file" accept=".json,application/json" hidden>
-</header>
-<main>
-  <div class="bar">
-    <button id="prevBtn">◀ prev</button>
-    <strong id="title">#—</strong>
-    <span id="status"></span>
-    <span class="grow"></span>
-    <button id="startBtn" class="blue" title="which colour the first segment is (S)">starts BLUE</button>
-    <button id="undoBtn" title="remove last ruler (Z / Ctrl+Z)">undo</button>
-    <button id="clearBtn">clear</button>
-    <button id="skipBtn" title="next without saving (K)">skip</button>
-    <button id="nextBtn" class="primary" title="save and go to next (N / Enter / →)">save + next ▶</button>
+    <span class="mute">(5 of you: pick different slots; everyone shares the first 10)</span>
   </div>
-  <div id="wrap"><canvas id="cv"></canvas></div>
-  <div id="help">
-    Tap the plot to drop a vertical ruler. Segments alternate
-    <span class="pill blue">blue = interesting (the heading turns)</span> and
-    <span class="pill red">red = flat (straight, at any slope)</span>.
-    Tap an existing ruler to remove it. <kbd>S</kbd> flip the start colour, <kbd>Z</kbd> undo,
-    <kbd>N</kbd>/<kbd>Enter</kbd>/<kbd>→</kbd> save + next, <kbd>←</kbd> prev, <kbd>K</kbd> skip. No rulers = one colour for the whole curve (e.g. a straight line = all red).
-    Labels autosave in this browser; hit <b>Export</b> when you're done and send the file over.
-  </div>
-</main>
-<div id="dlg"><div class="box">
-  <strong>Your labels</strong>
-  <span id="dlgNote" style="color:#777;font-size:12.5px">If no file downloaded, copy this and paste it into a file called <code id="dlgName"></code>, then send it over.</span>
-  <textarea id="dlgText" readonly></textarea>
-  <div class="bar" style="margin:0"><span class="grow"></span><button id="copyBtn" class="primary">Copy</button><button id="dlgClose">Close</button></div>
+  <ul>
+    <li>Tap the plot to drop a vertical ruler. Tap a ruler to remove it.</li>
+    <li>Segments alternate <span class="pill blue">blue = interesting, the heading turns</span> and <span class="pill red">red = flat, straight at any slope</span>.</li>
+    <li>"starts BLUE / RED" flips which colour comes first. No rulers = one colour for the whole graph.</li>
+    <li><b>complete</b> saves, downloads that graph's JSON, and moves on. Send the files over when done.</li>
+  </ul>
+  <div class="row"><span class="grow"></span><button id="joinBtn" style="background:#111;color:#fff;border-color:#111;min-width:160px">start</button></div>
 </div></div>
+
+<div id="dlg" class="modal"><div class="card">
+  <h2>All your labels</h2>
+  <span class="mute">If no file downloaded, copy this into a file called <code id="dlgName"></code>.</span>
+  <textarea id="dlgText" readonly></textarea>
+  <div class="row"><span class="grow"></span><button id="copyBtn">copy</button><button id="dlgClose">close</button></div>
+</div></div>
+<div id="toast"></div>
+<div id="rotate">Turn the tablet sideways (landscape).</div>
+
 <script src="curves.js"></script>
 <script>
 "use strict";
-const APP_VERSION = "hb-1";
+const APP_VERSION = "hb-2";
 const TARGET = 50;          // per person
 const CALIBRATION = 10;     // everyone labels #001-#010 first (inter-rater check)
 const BLUE = "#2f6fde", RED = "#e0413a";
@@ -103,53 +122,52 @@ const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return me
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { mem[k] = v; } };
 const store = JSON.parse(lsGet(LS) || "{}");   // key -> label
 const $ = (id) => document.getElementById(id);
-const who = $("who"), slotSel = $("slot"), modeSel = $("mode");
-who.value = lsGet("hb_who") || "";
-slotSel.value = lsGet("hb_slot") || "1";
-modeSel.value = lsGet("hb_mode") || (window.BATTERY ? "battery" : "random");
-if (!window.BATTERY) { modeSel.value = "random"; modeSel.querySelector('[value=battery]').disabled = true; }
+const modeSel = $("mode");
+let WHO = "", SLOT = 1;
+modeSel.value = lsGet("hb_mode") || "battery";
+if (!window.BATTERY) { modeSel.value = "random"; modeSel.querySelector("[value=battery]").disabled = true; }
 
 let queue = [], pos = 0, cur = null, rulers = [], startBlue = true;
 
 function save() { lsSet(LS, JSON.stringify(store)); }
 function batteryQueue() {
   const all = window.BATTERY;
-  const slot = +slotSel.value;
-  if (slot === 0) return all.slice();
+  if (SLOT === 0) return all.slice();
   const calib = all.filter(c => c.no <= CALIBRATION);
-  const mine = all.filter(c => c.no > CALIBRATION && (c.no - CALIBRATION - 1) % 5 === slot - 1);
+  const mine = all.filter(c => c.no > CALIBRATION && (c.no - CALIBRATION - 1) % 5 === SLOT - 1);
   return calib.concat(mine);
 }
+function keyOf(c) { return WHO + "|" + (c.random ? "r:" : "b:") + c.id; }
 function rebuild() {
   if (modeSel.value === "battery") {
     queue = batteryQueue();
-    pos = queue.findIndex(c => !store["b:" + c.id]);
+    pos = queue.findIndex(c => !store[keyOf(c)]);
     if (pos < 0) pos = 0;
-  } else {
-    queue = [randomCurve()]; pos = 0;
-  }
+  } else { queue = [randomCurve()]; pos = 0; }
   load();
 }
-function keyOf(c) { return (c.random ? "r:" : "b:") + c.id; }
 function load() {
   cur = queue[pos];
   const prev = store[keyOf(cur)];
   rulers = prev ? prev.rulers.slice() : [];
-  startBlue = prev ? prev.start === "blue" : startBlue;
+  if (prev) startBlue = prev.start === "blue";
   draw(); ui();
 }
 function ui() {
-  $("title").textContent = cur.random ? "random " + cur.id.slice(-6) : "#" + String(cur.no).padStart(3, "0");
+  $("title").textContent = cur.random ? "∞" : "#" + String(cur.no).padStart(3, "0");
   const st = $("startBtn");
   st.className = startBlue ? "blue" : "red";
   st.textContent = startBlue ? "starts BLUE" : "starts RED";
   const n = rulers.length;
-  $("status").textContent = (cur.random ? "" : `${pos + 1} / ${queue.length} in your list · `) +
-    `${n} ruler${n === 1 ? "" : "s"} → ${n + 1} segment${n ? "s" : ""}` + (store[keyOf(cur)] ? " · saved" : "");
-  const mine = Object.values(store).filter(l => l.labeler === (who.value || "anon")).length;
-  $("done").textContent = `${mine} / ${TARGET} labelled`;
+  $("status").textContent = (cur.random ? "random curve · " : `${pos + 1} / ${queue.length} · `) +
+    `${n} ruler${n === 1 ? "" : "s"}` + (store[keyOf(cur)] ? " · done ✓" : "");
+  const mine = Object.values(store).filter(l => l.labeler === WHO).length;
+  $("done").textContent = `${mine} / ${TARGET} done`;
   $("prevBtn").disabled = pos === 0;
+  $("whoShow").textContent = WHO || "—";
+  $("slotShow").textContent = SLOT === 0 ? "all" : SLOT;
 }
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 1600); }
 
 // ------------------------------------------------------------------ drawing
 const cv = $("cv"), ctx = cv.getContext("2d");
@@ -158,8 +176,7 @@ let W = 0, H = 0, ylo = 0, yhi = 1;
 function resize() {
   const dpr = window.devicePixelRatio || 1;
   const w = $("wrap").clientWidth - 16;
-  const h = Math.max(260, Math.min(window.innerHeight - 220, w * 0.5));
-  cv.style.height = h + "px";
+  const h = $("wrap").clientHeight - 16;
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   W = w; H = h; draw();
@@ -232,85 +249,101 @@ function draw() {
   }
 }
 
+
 // ------------------------------------------------------------------ interaction
 cv.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
   const rect = cv.getBoundingClientRect();
   const px = e.clientX - rect.left;
   const t = T(px);
   if (t <= 0.002 || t >= 0.998) return;
-  const hit = rulers.findIndex(r => Math.abs(X(r) - px) < 9);
+  const hit = rulers.findIndex(r => Math.abs(X(r) - px) < (e.pointerType === "touch" ? 16 : 9));
   if (hit >= 0) rulers.splice(hit, 1);
   else rulers.push(Math.round(t * 1000) / 1000);
   draw(); ui();
 });
-function commit() {
-  if (!cur) return;
-  const sorted = rulers.slice().sort((a, b) => a - b);
+function makeLabel() {
   const lab = {
     curve_id: cur.id, no: cur.no ?? null, mode: cur.random ? "random" : "battery",
-    labeler: who.value.trim() || "anon", start: startBlue ? "blue" : "red",
-    rulers: sorted, segments: segments(), ts: new Date().toISOString(), app: APP_VERSION,
+    labeler: WHO, slot: SLOT, start: startBlue ? "blue" : "red",
+    rulers: rulers.slice().sort((a, b) => a - b), segments: segments(), ts: new Date().toISOString(), app: APP_VERSION,
   };
   if (cur.random) { lab.pins = cur.pins; lab.truth = cur.truth; }
+  return lab;
+}
+const safe = (s) => String(s).replace(/[^\w-]+/g, "_");
+function download(name, obj) {
+  try {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 1)], { type: "application/json" }));
+    a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    return true;
+  } catch { return false; }
+}
+function advance() {
+  if (modeSel.value === "random") { queue.push(randomCurve()); pos = queue.length - 1; }
+  else if (pos < queue.length - 1) pos++;
+  else { toast("that was the last one in your list 🎉"); }
+  rulers = []; load();
+}
+function complete() {
+  const lab = makeLabel();
   store[keyOf(cur)] = lab; save();
+  const tag = cur.random ? cur.id : String(cur.no).padStart(3, "0") + "_" + cur.id;
+  download(`hb_${safe(WHO)}_${safe(tag)}.json`,
+    { format: "human-battery-labels", version: 2, labeler: WHO, slot: SLOT, n: 1, labels: [lab] });
+  toast(`saved + downloaded ${cur.random ? "random curve" : "#" + String(cur.no).padStart(3, "0")}`);
+  advance();
 }
-function next() {
-  commit();
-  if (modeSel.value === "random") { queue.push(randomCurve()); pos = queue.length - 1; }
-  else if (pos < queue.length - 1) pos++;
-  rulers = []; load();
-}
-function skip() {
-  if (modeSel.value === "random") { queue.push(randomCurve()); pos = queue.length - 1; }
-  else if (pos < queue.length - 1) pos++;
-  rulers = []; load();
-}
-function prev() { if (pos > 0) { commit(); pos--; load(); } }
-$("nextBtn").onclick = next; $("skipBtn").onclick = skip; $("prevBtn").onclick = prev;
+function prev() { if (pos > 0) { pos--; load(); } }
+$("completeBtn").onclick = complete; $("skipBtn").onclick = advance; $("prevBtn").onclick = prev;
 $("undoBtn").onclick = () => { rulers.pop(); draw(); ui(); };
 $("clearBtn").onclick = () => { rulers = []; draw(); ui(); };
 $("startBtn").onclick = () => { startBlue = !startBlue; draw(); ui(); };
-who.onchange = () => { lsSet("hb_who", who.value.trim()); ui(); };
-slotSel.onchange = () => { lsSet("hb_slot", slotSel.value); rebuild(); };
 modeSel.onchange = () => { lsSet("hb_mode", modeSel.value); rebuild(); };
 document.addEventListener("keydown", (e) => {
+  if ($("join").classList.contains("on") || $("dlg").classList.contains("on")) return;
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
   const k = e.key.toLowerCase();
   if (k === "z") { rulers.pop(); draw(); ui(); e.preventDefault(); }
   else if (k === "s") { startBlue = !startBlue; draw(); ui(); }
-  else if (k === "n" || k === "enter" || k === "arrowright") { next(); e.preventDefault(); }
+  else if (k === "n" || k === "enter") { complete(); e.preventDefault(); }
+  else if (k === "k" || k === "arrowright") advance();
   else if (k === "arrowleft") prev();
-  else if (k === "k") skip();
 });
 $("exportBtn").onclick = () => {
-  commit();
-  const name = who.value.trim() || "anon";
-  const labels = Object.values(store).sort((a, b) => (a.no ?? 1e9) - (b.no ?? 1e9) || a.ts.localeCompare(b.ts));
-  const payload = { format: "human-battery-labels", version: 1, labeler: name, slot: +slotSel.value,
+  const labels = Object.values(store).filter(l => l.labeler === WHO)
+    .sort((a, b) => (a.no ?? 1e9) - (b.no ?? 1e9) || a.ts.localeCompare(b.ts));
+  const payload = { format: "human-battery-labels", version: 2, labeler: WHO, slot: SLOT,
     exported_at: new Date().toISOString(), n: labels.length, labels };
-  const text = JSON.stringify(payload, null, 1);
-  const fname = `labels_${name.replace(/[^\w-]+/g, "_")}_${new Date().toISOString().slice(0, 10)}.json`;
-  try {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
-    a.download = fname; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  } catch {}
-  // downloads are blocked in some embeds: always offer copy as well
-  $("dlgName").textContent = fname; $("dlgText").value = text; $("dlg").classList.add("on");
+  const fname = `hb_${safe(WHO)}_ALL_${new Date().toISOString().slice(0, 10)}.json`;
+  download(fname, payload);
+  $("dlgName").textContent = fname; $("dlgText").value = JSON.stringify(payload, null, 1); $("dlg").classList.add("on");
 };
 $("dlgClose").onclick = () => $("dlg").classList.remove("on");
 $("copyBtn").onclick = async () => {
-  try { await navigator.clipboard.writeText($("dlgText").value); $("copyBtn").textContent = "Copied"; }
-  catch { $("dlgText").select(); document.execCommand("copy"); $("copyBtn").textContent = "Copied (selected)"; }
-  setTimeout(() => $("copyBtn").textContent = "Copy", 1500);
+  try { await navigator.clipboard.writeText($("dlgText").value); $("copyBtn").textContent = "copied"; }
+  catch { $("dlgText").select(); document.execCommand("copy"); $("copyBtn").textContent = "copied"; }
+  setTimeout(() => $("copyBtn").textContent = "copy", 1500);
 };
-$("importBtn").onclick = () => $("importFile").click();
-$("importFile").onchange = async (e) => {
-  const f = e.target.files[0]; if (!f) return;
-  const data = JSON.parse(await f.text());
-  for (const l of data.labels || []) store[(l.mode === "random" ? "r:" : "b:") + l.curve_id] = l;
-  save(); load();
-};
+
+// join: every session asks for the name (prefilled), so it's always on every JSON
+function openJoin() {
+  $("who").value = lsGet("hb_who") || ""; $("slot").value = lsGet("hb_slot") || "1";
+  $("join").classList.add("on"); setTimeout(() => $("who").focus(), 50);
+}
+function join() {
+  const name = $("who").value.trim();
+  if (!name) { $("who").focus(); $("who").style.borderColor = RED; return; }
+  WHO = name; SLOT = +$("slot").value;
+  lsSet("hb_who", WHO); lsSet("hb_slot", String(SLOT));
+  $("join").classList.remove("on");
+  rebuild(); resize();
+}
+$("joinBtn").onclick = join;
+$("who").addEventListener("keydown", (e) => { if (e.key === "Enter") join(); });
+$("switchBtn").onclick = openJoin;
 window.addEventListener("resize", resize);
 
 // ------------------------------------------------------------------ ∞ random curves (same rune grammar as eval/human_battery.py)
@@ -438,7 +471,7 @@ function randomCurve() {
   throw new Error("no clean random curve");
 }
 
-rebuild(); resize();
+openJoin(); resize();
 </script>
 </body>
 </html>

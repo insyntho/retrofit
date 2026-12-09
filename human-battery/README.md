@@ -24,17 +24,18 @@ waves, invisible waves, string straying from the truth). Regenerate with
 
 ## Labelling app (`app/`)
 
-Open `app/index.html` (or the one-file `app/labeller_standalone.html`) in a browser.
+Hosted on GitHub Pages (gh-pages branch), or open `app/index.html` / `app/labeller_standalone.html` locally.
+Landscape, built for desktop and tablet tapping.
 
+* On join: type your name, pick a slot 1-5. Everyone shares the same 10 calibration curves
+  (#001-#010, for an agreement check), then slot-specific ones (~100 each, aim for 50).
 * Tap the plot to drop a vertical ruler; tap a ruler to remove it.
 * Segments alternate **blue = interesting (the heading turns)** / **red = flat (straight, any slope)**.
-  The "starts BLUE / RED" button (or `S`) picks the first colour.
-* `Z` undo, `N` / `Enter` / `→` save + next, `←` prev, `K` skip.
-* Put your name in, pick a slot 1-5. Everyone gets the same 10 calibration curves (#001-#010,
-  for an agreement check), then slot-specific ones (~100 each, aim for 50).
-* "∞ random" mode makes fresh curves in the browser from the same grammar (truth + pins are
-  saved with the label).
-* Labels autosave in the browser. **Export labels JSON** when done and send the file over.
+  "starts BLUE / RED" picks the first colour. No rulers = one colour for the whole graph.
+* **complete** saves the graph, downloads its JSON (`hb_<name>_<no>_<curve id>.json`), and moves on.
+  `export all` gives one file with everything you've done.
+* Keys: `Z` undo, `S` flip start colour, `Enter`/`N` complete, `K`/`→` skip, `←` back.
+* "∞ random" makes fresh curves in the browser from the same grammar (truth + pins go in the JSON).
 
 Merge everyone's files:
 
