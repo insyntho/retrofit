@@ -1,0 +1,196 @@
+{
+ "sine": {
+  "towed_R2_linear_in_curv_history": 0.5069409160356795,
+  "towed_R2_lin_plus_quad": 0.9343918841513907,
+  "pend_R2_linear": 0.4443208035052183,
+  "pend_R2_lin_plus_quad": 0.9988476213805478
+ },
+ "sine rope g/hill_k=0.5 flip=False": {
+  "impacts": 2,
+  "max_J": 0.394,
+  "slack_onset_k": [
+   -13.9,
+   -13.0
+  ],
+  "hill_k": 16.2,
+  "valley_k": 16.2
+ },
+ "sine rope g/hill_k=0.5 flip=True": {
+  "impacts": 2,
+  "max_J": 0.451,
+  "slack_onset_k": [
+   -12.3,
+   -12.6
+  ],
+  "hill_k": 16.2,
+  "valley_k": 16.2
+ },
+ "sine rope g/hill_k=0.9 flip=False": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": 16.2,
+  "valley_k": 16.2
+ },
+ "sine rope g/hill_k=0.9 flip=True": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": 16.2,
+  "valley_k": 16.2
+ },
+ "sine rope g/hill_k=1.1 flip=False": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": 16.2,
+  "valley_k": 16.2
+ },
+ "sine rope g/hill_k=1.1 flip=True": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": 16.2,
+  "valley_k": 16.2
+ },
+ "sine rope g/hill_k=2.0 flip=False": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": 16.2,
+  "valley_k": 16.2
+ },
+ "sine rope g/hill_k=2.0 flip=True": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": 16.2,
+  "valley_k": 16.2
+ },
+ "damped wave": {
+  "towed_R2_linear_in_curv_history": 0.7546250536124216,
+  "towed_R2_lin_plus_quad": 0.999987841055438,
+  "pend_R2_linear": 0.6994093922328415,
+  "pend_R2_lin_plus_quad": 0.9999966916003602
+ },
+ "damped wave rope g/hill_k=0.5 flip=False": {
+  "impacts": 57,
+  "max_J": 0.003,
+  "slack_onset_k": [],
+  "hill_k": 30.6,
+  "valley_k": 23.7
+ },
+ "damped wave rope g/hill_k=0.5 flip=True": {
+  "impacts": 1,
+  "max_J": 0.25,
+  "slack_onset_k": [
+   -20.9
+  ],
+  "hill_k": 30.6,
+  "valley_k": 23.7
+ },
+ "damped wave rope g/hill_k=0.9 flip=False": {
+  "impacts": 8,
+  "max_J": 0.005,
+  "slack_onset_k": [],
+  "hill_k": 30.6,
+  "valley_k": 23.7
+ },
+ "damped wave rope g/hill_k=0.9 flip=True": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": 30.6,
+  "valley_k": 23.7
+ },
+ "damped wave rope g/hill_k=1.1 flip=False": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": 30.6,
+  "valley_k": 23.7
+ },
+ "damped wave rope g/hill_k=1.1 flip=True": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": 30.6,
+  "valley_k": 23.7
+ },
+ "damped wave rope g/hill_k=2.0 flip=False": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": 30.6,
+  "valley_k": 23.7
+ },
+ "damped wave rope g/hill_k=2.0 flip=True": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": 30.6,
+  "valley_k": 23.7
+ },
+ "exp decay": {
+  "towed_R2_linear_in_curv_history": 0.9999134070116585,
+  "towed_R2_lin_plus_quad": 0.9999999036542708,
+  "pend_R2_linear": 0.97174379051537,
+  "pend_R2_lin_plus_quad": 0.9998309065717108
+ },
+ "exp decay rope g/hill_k=0.5 flip=False": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": -0.0,
+  "valley_k": 1.0
+ },
+ "exp decay rope g/hill_k=0.5 flip=True": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": -0.0,
+  "valley_k": 1.0
+ },
+ "exp decay rope g/hill_k=0.9 flip=False": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": -0.0,
+  "valley_k": 1.0
+ },
+ "exp decay rope g/hill_k=0.9 flip=True": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": -0.0,
+  "valley_k": 1.0
+ },
+ "exp decay rope g/hill_k=1.1 flip=False": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": -0.0,
+  "valley_k": 1.0
+ },
+ "exp decay rope g/hill_k=1.1 flip=True": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": -0.0,
+  "valley_k": 1.0
+ },
+ "exp decay rope g/hill_k=2.0 flip=False": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": -0.0,
+  "valley_k": 1.0
+ },
+ "exp decay rope g/hill_k=2.0 flip=True": {
+  "impacts": 0,
+  "max_J": 0.0,
+  "slack_onset_k": [],
+  "hill_k": -0.0,
+  "valley_k": 1.0
+ }
+}

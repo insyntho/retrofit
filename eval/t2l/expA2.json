@@ -1,0 +1,27 @@
+{
+ "pure tone: false 2nd tone": {
+  "rack Q=3.2": 1.0,
+  "rack Q=10": 1.0,
+  "FFT of moment": 1.0
+ },
+ "two tones ratio 1.5: both found": {
+  "rack Q=3.2": 0.2,
+  "rack Q=10": 0.0,
+  "FFT of moment": 0.05
+ },
+ "two tones ratio 2: both found": {
+  "rack Q=3.2": 0.0,
+  "rack Q=10": 0.0,
+  "FFT of moment": 0.0
+ },
+ "two tones ratio 3: both found": {
+  "rack Q=3.2": 0.1,
+  "rack Q=10": 0.0,
+  "FFT of moment": 0.3
+ },
+ "two tones ratio 4: both found": {
+  "rack Q=3.2": 0.1,
+  "rack Q=10": 0.0,
+  "FFT of moment": 0.25
+ }
+}

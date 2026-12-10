@@ -1,0 +1,22 @@
+{
+ "pure tone: false 2nd tone": {
+  "clock rack Q=3.2": 0.0,
+  "clock rack Q=10": 0.0
+ },
+ "two tones ratio 1.5: both found": {
+  "clock rack Q=3.2": 0.0,
+  "clock rack Q=10": 0.2
+ },
+ "two tones ratio 2: both found": {
+  "clock rack Q=3.2": 0.85,
+  "clock rack Q=10": 0.95
+ },
+ "two tones ratio 3: both found": {
+  "clock rack Q=3.2": 1.0,
+  "clock rack Q=10": 1.0
+ },
+ "two tones ratio 4: both found": {
+  "clock rack Q=3.2": 1.0,
+  "clock rack Q=10": 1.0
+ }
+}

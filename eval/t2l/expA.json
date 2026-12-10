@@ -1,0 +1,56 @@
+{
+ "single tone: rel. period error (median over 20 phases/amps)": {
+  "1 cycles": {
+   "rack Q=3.2 (repo zeta)": 0.039,
+   "rack Q=10": 0.134,
+   "rack 5 cables Q=3.2": 0.325,
+   "moment zero-crossings": 0.003
+  },
+  "1.5 cycles": {
+   "rack Q=3.2 (repo zeta)": 0.007,
+   "rack Q=10": 0.663,
+   "rack 5 cables Q=3.2": 0.178,
+   "moment zero-crossings": 0.001
+  },
+  "2 cycles": {
+   "rack Q=3.2 (repo zeta)": 0.021,
+   "rack Q=10": 0.039,
+   "rack 5 cables Q=3.2": 0.141,
+   "moment zero-crossings": 0.001
+  },
+  "3 cycles": {
+   "rack Q=3.2 (repo zeta)": 0.026,
+   "rack Q=10": 0.666,
+   "rack 5 cables Q=3.2": 0.185,
+   "moment zero-crossings": 0.001
+  },
+  "6 cycles": {
+   "rack Q=3.2 (repo zeta)": 0.02,
+   "rack Q=10": 0.667,
+   "rack 5 cables Q=3.2": 0.862,
+   "moment zero-crossings": 0.0
+  }
+ },
+ "two tones: fraction resolved into 2 peaks (20 draws)": {
+  "ratio 1.5": {
+   "rack Q=3.2": 0.85,
+   "rack Q=10": 1.0,
+   "FFT of moment (Hann)": 0.7
+  },
+  "ratio 2": {
+   "rack Q=3.2": 0.75,
+   "rack Q=10": 1.0,
+   "FFT of moment (Hann)": 0.05
+  },
+  "ratio 3": {
+   "rack Q=3.2": 1.0,
+   "rack Q=10": 1.0,
+   "FFT of moment (Hann)": 0.15
+  },
+  "ratio 4": {
+   "rack Q=3.2": 0.95,
+   "rack Q=10": 1.0,
+   "FFT of moment (Hann)": 0.15
+  }
+ }
+}

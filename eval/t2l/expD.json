@@ -1,0 +1,42 @@
+{
+ "hyperchaotic Rossler (4D), 20 pins/loop": {
+  "ride (x,x',x'')": 0.15,
+  "ride + x''' (3rd deriv)": 0.1298,
+  "ride + 1 load state": 0.1518,
+  "ride + 1 delay": 0.1416,
+  "ride + 2 load states": 0.1395,
+  "ride + 2 delays": 0.1298,
+  "ride + 4 load states (2 cables)": 0.1414,
+  "true full state (oracle)": 0.0554
+ },
+ "hyperchaotic Rossler (4D), 40 pins/loop": {
+  "ride (x,x',x'')": 0.1231,
+  "ride + x''' (3rd deriv)": 0.1149,
+  "ride + 1 load state": 0.1395,
+  "ride + 1 delay": 0.1153,
+  "ride + 2 load states": 0.125,
+  "ride + 2 delays": 0.0992,
+  "ride + 4 load states (2 cables)": 0.1254,
+  "true full state (oracle)": 0.0473
+ },
+ "Lorenz (3D control), 20 pins/loop": {
+  "ride (x,x',x'')": 0.0155,
+  "ride + x''' (3rd deriv)": 0.017,
+  "ride + 1 load state": 0.031,
+  "ride + 1 delay": 0.0157,
+  "ride + 2 load states": 0.053,
+  "ride + 2 delays": 0.0169,
+  "ride + 4 load states (2 cables)": 0.0532,
+  "true full state (oracle)": 0.0135
+ },
+ "Lorenz (3D control), 40 pins/loop": {
+  "ride (x,x',x'')": 0.0094,
+  "ride + x''' (3rd deriv)": 0.0116,
+  "ride + 1 load state": 0.0242,
+  "ride + 1 delay": 0.0096,
+  "ride + 2 load states": 0.0463,
+  "ride + 2 delays": 0.0106,
+  "ride + 4 load states (2 cables)": 0.0502,
+  "true full state (oracle)": 0.0092
+ }
+}
