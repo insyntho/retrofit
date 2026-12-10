@@ -1,0 +1,110 @@
+{
+ "two tones 2 + 6 cycles": {
+  "literal": "BCDABCDABCDABCDABCDABCDAB",
+  "literal_compressed": "(BCDA)^6.25",
+  "rack_peaks_cycles": [
+   1.721,
+   5.955
+  ],
+  "rail_slack_fraction": 0.0,
+  "sum_split": "(BCDA)^2.25 + (BCDA)^6.25",
+  "trend_word": "\u03b5",
+  "tones": [
+   {
+    "cycles": 2.0,
+    "amp": 0.5415
+   },
+   {
+    "cycles": 6.0,
+    "amp": 0.1264
+   }
+  ]
+ },
+ "decay + wave (5 cycles)": {
+  "literal": "BCDABCDABCDABCDABCDAB",
+  "literal_compressed": "(BCDA)^5.25",
+  "rack_peaks_cycles": [
+   4.911
+  ],
+  "rail_slack_fraction": 0.0,
+  "sum_split": "D + (BCDA)^5.25",
+  "trend_word": "D",
+  "tones": [
+   {
+    "cycles": 5.0018,
+    "amp": 0.1184
+   }
+  ]
+ },
+ "line + tone (3 cycles)": {
+  "literal": "BCDABCDABCDA",
+  "literal_compressed": "(BCDA)^3",
+  "rack_peaks_cycles": [
+   2.856
+  ],
+  "rail_slack_fraction": 0.0,
+  "sum_split": "(BCDA)^3",
+  "trend_word": "\u03b5",
+  "tones": [
+   {
+    "cycles": 3.0,
+    "amp": 0.125
+   }
+  ]
+ },
+ "single tone (4 cycles)": {
+  "literal": "BCDABCDABCDABCDAB",
+  "literal_compressed": "(BCDA)^4.25",
+  "rack_peaks_cycles": [
+   3.889
+  ],
+  "rail_slack_fraction": 0.0,
+  "sum_split": "(BCDA)^4.25",
+  "trend_word": "\u03b5",
+  "tones": [
+   {
+    "cycles": 4.0,
+    "amp": 0.5023
+   }
+  ]
+ },
+ "logistic (no tone)": {
+  "literal": "AB",
+  "literal_compressed": "AB",
+  "rack_peaks_cycles": [
+   1.04
+  ],
+  "rail_slack_fraction": 0.0,
+  "sum_split": null
+ },
+ "two tones 4 + 5.5 (ratio 1.375)": {
+  "literal": "BCDABCDABCDABCDABCDABCDA",
+  "literal_compressed": "(BCDA)^6",
+  "rack_peaks_cycles": [
+   4.1,
+   5.244
+  ],
+  "rail_slack_fraction": 0.0,
+  "sum_split": "(BCDA)^4 + (BCDA)^5.75",
+  "trend_word": "\u03b5",
+  "tones": [
+   {
+    "cycles": 4.0,
+    "amp": 0.2879
+   },
+   {
+    "cycles": 5.5,
+    "amp": 0.2303
+   }
+  ]
+ },
+ "two close tones 4 + 4.6": {
+  "literal": "BCDABCDABCDABABCDA",
+  "literal_compressed": "BCDABCDABCDABABCDA",
+  "rack_peaks_cycles": [
+   3.934
+  ],
+  "rail_slack_fraction": 0.0,
+  "sum_split": null
+ }
+}

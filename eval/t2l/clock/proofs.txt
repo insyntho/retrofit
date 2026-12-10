@@ -1,0 +1,12 @@
+P1 steady state: amplitude^2 = a^2 / ((w0^2-w^2)^2 + 4 z^2 w0^2 w^2)   [checked]
+P1b transient decays like exp(-z w0 t) (z=0.157): start-up error after time t is O(exp(-z w0 t))   [checked]
+P2 mean energy of one cable: Ebar(w0) = a^2 (w^2+w0^2) / (2 D),  D=(w0^2-w^2)^2+4z^2w0^2w^2   [checked]
+P3 two tones: energies add; every cross term's box-average = [sin(..)-sin(..)]/(2T(w1-w2)) + [..]/(2T(w1+w2)), so |cross| <= 1/(T|w1-w2|) + 1/(T(w1+w2)). Exact as T->inf; box error bounded by that.   [checked]
+P4 dEbar/du = 0  <=>  u**2 + 2*u + 4*zeta**2 - 3 = 0   (quadratic in u)
+     leading coeff 1, product of roots = 4*zeta**2 - 3  (negative iff zeta < sqrt(3)/2 ~ 0.866 -> exactly one positive root -> one peak; z=0.157 qualifies)
+     u* = 2*sqrt(1 - zeta**2) - 1  ->  peak cable w0* = w*sqrt(u*); tone frequency w = w0*/sqrt(u*)   (exact inverse)
+     at z=0.157: sqrt(u*) = 0.987520736665, f(u*) = 20.4121579293
+P5 tone amplitude from peak height (isolated tone, steady state): A = sqrt(2 Ebar_peak / (w^2 f(u*)))   (y'' = -A w^2 sin, so a = A w^2)
+P6 two equal-height tones give two peaks iff w2/w1 > R* = 1.2456 (z=0.157; root-found on the exact Ebar, not fitted). Below R* no peak picker can split them.
+P7 taut condition: cable stays taut (rope = linear law exactly) iff stretch z(t) > -g/w0^2 for all t; in steady state iff a/sqrt(D) < g/w0^2. Checked per rail in the sim.
+P8 taut guarantee: ||h||_1 = I0/(1-rho) = 4.08750983097 (z=0.157, any w0). Cable never slacks on a rail if gravity g > ||h||_1 * max|y''|. Rack uses exactly that g (no knob).
