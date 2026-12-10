@@ -10,7 +10,7 @@ from scipy.interpolate import make_interp_spline
 from scipy.optimize import least_squares
 
 ZETA = 0.157                                  # Edy's "amortize": log decrement 1 per cycle
-U_STAR = 2*np.sqrt(1-ZETA**2)-1               # proofs.py P4 (exact)
+U_STAR = 1-2*ZETA**2                          # proofs.py P11a (exact, <z^2> readout)
 F_STAR = (1+U_STAR)/((U_STAR-1)**2+4*ZETA**2*U_STAR)
 
 class Rail:
@@ -22,7 +22,7 @@ class Rail:
 H1 = 4.08750983097                            # proofs.py P9: ||h||_1 at zeta = 0.157
 TH_MAX = 0.1                                  # arm angle cap (rad): cos(th) >= 0.995, linear law to 0.5% (P9)
 
-def rack(rail, f_lo=0.5, f_hi=40.0, n_arms=160, h=2e-5):
+def rack(rail, f_lo=0.5, f_hi=40.0, n_arms=160, h=2e-5, readout='z2'):
     """Dense rack of horizontal hinged arms (vertical seismographs) on the clock trolley, zero-g.
     Exact nonlinear arm law (P7): th'' + 2 zeta w0 th' + w0^2 th = -(y''/l) cos(th). Each arm's length l is set
     from P9 so |th| <= TH_MAX on this rail. Energy read in tip units (l*th), where P1-P6 hold."""
@@ -31,6 +31,7 @@ def rack(rail, f_lo=0.5, f_hi=40.0, n_arms=160, h=2e-5):
     acc = rail(tt, 2)
     l = H1*np.abs(acc).max()/(w0**2*TH_MAX)
     th = np.zeros_like(w0); v = np.zeros_like(w0); Esum = np.zeros_like(w0); thmax = np.zeros_like(w0)
+    stride = 20; Zs = []
     F = lambda th, v, a: -2*ZETA*w0*v - w0**2*th - (a/l)*np.cos(th)
     for i in range(n):
         a0, a1, am = acc[i], acc[i+1], 0.5*(acc[i]+acc[i+1])
@@ -40,6 +41,15 @@ def rack(rail, f_lo=0.5, f_hi=40.0, n_arms=160, h=2e-5):
         k4t, k4v = v+h*k3v, F(th+h*k3t, v+h*k3v, a1)
         th = th+h/6*(k1t+2*k2t+2*k3t+k4t); v = v+h/6*(k1v+2*k2v+2*k3v+k4v)
         Esum += l*l*(v*v + w0**2*th*th); thmax = np.maximum(thmax, np.abs(th))
+        if (i+1) % stride == 0: Zs.append(l*th)
+    if readout == 'z2':
+        # <z^2> after removing the arm's start-up transient: the transient lies exactly in the arm's homogeneous span
+        # {e^{-zeta w0 t} cos(wd t), e^{-zeta w0 t} sin(wd t)} (proofs P1b), so project it out per arm.
+        Z = np.array(Zs); ts = (np.arange(len(Zs))+1)*stride*h; wd = w0*np.sqrt(1-ZETA**2); out = np.empty_like(w0)
+        for j in range(w0.size):
+            env = np.exp(-ZETA*w0[j]*ts); B = np.column_stack([env*np.cos(wd[j]*ts), env*np.sin(wd[j]*ts)])
+            r = Z[:, j] - B @ np.linalg.lstsq(B, Z[:, j], rcond=None)[0]; out[j] = np.mean(r*r)
+        return w0/(2*np.pi), out, thmax
     return w0/(2*np.pi), Esum/n, thmax
 
 def peaks(f, E):

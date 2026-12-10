@@ -3,20 +3,20 @@
   "literal": "BCDABCDABCDABCDABCDABCDAB",
   "literal_compressed": "(BCDA)^6.25",
   "rack_peaks_cycles": [
-   1.72,
-   5.955
+   1.993,
+   5.814
   ],
-  "max_arm_angle_rad": 0.06849598604339589,
+  "max_arm_angle_rad": 0.06890750283472773,
   "sum_split": "(BCDA)^2.25 + (BCDA)^6.25",
   "trend_word": "\u03b5",
   "tones": [
    {
     "cycles": 2.0,
-    "amp": 0.5415
+    "amp": 0.5412
    },
    {
     "cycles": 6.0,
-    "amp": 0.1264
+    "amp": 0.1263
    }
   ]
  },
@@ -24,15 +24,16 @@
   "literal": "BCDABCDABCDABCDABCDAB",
   "literal_compressed": "(BCDA)^5.25",
   "rack_peaks_cycles": [
-   4.91
+   0.573,
+   4.9
   ],
-  "max_arm_angle_rad": 0.07496068790801248,
+  "max_arm_angle_rad": 0.07482730527680992,
   "sum_split": "D + (BCDA)^5.25",
   "trend_word": "D",
   "tones": [
    {
     "cycles": 5.0018,
-    "amp": 0.1184
+    "amp": 0.1183
    }
   ]
  },
@@ -40,9 +41,9 @@
   "literal": "BCDABCDABCDA",
   "literal_compressed": "(BCDA)^3",
   "rack_peaks_cycles": [
-   2.856
+   2.969
   ],
-  "max_arm_angle_rad": 0.07490089006748435,
+  "max_arm_angle_rad": 0.07504104974643318,
   "sum_split": "(BCDA)^3",
   "trend_word": "\u03b5",
   "tones": [
@@ -56,15 +57,36 @@
   "literal": "BCDABCDABCDABCDAB",
   "literal_compressed": "(BCDA)^4.25",
   "rack_peaks_cycles": [
-   3.889
+   3.925
   ],
-  "max_arm_angle_rad": 0.07741342969779508,
+  "max_arm_angle_rad": 0.07732427208532225,
   "sum_split": "(BCDA)^4.25",
   "trend_word": "\u03b5",
   "tones": [
    {
     "cycles": 4.0,
-    "amp": 0.5023
+    "amp": 0.5
+   }
+  ]
+ },
+ "equal amplitude 2 + 20 cycles": {
+  "literal": "BCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDAB",
+  "literal_compressed": "(BCDA)^20.25",
+  "rack_peaks_cycles": [
+   1.999,
+   19.927
+  ],
+  "max_arm_angle_rad": 0.07779456821056836,
+  "sum_split": "(BCDA)^2.25 + (BCDA)^20.25",
+  "trend_word": "\u03b5",
+  "tones": [
+   {
+    "cycles": 2.0,
+    "amp": 0.2522
+   },
+   {
+    "cycles": 20.0,
+    "amp": 0.2522
    }
   ]
  },
@@ -72,39 +94,27 @@
   "literal": "AB",
   "literal_compressed": "AB",
   "rack_peaks_cycles": [
-   1.04
+   1.13
   ],
-  "max_arm_angle_rad": 0.05054086040123458,
+  "max_arm_angle_rad": 0.05057282287824606,
   "sum_split": null
  },
  "two tones 4 + 5.5 (ratio 1.375)": {
   "literal": "BCDABCDABCDABCDABCDABCDA",
   "literal_compressed": "(BCDA)^6",
   "rack_peaks_cycles": [
-   4.1,
-   5.244
+   4.231
   ],
-  "max_arm_angle_rad": 0.06514734940736823,
-  "sum_split": "(BCDA)^4 + (BCDA)^5.75",
-  "trend_word": "\u03b5",
-  "tones": [
-   {
-    "cycles": 4.0,
-    "amp": 0.2879
-   },
-   {
-    "cycles": 5.5,
-    "amp": 0.2303
-   }
-  ]
+  "max_arm_angle_rad": 0.06534009219490476,
+  "sum_split": null
  },
  "two close tones 4 + 4.6": {
   "literal": "BCDABCDABCDABABCDA",
   "literal_compressed": "BCDABCDABCDABABCDA",
   "rack_peaks_cycles": [
-   3.934
+   3.636
   ],
-  "max_arm_angle_rad": 0.05245960655070331,
+  "max_arm_angle_rad": 0.052553514758163514,
   "sum_split": null
  }
 }

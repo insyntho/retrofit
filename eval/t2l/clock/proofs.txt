@@ -1,7 +1,9 @@
+SETUP: every arm starts at rest, theta(0)=theta'(0)=0. The rack reads the TIP coordinate z = l*theta (l differs per arm, P9), never raw theta.
 P1 (arm, tip coord z = l theta, linear law) steady state: amplitude^2 = a^2 / ((w0^2-w^2)^2 + 4 z^2 w0^2 w^2)   [checked]
 P1b transient decays like exp(-z w0 t) (z=0.157): start-up error after time t is O(exp(-z w0 t))   [checked]
+(P2, P4-P6 = OLD total-energy readout, kept for the record; the rack now reads <z^2>, see P11)
 P2 mean energy of one arm: Ebar(w0) = a^2 (w^2+w0^2) / (2 D),  D=(w0^2-w^2)^2+4z^2w0^2w^2   [checked]
-P3 two tones: energies add; every cross term's box-average = [sin(..)-sin(..)]/(2T(w1-w2)) + [..]/(2T(w1+w2)), so |cross| <= 1/(T|w1-w2|) + 1/(T(w1+w2)). Exact as T->inf; box error bounded by that.   [checked]
+P3 two tones: energies add; every cross term's box-average = [sin(..)-sin(..)]/(2T(w1-w2)) + [..]/(2T(w1+w2)), so the normalized trig inner product obeys |cross| <= 1/(T|w1-w2|) + 1/(T(w1+w2)); the cross term in the readout is that times the two tones' response amplitudes. Exact as T->inf.   [checked]
 P4 dEbar/du = 0  <=>  u**2 + 2*u + 4*zeta**2 - 3 = 0   (quadratic in u)
      leading coeff 1, product of roots = 4*zeta**2 - 3  (negative iff zeta < sqrt(3)/2 ~ 0.866 -> exactly one positive root -> one peak; z=0.157 qualifies)
      u* = 2*sqrt(1 - zeta**2) - 1  ->  peak cable w0* = w*sqrt(u*); tone frequency w = w0*/sqrt(u*)   (exact inverse)
@@ -9,10 +11,20 @@ P4 dEbar/du = 0  <=>  u**2 + 2*u + 4*zeta**2 - 3 = 0   (quadratic in u)
 P5 tone amplitude from peak height (isolated tone, steady state): A = sqrt(2 Ebar_peak / (w^2 f(u*)))   (y'' = -A w^2 sin, so a = A w^2)
 P6 two equal-height tones give two peaks iff w2/w1 > R* = 1.2456 (z=0.157; root-found on the exact Ebar, not fitted). Below R* no peak picker can split them.
 P7 hinged arm (Lagrange, zero-g): m l^2 th'' + c th' + k th = -m l Y''(t) cos(th)   [checked]  -> th'' + 2 z w0 th' + w0^2 th = -(Y''/l) cos th
-P8 flip: (Y,th)->(-Y,-th) maps the exact nonlinear arm equation to itself (minus sign overall), so energy th'^2+w0^2 th^2 is exactly flip-invariant   [checked]
+P8 flip: (Y,th)->(-Y,-th) maps the exact nonlinear arm equation to itself (minus sign overall), so the tip readouts <z^2> and z'^2+w0^2 z^2 are exactly flip-invariant   [checked]
+P9 note: since |cos th| <= 1, the forcing of the exact nonlinear equation is bounded by max|Y''|/l, so Young's inequality gives the bound for the full nonlinear arm, not just the linearization (zero initial state).
 P9 angle bound: |th| <= ||h||_1 max|Y''|/(l w0^2), ||h||_1 = 4.08750983097 (z=0.157). Rack picks each arm length l so |th| <= 0.1 rad: then cos th in [0.995,1], the linear law holds to 0.5% and P1-P6 apply.
 P10a small-damping limit: in x = ln(w0/w)/zeta, zeta^2 * Ebar-shape -> 1/(2(x^2+1)): a Lorentzian of half-width zeta in log frequency   [checked by series]
 P10b two equal tones at log-separation 2d (in units of zeta): dg/dx numerator = -4*x*(-3*d**4 + 2*d**2*x**2 - 2*d**2 + x**4 + 2*x**2 + 1)
 P10c g''(0)=0 at d = sqrt(3)/3; g has 3 critical points iff d > 1/sqrt(3). => two peaks iff ln(w2/w1) > 2 zeta/sqrt(3), i.e. R* ~ exp(2 zeta/sqrt(3)) as zeta->0   [checked]
 P10d exact R*(zeta) (root-found on the exact curve) vs small-damping law exp(2 zeta/sqrt3): z=0.02: 1.0246 vs 1.0234, z=0.05: 1.0653 vs 1.0594, z=0.1: 1.1424 vs 1.1224, z=0.157: 1.2456 vs 1.1988, z=0.3: 1.6015 vs 1.4140
-     => trade-off: less damping = sharper split (R* -> 1) but longer ring-up (transient e^(-z w0 t), P1b): a tone needs ~1/(2 pi z) cycles in the box to reach steady state (~1 cycle at z=0.157).
+     => trade-off: less damping = sharper split (R* -> 1) but longer ring-up (transient e^(-z w0 t), P1b): one decay time constant is 1/(2 pi z) cycles of the arm (~1 cycle at z=0.157), after which e^-1 of the start-up transient amplitude is left.
+P11 <z^2>(w0) = A^2 / (2((u-1)^2 + 4 z^2 u)),  u = w0^2/w^2: depends on the tone's AMPLITUDE A only, not on w   [checked]
+P11a peak: unique (denominator is a convex quadratic in u), at u* = 1 - 2 z^2; height A^2/(8 z^2 (1-z^2)), same for every w   [checked]
+P11b shelf: u->0 gives A^2/2 (w-free, so a fast tone cannot bury a slow one); tail ~ A^2/(2u^2) ~ w0^-4   [checked]
+     at z=0.157: sqrt(u*) = 0.975039486380, peak/shelf = 10.3987
+P11c amplitude from peak height (isolated tone, steady state): A = sqrt(8 z^2 (1-z^2) <z^2>_peak)
+P11d small damping: in X = ln(w0/w)/zeta, the denominator -> 4 zeta^2 (X^2+1): same Lorentzian, so P10c's limit ln(w2/w1) > 2 zeta/sqrt(3) carries over unchanged   [checked]
+P11e exact R*(zeta) for two EQUAL-AMPLITUDE tones under <z^2>: z=0.02: 1.0253 (law 1.0234), z=0.05: 1.0687 (law 1.0594), z=0.1: 1.1542 (law 1.1224), z=0.157: 1.2733 (law 1.1988), z=0.3: 1.7181 (law 1.4140)
+P12 start-up: (linear law) z = steady + c1 e^{-z w0 t} cos(wd t) + c2 e^{-z w0 t} sin(wd t), wd = w0 sqrt(1-z^2); both basis functions solve the free equation [checked]. The rack removes each arm's projection onto that 2-D span before reading <z^2>, so any start-up state (incl. the trolley's initial offset/slope) is removed exactly; cost: the steady part that happens to lie in that span (small when the arm rings several times per box).
+LOGISTIC rule: its rack shows a bump near 1 cycle (start-up shove). The values stage turns that into a ~2-cycle tone; rail minus that tone reads DABC = a full cycle and 4 letters, versus the literal AB (2 letters). Removing the 'tone' made the shape MORE complicated, so the split is rejected (rule: trend must be cycle-free AND have a shorter word than the literal).
