@@ -169,3 +169,42 @@ def fit_rune(r, t: np.ndarray, yv: np.ndarray, starts: int = 12, seed: int = 0) 
 
 def pick(fits: list[Fit], n: int) -> Fit:
     return min(fits, key=lambda f: f.bic(n))
+
+
+def loo_rmse(f: Fit, t: np.ndarray, yv: np.ndarray) -> float:
+    """Leave-one-out error: drop each dot, refit (warm start from the full fit), predict it.
+
+    This is the honest test of "does g match f BETWEEN the dots": a family that only threads the
+    pins by wiggling fails it, one that has the right shape passes it.
+    """
+    if f.n_params > t.size - 2:
+        # Too many knobs for the dots: it can thread any n-1 of them, so leave-one-out (warm
+        # started) can't catch it. Such a family isn't identifiable from these dots: reject.
+        return float("inf")
+    nl = _layout(f.rune)
+    names = [n for n, *_ in nl]
+    lo = np.array([a for _, a, _ in nl])
+    hi = np.array([b for *_, b in nl])
+    if "f" in names:
+        hi[names.index("f")] = f.params.get("f", hi[names.index("f")]) * 1.5 + 0.5
+    th = np.array([f.params[n] for n in names]) if nl else None
+    errs = []
+    for i in range(t.size):
+        keep = np.ones(t.size, bool)
+        keep[i] = False
+        tk, yk = t[keep], yv[keep]
+        p = {}
+        if nl:
+            def resid(q, tk=tk, yk=yk):  # noqa: ANN001, ANN202
+                A = _design(f.rune, dict(zip(names, q, strict=True)), tk)  # noqa: N806
+                return A @ _solve(A, yk) - yk
+            q0 = np.clip(th, lo + 1e-9, hi - 1e-9)
+            try:
+                q = least_squares(resid, q0, bounds=(lo, hi), method="trf", max_nfev=60 * len(nl)).x
+            except Exception:  # noqa: BLE001
+                q = q0
+            p = dict(zip(names, q, strict=True))
+        A = _design(f.rune, p, tk)  # noqa: N806
+        c = _solve(A, yk)
+        errs.append(float((_design(f.rune, p, t[i : i + 1]) @ c)[0] - yv[i]))
+    return float(np.sqrt(np.mean(np.square(np.clip(errs, -10, 10)))))

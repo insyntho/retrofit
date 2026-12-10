@@ -77,11 +77,51 @@ def _rune_probs(model, t, y):  # noqa: ANN001, ANN202
     return p, float(torch.sigmoid(o["mixed"])[0])
 
 
+def _piece(model, t, y, k: int = 3):  # noqa: ANN001, ANN202
+    """Read + fit one piece on its own axes; return (predict(t_global), loo_sq_errors)."""
+    import numpy as np
+
+    from src.reader.rune_fit import RUNES, fit_rune, loo_rmse
+
+    a, b = float(t[0]), float(t[-1])
+    lo, sc = float(y.min()), max(float(np.ptp(y)), 1e-12)
+    tn, yn = (t - a) / (b - a), (y - lo) / sc
+    probs, _ = _rune_probs(model, tn, yn)
+    cands = [fit_rune(RUNES[int(i)], tn, yn, starts=8) for i in np.argsort(-probs)[:k]]
+    loos = [loo_rmse(f, tn, yn) for f in cands]
+    j = int(np.argmin(loos))
+    if not np.isfinite(loos[j]):
+        raise ValueError("no identifiable rune for this piece")
+    f = cands[j]
+    return (lambda tt, f=f: lo + sc * f((tt - a) / (b - a))), loos[j] * sc, f.rune
+
+
+def composite(model, tpn, ypn):  # noqa: ANN001, ANN202
+    """Two runes in sequence (Edy: hot regions in sequence = composition). The cut sits on a pin
+    both pieces share; chosen by leave-one-out like everything else."""
+    import numpy as np
+
+    n = tpn.size
+    best = None
+    for c in range(5, n - 5):
+        try:
+            fa, la, ra = _piece(model, tpn[: c + 1], ypn[: c + 1])
+            fb, lb, rb = _piece(model, tpn[c:], ypn[c:])
+        except Exception:  # noqa: BLE001
+            continue
+        loo = float(np.sqrt((la**2 * (c + 1) + lb**2 * (n - c)) / (n + 1)))
+        if best is None or loo < best[0]:
+            cut = float(tpn[c])
+            g = (lambda tt, fa=fa, fb=fb, cut=cut: np.where(tt <= cut, fa(tt), fb(tt)))
+            best = (loo, g, f"{ra} | {rb} @ {cut:.2f}")
+    return best
+
+
 def run_series(task: dict[str, Any], ckpt: bytes, width: int) -> dict[str, Any]:
     import numpy as np
     from scipy.interpolate import CubicSpline
 
-    from src.reader.rune_fit import RUNES, fit_rune, pick, rune_key
+    from src.reader.rune_fit import RUNES, fit_rune, loo_rmse, pick, rune_key
 
     torch_threads()
     t_all, y_all = np.asarray(task["t"], float), np.asarray(task["y"], float)
@@ -133,6 +173,27 @@ def run_series(task: dict[str, Any], ckpt: bytes, width: int) -> dict[str, Any]:
         res["reader@1"] = {**score(f1), "rune": rune_key(f1.rune)}
         res["reader@3"] = {**score(f3), "rune": rune_key(f3.rune)}
         res["all24"] = {**score(f24), "rune": rune_key(f24.rune)}
+        # Leave-one-out choice: the family that predicts each held-out dot best = the one that
+        # matches f between the dots, not just at them.
+        loo = {i: loo_rmse(fits[i], tpn, ypn) for i in range(len(RUNES))}
+        r5 = [int(i) for i in order[:5]]
+        f5 = fits[min(r5, key=lambda i: loo[i])]
+        fl = fits[min(loo, key=loo.get)]
+        if not np.isfinite(loo[min(r5, key=lambda i: loo[i])]):
+            r5 = [int(i) for i in order]  # reader's top 5 all too flexible for 15 dots: go down its list
+        f5 = fits[min(r5, key=lambda i: loo[i])]
+        res["reader@5 loo"] = {**score(f5), "rune": rune_key(f5.rune)}
+        res["all24 loo"] = {**score(fl), "rune": rune_key(fl.rune)}
+        # Composite: two runes in sequence, kept only if it predicts held-out dots better.
+        comp = composite(model, tpn, ypn)
+        if comp is not None and comp[0] < loo[min(r5, key=lambda i: loo[i])]:
+            res["reader composite loo"] = {**score(comp[1]), "rune": comp[2]}
+        else:
+            res["reader composite loo"] = dict(res["reader@5 loo"])
+        # diagnosis only (uses the truth to choose): could ANY rune draw f? = is f in rune space
+        dense = {i: score(fits[i]) for i in range(len(RUNES))}
+        bi = min(dense, key=lambda i: dense[i]["interp"])
+        res["oracle best of 24 (diagnostic)"] = {**dense[bi], "rune": rune_key(fits[bi].rune)}
         sp = CubicSpline(tpn, ypn, bc_type="natural", extrapolate=True)
         res["spline"] = score(sp)
         res["secs"] = {"reader": round(t_read, 3), "fit_per_rune": round(t_fit / len(RUNES), 3)}
@@ -148,7 +209,7 @@ def torch_threads() -> None:
     torch.set_num_threads(1)
 
 
-@app.function(image=IMAGE, cpu=1.0, memory=2048, timeout=900, max_containers=40)
+@app.function(image=IMAGE, cpu=1.0, memory=2048, timeout=900, max_containers=100)
 def run_remote(task: dict[str, Any], ckpt: bytes, width: int) -> dict[str, Any]:
     try:
         return run_series(task, ckpt, width)
@@ -227,18 +288,29 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             if not rs:
                 continue
             d: dict[str, Any] = {"n": len(rs)}
-            for meth in ("reader@1", "reader@3", "all24", "spline", "true_rune_fit"):
+            for meth in ("reader@1", "reader@3", "reader@5 loo", "reader composite loo", "all24", "all24 loo", "spline",
+                         "oracle best of 24 (diagnostic)", "true_rune_fit"):
                 for k in ("interp", "extrap"):
                     v = [x[meth][k] for x in rs if meth in x and k in x[meth]]
                     if v:
                         v = np.asarray(v)
                         d[f"{meth} {k} median"] = round(float(np.median(v)), 4)
                         d[f"{meth} {k} <5%"] = round(float(np.mean(v < 0.05)), 3)
+            ins = [x for x in rs if x["oracle best of 24 (diagnostic)"]["interp"] < 0.02] if "oracle best of 24 (diagnostic)" in rs[0] else []
+            if ins:
+                d["n in rune space (some rune draws f within 2%)"] = len(ins)
+                outs = [x for x in rs if x["oracle best of 24 (diagnostic)"]["interp"] >= 0.02]
+                for lab, grp in (("in-space", ins), ("out-of-space", outs)):
+                    for meth in ("reader@3", "reader@5 loo", "reader composite loo", "all24 loo", "spline"):
+                        v = np.asarray([x[meth]["interp"] for x in grp if meth in x])
+                        if v.size:
+                            d[f"{lab} {meth} interp <5%"] = round(float(np.mean(v < 0.05)), 3)
+                            d[f"{lab} {meth} interp median"] = round(float(np.median(v)), 4)
             d["fit secs per rune"] = round(float(np.mean([x["secs"]["fit_per_rune"] for x in rs])), 3)
             if src == "synthetic":
                 tr = [rune_key_list(r["rune"]) for r in rows if r.get("src") == src and isinstance(r.get(f"w{w}"), dict)
                       and "reader@1" in r[f"w{w}"]]
-                for meth in ("reader@1", "reader@3", "all24"):
+                for meth in ("reader@1", "reader@3", "reader@5 loo", "all24", "all24 loo"):
                     d[f"{meth} rune right"] = round(float(np.mean([x[meth]["rune"] == k for x, k in zip(rs, tr, strict=True)])), 3)
                 d["reader top1 right"] = round(float(np.mean([x["reader_top3"][0] == k for x, k in zip(rs, tr, strict=True)])), 3)
                 d["reader top3 has it"] = round(float(np.mean([k in x["reader_top3"] for x, k in zip(rs, tr, strict=True)])), 3)
