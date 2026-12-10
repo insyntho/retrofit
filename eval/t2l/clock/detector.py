@@ -1,9 +1,9 @@
-"""Clock-trolley T2L rack -> symbolic sum detector -> rune compressor.  Runs on the rail only.
+"""Clock-trolley T2L rack (hinged-arm seismographs) -> symbolic sum detector -> rune compressor. Rail only.
 
 Rail: C2 interpolating cubic, box frame t in [0,1], y in [0,1].
 Clock trolley: rigid, horizontal speed 1 box per unit time, so its acceleration is (0, y''(t)).
-Each load: tension-only steel cable, stretch mode. Taut: z'' + 2 zeta w0 z' + w0^2 z = y''(t) (proofs.py P1-P7).
-Slack (stretch e = e_s + z < 0): load in free fall, no cable force. Simulated as such, never linearised silently.
+Each load: horizontal hinged arm, rigid link, rotational swing, zero-g (Edy 12-10). Exact nonlinear law simulated (P7),
+flip-exact (P8), angle capped by arm length so the linear resonance law holds (P9).
 """
 import numpy as np, sympy as sp
 from scipy.interpolate import make_interp_spline
@@ -19,30 +19,28 @@ class Rail:
         self.sp = make_interp_spline(np.asarray(tp, float), (yp-lo)/(hi-lo), k=3)
     def __call__(self, t, k=0): return self.sp(t, k)
 
-H1 = 4.08750983097                            # proofs.py P8: ||h||_1 at zeta = 0.157
+H1 = 4.08750983097                            # proofs.py P9: ||h||_1 at zeta = 0.157
+TH_MAX = 0.1                                  # arm angle cap (rad): cos(th) >= 0.995, linear law to 0.5% (P9)
 
-def rack(rail, f_lo=0.5, f_hi=40.0, n_cables=160, g=None, h=2e-5):
-    """Dense rack of loads on tension-only cables. Returns cable freqs (cycles/box), mean energy, slack fraction."""
-    w0 = 2*np.pi*np.exp(np.linspace(np.log(f_lo), np.log(f_hi), n_cables))
+def rack(rail, f_lo=0.5, f_hi=40.0, n_arms=160, h=2e-5):
+    """Dense rack of horizontal hinged arms (vertical seismographs) on the clock trolley, zero-g.
+    Exact nonlinear arm law (P7): th'' + 2 zeta w0 th' + w0^2 th = -(y''/l) cos(th). Each arm's length l is set
+    from P9 so |th| <= TH_MAX on this rail. Energy read in tip units (l*th), where P1-P6 hold."""
+    w0 = 2*np.pi*np.exp(np.linspace(np.log(f_lo), np.log(f_hi), n_arms))
     n = int(round(1/h)); tt = np.arange(n+1)*h
-    acc = rail(tt, 2)                            # trolley vertical acceleration (rail is C2: y'' continuous)
-    if g is None: g = 1.001*H1*np.abs(acc).max()  # P8: provably never slack on this rail
-    e_s = g/w0**2                                # static stretch
-    z = np.zeros_like(w0); v = np.zeros_like(w0)  # start at rest, hanging (taut, static stretch)
-    Esum = np.zeros_like(w0); slack = np.zeros_like(w0)
-    def accel(z, v, a):
-        taut = (e_s + z) > 0
-        # taut: cable force + internal damping ; slack: no cable force, load falls freely relative to the trolley
-        return np.where(taut, a - 2*ZETA*w0*v - w0**2*z, a - g + 0*v)   # relative frame: e'' = y'' - Yload''
+    acc = rail(tt, 2)
+    l = H1*np.abs(acc).max()/(w0**2*TH_MAX)
+    th = np.zeros_like(w0); v = np.zeros_like(w0); Esum = np.zeros_like(w0); thmax = np.zeros_like(w0)
+    F = lambda th, v, a: -2*ZETA*w0*v - w0**2*th - (a/l)*np.cos(th)
     for i in range(n):
         a0, a1, am = acc[i], acc[i+1], 0.5*(acc[i]+acc[i+1])
-        k1z, k1v = v, accel(z, v, a0)
-        k2z, k2v = v+.5*h*k1v, accel(z+.5*h*k1z, v+.5*h*k1v, am)
-        k3z, k3v = v+.5*h*k2v, accel(z+.5*h*k2z, v+.5*h*k2v, am)
-        k4z, k4v = v+h*k3v, accel(z+h*k3z, v+h*k3v, a1)
-        z = z+h/6*(k1z+2*k2z+2*k3z+k4z); v = v+h/6*(k1v+2*k2v+2*k3v+k4v)
-        Esum += v*v + w0**2*z*z; slack += (e_s+z) <= 0
-    return w0/(2*np.pi), Esum/n, slack/n
+        k1t, k1v = v, F(th, v, a0)
+        k2t, k2v = v+.5*h*k1v, F(th+.5*h*k1t, v+.5*h*k1v, am)
+        k3t, k3v = v+.5*h*k2v, F(th+.5*h*k2t, v+.5*h*k2v, am)
+        k4t, k4v = v+h*k3v, F(th+h*k3t, v+h*k3v, a1)
+        th = th+h/6*(k1t+2*k2t+2*k3t+k4t); v = v+h/6*(k1v+2*k2v+2*k3v+k4v)
+        Esum += l*l*(v*v + w0**2*th*th); thmax = np.maximum(thmax, np.abs(th))
+    return w0/(2*np.pi), Esum/n, thmax
 
 def peaks(f, E):
     """Strict interior local maxima of the energy curve, mapped through the exact inverse (P4): tone = cable / sqrt(u*)."""
@@ -96,7 +94,7 @@ def read(rail, verbose=True, trend_floor=1e-2):
     f, E, slack = rack(rail)
     cand = peaks(f, E)
     rep = dict(literal=literal, literal_compressed=compress_word(literal)[0], rack_peaks_cycles=[round(float(c), 3) for c in cand],
-               rail_slack_fraction=float(slack.max()), sum_split=None)
+               max_arm_angle_rad=float(slack.max()), sum_split=None)
     from itertools import combinations
     tf = trend_floor*np.abs(rail(np.linspace(0, 1, 40001), 2)).max()
     for r in range(1, len(cand)+1):

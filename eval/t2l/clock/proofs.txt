@@ -1,6 +1,6 @@
-P1 steady state: amplitude^2 = a^2 / ((w0^2-w^2)^2 + 4 z^2 w0^2 w^2)   [checked]
+P1 (arm, tip coord z = l theta, linear law) steady state: amplitude^2 = a^2 / ((w0^2-w^2)^2 + 4 z^2 w0^2 w^2)   [checked]
 P1b transient decays like exp(-z w0 t) (z=0.157): start-up error after time t is O(exp(-z w0 t))   [checked]
-P2 mean energy of one cable: Ebar(w0) = a^2 (w^2+w0^2) / (2 D),  D=(w0^2-w^2)^2+4z^2w0^2w^2   [checked]
+P2 mean energy of one arm: Ebar(w0) = a^2 (w^2+w0^2) / (2 D),  D=(w0^2-w^2)^2+4z^2w0^2w^2   [checked]
 P3 two tones: energies add; every cross term's box-average = [sin(..)-sin(..)]/(2T(w1-w2)) + [..]/(2T(w1+w2)), so |cross| <= 1/(T|w1-w2|) + 1/(T(w1+w2)). Exact as T->inf; box error bounded by that.   [checked]
 P4 dEbar/du = 0  <=>  u**2 + 2*u + 4*zeta**2 - 3 = 0   (quadratic in u)
      leading coeff 1, product of roots = 4*zeta**2 - 3  (negative iff zeta < sqrt(3)/2 ~ 0.866 -> exactly one positive root -> one peak; z=0.157 qualifies)
@@ -8,5 +8,11 @@ P4 dEbar/du = 0  <=>  u**2 + 2*u + 4*zeta**2 - 3 = 0   (quadratic in u)
      at z=0.157: sqrt(u*) = 0.987520736665, f(u*) = 20.4121579293
 P5 tone amplitude from peak height (isolated tone, steady state): A = sqrt(2 Ebar_peak / (w^2 f(u*)))   (y'' = -A w^2 sin, so a = A w^2)
 P6 two equal-height tones give two peaks iff w2/w1 > R* = 1.2456 (z=0.157; root-found on the exact Ebar, not fitted). Below R* no peak picker can split them.
-P7 taut condition: cable stays taut (rope = linear law exactly) iff stretch z(t) > -g/w0^2 for all t; in steady state iff a/sqrt(D) < g/w0^2. Checked per rail in the sim.
-P8 taut guarantee: ||h||_1 = I0/(1-rho) = 4.08750983097 (z=0.157, any w0). Cable never slacks on a rail if gravity g > ||h||_1 * max|y''|. Rack uses exactly that g (no knob).
+P7 hinged arm (Lagrange, zero-g): m l^2 th'' + c th' + k th = -m l Y''(t) cos(th)   [checked]  -> th'' + 2 z w0 th' + w0^2 th = -(Y''/l) cos th
+P8 flip: (Y,th)->(-Y,-th) maps the exact nonlinear arm equation to itself (minus sign overall), so energy th'^2+w0^2 th^2 is exactly flip-invariant   [checked]
+P9 angle bound: |th| <= ||h||_1 max|Y''|/(l w0^2), ||h||_1 = 4.08750983097 (z=0.157). Rack picks each arm length l so |th| <= 0.1 rad: then cos th in [0.995,1], the linear law holds to 0.5% and P1-P6 apply.
+P10a small-damping limit: in x = ln(w0/w)/zeta, zeta^2 * Ebar-shape -> 1/(2(x^2+1)): a Lorentzian of half-width zeta in log frequency   [checked by series]
+P10b two equal tones at log-separation 2d (in units of zeta): dg/dx numerator = -4*x*(-3*d**4 + 2*d**2*x**2 - 2*d**2 + x**4 + 2*x**2 + 1)
+P10c g''(0)=0 at d = sqrt(3)/3; g has 3 critical points iff d > 1/sqrt(3). => two peaks iff ln(w2/w1) > 2 zeta/sqrt(3), i.e. R* ~ exp(2 zeta/sqrt(3)) as zeta->0   [checked]
+P10d exact R*(zeta) (root-found on the exact curve) vs small-damping law exp(2 zeta/sqrt3): z=0.02: 1.0246 vs 1.0234, z=0.05: 1.0653 vs 1.0594, z=0.1: 1.1424 vs 1.1224, z=0.157: 1.2456 vs 1.1988, z=0.3: 1.6015 vs 1.4140
+     => trade-off: less damping = sharper split (R* -> 1) but longer ring-up (transient e^(-z w0 t), P1b): a tone needs ~1/(2 pi z) cycles in the box to reach steady state (~1 cycle at z=0.157).

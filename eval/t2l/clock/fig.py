@@ -13,5 +13,5 @@ for j,n in enumerate(names):
     a.set_title(f"{n}\nliteral: {r['literal_compressed'][:22]}\nsplit: {r['sum_split']}",fontsize=8); a.legend(fontsize=6)
     b=ax[1,j]; b.semilogx(f/np.sqrt(U_STAR),E/E.max(),'C2'); b.set_xlabel("tone cycles per box (cable freq / sqrt(u*))",fontsize=7)
     for p in r['rack_peaks_cycles']: b.axvline(p,color='C2',ls=':')
-    b.set_title("clock rack energy (tension-only cables, taut-guaranteed)",fontsize=7)
+    b.set_title("clock rack energy (hinged-arm seismographs)",fontsize=7)
 plt.tight_layout(); plt.savefig("/mnt/project-files/gallery/t2l/clock_rack_sum_detector.png",dpi=100)
