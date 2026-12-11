@@ -1,0 +1,14 @@
+// Retrofit model for 04_decay_wave
+// shape (Stage I, deflated): exp∘ε × (ABCD)^r    a + b·exp(−λ·t)·sin(ω·t + φ)
+// literal word read from the T2L trace: ε D A ε B C ε D A B C D ε
+// form: ODE (rate rules)
+// observed interval: 0 <= time <= 13.5
+model retrofit_04_decay_wave()
+  t0 = 0; T = 13.5; y0 = 0.0846; Y = 4.7854
+  tau := (time - t0)/T
+  x1' = (-2.02344*x1 + 14.8459*x2)/T
+  x1 = -0
+  x2' = (-2.02344*x2 - 14.8459*x1)/T
+  x2 = 1
+  value := y0 + Y*(0.400147 + (-0.185483)*x1 + (0.59905)*x2)
+end
