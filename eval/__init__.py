@@ -1,17 +1,1 @@
-"""Curated and randomized evaluation benchmarks against noiseless future reality."""
-
-from eval.suite import (
-    EvalCase,
-    EvalOutcome,
-    build_curated_cases,
-    evaluate_cases,
-    sample_random_cases,
-)
-
-__all__ = [
-    "EvalCase",
-    "EvalOutcome",
-    "build_curated_cases",
-    "evaluate_cases",
-    "sample_random_cases",
-]
+"""Evaluation scripts for the neon pipeline (real data, human labels)."""
