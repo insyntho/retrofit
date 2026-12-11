@@ -1,0 +1,54 @@
+{
+  "n_labels": 360,
+  "labelers": {
+    "bjorn": 50,
+    "csa": 210,
+    "ioan": 100
+  },
+  "per_labeler": {
+    "bjorn": {
+      "human~truth IoU": 0.3529,
+      "human~T2L zones IoU": 0.4478,
+      "human~reader IoU": 0.341,
+      "reader~truth IoU": 0.8568,
+      "T2L zones~truth IoU": 0.5003,
+      "human~T2L agreement": 0.76,
+      "turning inside blue": 0.631,
+      "time inside blue": 0.2425
+    },
+    "csa": {
+      "human~truth IoU": 0.7387,
+      "human~T2L zones IoU": 0.5843,
+      "human~reader IoU": 0.7247,
+      "reader~truth IoU": 0.8819,
+      "T2L zones~truth IoU": 0.5202,
+      "human~T2L agreement": 0.7595,
+      "turning inside blue": 0.9032,
+      "time inside blue": 0.5425
+    },
+    "ioan": {
+      "human~truth IoU": 0.6762,
+      "human~T2L zones IoU": 0.6255,
+      "human~reader IoU": 0.6439,
+      "reader~truth IoU": 0.8611,
+      "T2L zones~truth IoU": 0.5442,
+      "human~T2L agreement": 0.7892,
+      "turning inside blue": 0.8807,
+      "time inside blue": 0.5162
+    }
+  },
+  "inter-rater IoU (shared calibration curves)": 0.6437,
+  "inter-rater pairs": 28,
+  "calibration": {
+    "fit on": "csa",
+    "test on": [
+      "bjorn",
+      "ioan"
+    ],
+    "opening level (activity quantile) chosen by humans": 0.45,
+    "test IoU, default (activity above mean)": 0.5663,
+    "test IoU, human-calibrated": 0.5584,
+    "test truth IoU, default": 0.5296,
+    "test truth IoU, human-calibrated": 0.6679
+  }
+}
