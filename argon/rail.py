@@ -55,16 +55,22 @@ def frame_scales(t_span: float, y_span: float) -> tuple[float, float]:
     return FRAME_W / t_span, 1.0 / max(y_span, 1e-12)
 
 
-def build_rail(t, y, n: int = RAIL_SAMPLES, y_span: float | None = None) -> Rail:
+def build_rail(
+    t, y, n: int = RAIL_SAMPLES, y_span: float | None = None, t_span: float | None = None
+) -> Rail:
     """Natural cubic through (t, y), resampled uniformly in arc length.
 
-    y_span fixes the frame height; by default it is the value range of the dots.
+    y_span and t_span fix the frame (height 1 for y_span, width FRAME_W for t_span); by default
+    they are the dots' own value range and time range. A piece of a box is read in the box's
+    frame by passing the box's spans, so its bends turn by the same angles as in the box.
     """
     t, y = np.asarray(t, float), np.asarray(y, float)
     if np.any(np.diff(t) <= 0):
         raise ValueError("dot times must be strictly increasing")
     spline = CubicSpline(t, y, bc_type="natural")
-    sx, sy = frame_scales(t[-1] - t[0], np.ptp(y) if y_span is None else y_span)
+    sx, sy = frame_scales(
+        t[-1] - t[0] if t_span is None else t_span, np.ptp(y) if y_span is None else y_span
+    )
     tt = np.linspace(t[0], t[-1], DENSE_SAMPLES)
     d1 = spline(tt, 1) * sy / sx
     ds = np.sqrt(1 + d1**2)

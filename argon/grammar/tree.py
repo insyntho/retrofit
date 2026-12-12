@@ -263,6 +263,10 @@ class Model:
             f"({p})" if len(self.pieces) > 1 and p.kind == "sum" else str(p) for p in self.pieces
         )
 
+    @property
+    def size(self) -> int:
+        return sum(p.size for p in self.pieces)
+
     def roles(self) -> list[str]:
         head = ["c", "s"] + ["knot"] * self.n_knots + ["weight"] * self.n_knots
         return head + [r for p in self.pieces for r in p.roles()]

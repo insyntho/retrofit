@@ -3,23 +3,37 @@
 Order (Edy's): the literal word is written first, over the whole box, and it always exists:
 its formula is the rail itself, n numbers (the dot values). Only then do we compress.
 
-Bottom-up over the word. The word's stretches (bent letters and straight runs, each with its
-place in the box) are the units. Every run of consecutive units is a span; every span's word
-asks the library which pieces can spell it (the word side of the laws, `language.py`). A
-candidate is a concatenation of pieces covering the box, one per span, glued continuously.
-Its numbers are the pieces' numbers plus one knot per junction minus one glued offset per
-junction, i.e. the sum of the pieces' honest costs.
+Bottom-up over the word, in three steps.
 
-Search. Candidates come out cheapest first (a lazy k-way merge over all segmentations), in
-tiers of equal cost. Every candidate of a tier is fitted (fit.py) and judged (judge.py); the
-first tier with an accepted candidate ends the search, and its accepted candidate with the
-smallest trace gap is the answer: the cheapest tree that rides like the data, and among those
-the one that rides closest. Caps: at most n - 1 numbers (n numbers thread any n dots and say
-nothing), hence always fewer numbers than the literal word (n numbers, the dot values).
+1. Units, cuts and spans. The word's stretches (bent letters and straight runs, each with its
+   place in the box) are the units. A cut goes between two units, or through the corner of a
+   bent unit (where its curvature peaks): concatenation glues pieces with junction letters, and
+   a corner between two pieces is a bent letter of the word that belongs to neither piece
+   (two lines glued at an angle read "A" or "C"). A span runs from one cut to another; its
+   word is the letters of the units wholly inside it.
 
-A ranker (the learned suggester) may be given with a per-tier budget: then only its top
-`per_tier` candidates of each tier are tried. It never adds a candidate and never changes the
-order of the tiers; it only decides which candidates of a tier get a fit.
+2. Span rewrites. A span's word asks the library which pieces can spell it (the word side of
+   the laws, `language.py`); those are tried cheapest first. Each try fits the piece on the
+   span's dots (warm-started from the rail over the span) and judges it on the T2L, locally:
+   the dots inside the span take the piece's values, the others keep the data's, and that
+   rail's ride must be within the floor of the data's ride; the piece's own curve over the span
+   must read the span's word. Cap per span: fewer numbers than the span has dots.
+
+3. Assembly. A candidate is one accepted piece per span, for a cut of the box into at most
+   MAX_PIECES spans; its cost is the sum of the pieces' costs (a concatenation costs exactly
+   that, see tree.Model). Candidates come out cheapest first by best-first search: a span not
+   yet rewritten counts with the cheapest piece its menu still has, a lower bound, so the
+   search only rewrites the spans a cheaper answer could need. The cheapest complete candidate
+   is fitted on all dots (started from its span fits, glued continuously) and judged on the
+   whole box. The first cost with an accepted candidate ends the search; among the candidates
+   of that cost the one with the smallest gap is the answer (gaps within 1% of the floor are a
+   tie, won by the tree with fewer nodes).
+
+Caps: at most n - 1 numbers (n numbers thread any n dots and say nothing), hence always fewer
+numbers than the literal word (n numbers, the dot values).
+
+A ranker (the learned suggester) may reorder each span's menu within equal cost and cap how
+many pieces of one cost get tried. It never adds a piece and never reorders costs.
 
 If nothing under the cap is accepted, the literal word is the answer: it is never a failure,
 it is "compressed this much: not at all".
@@ -29,6 +43,7 @@ from __future__ import annotations
 
 import heapq
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from itertools import combinations
@@ -44,6 +59,9 @@ from .rail import Rail
 from .word import repair
 
 MAX_PIECES = 3
+INF = 10**9
+
+Ranker = Callable[["Span", Piece], float]
 
 
 @dataclass(frozen=True)
@@ -55,56 +73,66 @@ class Unit:
 
 @dataclass(frozen=True)
 class Span:
-    i: int
-    j: int  # units i .. j-1
+    a: int  # from cut position a
+    b: int  # to cut position b
     lo: float
     hi: float
     word: str
+    dots: int  # dots inside [lo, hi]
 
     @property
-    def cycles(self) -> float:
-        return max(len(self.word), 1) / 4.0
-
-
-@dataclass(frozen=True)
-class Candidate:
-    spans: tuple[Span, ...]
-    pieces: tuple[Piece, ...]
-
-    @property
-    def cost(self) -> int:
-        return sum(p.cost for p in self.pieces)
-
-    @property
-    def model(self) -> Model:
-        return Model(tuple(p.tree for p in self.pieces))
-
-    def __str__(self) -> str:
-        return str(self.model)
+    def hints(self) -> Hints:
+        return Hints(max(len(self.word), 1) / 4.0, self.lo, self.hi)
 
 
 @dataclass
-class Tried:
-    candidate: Candidate
+class Rewrite:
+    """One piece tried on one span."""
+
+    span: Span
+    piece: Piece
     fit: Fit
     verdict: Verdict
     seconds: float
 
 
 @dataclass
-class Compression:
-    literal_word: str
-    literal_cost: int
-    answer: Tried | None  # None: the literal word stands
-    tried: list[Tried] = field(default_factory=list)
-    exhausted: bool = True
+class Assembly:
+    """One candidate for the whole box: accepted span rewrites, refitted on all dots."""
+
+    rewrites: tuple[Rewrite, ...]
+    fit: Fit
+    verdict: Verdict
+    seconds: float
 
     @property
     def cost(self) -> int:
-        return self.answer.candidate.cost if self.answer else self.literal_cost
+        return sum(r.piece.cost for r in self.rewrites)
+
+    @property
+    def model(self) -> Model:
+        return self.fit.model
+
+    def __str__(self) -> str:
+        return str(self.model)
 
 
-# ------------------------------------------------------------------ units and spans
+@dataclass
+class Compression:
+    literal_word: str
+    literal_cost: int
+    answer: Assembly | None  # None: the literal word stands
+    rewrites: list[Rewrite] = field(default_factory=list)
+    assemblies: list[Assembly] = field(default_factory=list)
+    exhausted: bool = True  # False: a budget ran out before the search finished
+    seconds: float = 0.0
+
+    @property
+    def cost(self) -> int:
+        return self.answer.cost if self.answer else self.literal_cost
+
+
+# ------------------------------------------------------------------ 1. units, cuts, spans
 def units(reading: Reading, rail: Rail) -> list[Unit]:
     out = []
     for r in reading.runs:
@@ -113,109 +141,215 @@ def units(reading: Reading, rail: Rail) -> list[Unit]:
     return out
 
 
-def spans(us: list[Unit]) -> list[Span]:
-    out = []
-    for i in range(len(us)):
-        for j in range(i + 1, len(us) + 1):
-            w = repair(u.letter for u in us[i:j] if u.letter != "ε")
-            out.append(Span(i, j, us[i].lo, us[j - 1].hi, w))
+def cut_times(reading: Reading, rail: Rail) -> list[float | None]:
+    """Time of every cut position: 2k is the start of unit k (2m the end of the box), 2k + 1 the
+    corner of unit k (its curvature peak) when the unit is bent, None when it is straight."""
+    out: list[float | None] = []
+    for r in reading.runs:
+        out.append(float(np.interp(r.s0, rail.s, rail.t_of_s)))
+        if r.letter == "ε":
+            out.append(None)
+        else:
+            inside = (rail.s >= r.s0) & (rail.s <= r.s1)
+            k = np.flatnonzero(inside)[np.argmax(np.abs(rail.kappa[inside]))]
+            out.append(float(rail.t_of_s[k]))
+    out.append(float(rail.t_of_s[-1]))
     return out
 
 
-def segmentations(m: int, max_pieces: int = MAX_PIECES) -> Iterator[tuple[tuple[int, int], ...]]:
+def make_span(us: list[Unit], cuts: list[float | None], a: int, b: int, tau: np.ndarray) -> Span:
+    """The span from cut a to cut b; its word is the letters of the units wholly inside it."""
+    lo, hi = cuts[a], cuts[b]
+    inside = [u.letter for k, u in enumerate(us) if 2 * k >= a and 2 * k + 2 <= b]
+    word = repair(x for x in inside if x != "ε")
+    return Span(a, b, lo, hi, word, int(np.sum((tau >= lo) & (tau <= hi))))
+
+
+def segmentations(
+    cuts: list[float | None], max_pieces: int = MAX_PIECES
+) -> Iterator[tuple[tuple[int, int], ...]]:
+    """Every way to cut the box into at most max_pieces spans at the usable cut positions."""
+    last = len(cuts) - 1
+    usable = [k for k in range(1, last) if cuts[k] is not None]
     for k in range(max_pieces):
-        for cuts in combinations(range(1, m), k):
-            bounds = (0, *cuts, m)
+        for inner in combinations(usable, k):
+            bounds = (0, *inner, last)
             yield tuple(zip(bounds[:-1], bounds[1:], strict=False))
 
 
-# ------------------------------------------------------------------ cheapest-first candidates
-def candidates(us: list[Unit], cap: int, rank: Callable | None = None) -> Iterator[Candidate]:
-    """All concatenations of matching pieces over all segmentations, cheapest first.
+# ------------------------------------------------------------------ 2. span rewrites
+class SpanMenu:
+    """The pieces that can spell a span, cheapest first, rewritten lazily on demand.
 
-    Ties on cost: fewer pieces first, then the ranker's score (higher first), then library order.
-    """
-    by_span = {(s.i, s.j): s for s in spans(us)}
-    menus: dict[tuple[int, int], list[Piece]] = {}
-    heap: list = []
-    seen: set = set()
-    counter = 0
+    `ok[k]` is the k-th accepted rewrite in cost order once `known(k)`; `bound(k)` is a lower
+    bound on its cost that needs no fit."""
 
-    def menu(ij):
-        if ij not in menus:
-            menus[ij] = matching(by_span[ij].word, cap)
-        return menus[ij]
+    def __init__(
+        self,
+        span: Span,
+        judge: Judge,
+        cap: int,
+        rank: Ranker | None,
+        per_cost: int | None,
+        seed: int,
+        log: list[Rewrite],
+    ):
+        self.span, self.judge, self.seed, self.log = span, judge, seed, log
+        menu = matching(span.word, min(cap, span.dots - 1))
+        if rank is not None:
+            menu = sorted(menu, key=lambda p: (p.cost, -rank(span, p)))
+        if per_cost is not None:
+            seen: Counter = Counter()
+            kept = []
+            for p in menu:
+                seen[p.cost] += 1
+                if seen[p.cost] <= per_cost:
+                    kept.append(p)
+            menu = kept
+        self.menu = menu
+        self.cursor = 0
+        self.ok: list[Rewrite] = []
 
-    def push(seg, idx):
-        nonlocal counter
-        if (seg, idx) in seen:
-            return
-        seen.add((seg, idx))
-        pieces = tuple(menu(ij)[k] for ij, k in zip(seg, idx, strict=True))
-        cost = sum(p.cost for p in pieces)
-        if cost > cap:
-            return
-        cand = Candidate(tuple(by_span[ij] for ij in seg), pieces)
-        score = -rank(cand) if rank else 0.0
-        counter += 1
-        heapq.heappush(heap, (cost, len(seg), score, counter, seg, idx, cand))
+    def bound(self, k: int) -> int:
+        if k < len(self.ok):
+            return self.ok[k].piece.cost
+        if self.cursor < len(self.menu):
+            return self.menu[self.cursor].cost
+        return INF
 
-    for seg in segmentations(len(us)):
-        if all(menu(ij) for ij in seg):
-            push(seg, (0,) * len(seg))
-    while heap:
-        *_, seg, idx, cand = heapq.heappop(heap)
-        yield cand
-        for k in range(len(seg)):
-            if idx[k] + 1 < len(menu(seg[k])):
-                push(seg, idx[:k] + (idx[k] + 1,) + idx[k + 1 :])
+    def known(self, k: int) -> bool:
+        return k < len(self.ok) or self.cursor >= len(self.menu)
+
+    def step(self) -> None:
+        """Rewrite the span with the next piece of the menu."""
+        piece = self.menu[self.cursor]
+        self.cursor += 1
+        s, j = self.span, self.judge
+        inside = (j.tau >= s.lo) & (j.tau <= s.hi)
+        t0 = time.perf_counter()
+        fit = fit_model(
+            Model((piece.tree,)),
+            (j.tau[inside], j.v[inside]),
+            j.rail.spline,
+            [s.hints],
+            [],
+            self.seed,
+            window=(s.lo, s.hi),
+        )
+        verdict = j.verdict(fit, s.lo, s.hi, s.word)
+        rw = Rewrite(s, piece, fit, verdict, time.perf_counter() - t0)
+        self.log.append(rw)
+        if verdict.accepted:
+            self.ok.append(rw)
 
 
-# ------------------------------------------------------------------ the search
-def tiers(gen: Iterator[Candidate]) -> Iterator[list[Candidate]]:
-    tier: list[Candidate] = []
-    for c in gen:
-        if tier and c.cost != tier[0].cost:
-            yield tier
-            tier = []
-        tier.append(c)
-    if tier:
-        yield tier
+# ------------------------------------------------------------------ 3. assembly
+def stitch(rewrites: tuple[Rewrite, ...]) -> tuple[Model, np.ndarray]:
+    """The concatenation of span fits as one Model and its starting numbers: c, s of the first
+    piece, knots at the span joins, scales s_j / s_1, each piece's own numbers. The glue
+    replaces the later pieces' offsets, so the start is continuous."""
+    model = Model(tuple(r.piece.tree for r in rewrites))
+    c, s = rewrites[0].fit.params[:2]
+    s = s if abs(s) > 1e-12 else 1e-12
+    knots = [r.span.lo for r in rewrites[1:]]
+    scales = [r.fit.params[1] / s for r in rewrites[1:]]
+    own = [x for r in rewrites for x in r.fit.params[2:]]
+    return model, np.array([c, s, *knots, *scales, *own], float)
+
+
+def assemble(judge: Judge, rewrites: tuple[Rewrite, ...], seed: int) -> Assembly:
+    if len(rewrites) == 1:  # one span = the whole box: its rewrite already is the answer
+        r = rewrites[0]
+        return Assembly(rewrites, r.fit, r.verdict, 0.0)
+    t0 = time.perf_counter()
+    model, p0 = stitch(rewrites)
+    fit = fit_model(
+        model,
+        (judge.tau, judge.v),
+        judge.rail.spline,
+        [r.span.hints for r in rewrites],
+        [r.span.lo for r in rewrites[1:]],
+        seed,
+        extra=(p0,),
+    )
+    return Assembly(rewrites, fit, judge.verdict(fit), time.perf_counter() - t0)
 
 
 def compress(
     judge: Judge,
     reading: Reading,
-    rank: Callable | None = None,
-    per_tier: int | None = None,
-    max_tries: int = 2000,
-    max_seconds: float = 600.0,
+    rank: Ranker | None = None,
+    per_cost: int | None = None,
+    max_fits: int = 600,
+    max_seconds: float = 300.0,
     seed: int = 0,
 ) -> Compression:
     n = len(judge.tau)
     cap = n - 1
     us = units(reading, judge.rail)
+    cuts = cut_times(reading, judge.rail)
     out = Compression(judge.word, n, None)
+    menus: dict[tuple[int, int], SpanMenu] = {}
+
+    def menu(ij: tuple[int, int]) -> SpanMenu:
+        if ij not in menus:
+            span = make_span(us, cuts, *ij, judge.tau)
+            menus[ij] = SpanMenu(span, judge, cap, rank, per_cost, seed, out.rewrites)
+        return menus[ij]
+
+    heap: list = []
+    seen: set = set()
+    counter = 0
+
+    def push(seg, idx) -> None:
+        nonlocal counter
+        bound = sum(menu(ij).bound(k) for ij, k in zip(seg, idx, strict=True))
+        if bound <= cap:
+            counter += 1
+            heapq.heappush(heap, (bound, len(seg), counter, seg, idx))
+
+    for seg in segmentations(cuts):
+        seen.add((seg, (0,) * len(seg)))
+        push(seg, (0,) * len(seg))
+
     start = time.perf_counter()
-    for tier in tiers(candidates(us, cap, rank)):
-        if rank is not None and per_tier is not None:
-            tier = tier[:per_tier]
-        accepted = []
-        for cand in tier:
-            if len(out.tried) >= max_tries or time.perf_counter() - start > max_seconds:
-                out.exhausted = False
-                break
-            t0 = time.perf_counter()
-            hints = [Hints(s.cycles, s.lo, s.hi) for s in cand.spans]
-            knots = [s.lo for s in cand.spans[1:]]
-            fit = fit_model(cand.model, (judge.tau, judge.v), judge.rail.spline, hints, knots, seed)
-            verdict = judge.verdict(fit)
-            out.tried.append(Tried(cand, fit, verdict, time.perf_counter() - t0))
-            if verdict.accepted:
-                accepted.append(out.tried[-1])
-        if accepted:
-            out.answer = min(accepted, key=lambda tr: tr.verdict.gap)
+    best_cost = INF
+    accepted: list[Assembly] = []
+    assembled: set = set()
+    while heap:
+        if (
+            len(out.rewrites) + len(out.assemblies) >= max_fits
+            or time.perf_counter() - start > max_seconds
+        ):
+            out.exhausted = False
             break
-        if not out.exhausted:
+        bound, _, _, seg, idx = heapq.heappop(heap)
+        if bound > best_cost:
             break
+        open_spans = [ij for ij, k in zip(seg, idx, strict=True) if not menu(ij).known(k)]
+        if open_spans:  # rewrite one more piece of the first open span, then requeue
+            menu(open_spans[0]).step()
+            push(seg, idx)
+            continue
+        rewrites = tuple(menu(ij).ok[k] for ij, k in zip(seg, idx, strict=True))
+        for k in range(len(seg)):  # the next-cheapest neighbours of this candidate
+            nxt = idx[:k] + (idx[k] + 1,) + idx[k + 1 :]
+            if (seg, nxt) not in seen:
+                seen.add((seg, nxt))
+                push(seg, nxt)
+        key = tuple((r.piece.key, round(r.span.lo, 3)) for r in rewrites)
+        if key in assembled:
+            continue
+        assembled.add(key)
+        a = assemble(judge, rewrites, seed)
+        out.assemblies.append(a)
+        if a.verdict.accepted:
+            best_cost = a.cost
+            accepted.append(a)
+    if accepted:  # smallest gap; gaps within 1% of the floor are a tie, won by fewer nodes
+        out.answer = min(
+            accepted,
+            key=lambda a: (round(a.verdict.gap / max(judge.floor, 1e-12), 2), a.model.size),
+        )
+    out.seconds = time.perf_counter() - start
     return out

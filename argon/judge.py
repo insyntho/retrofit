@@ -64,23 +64,34 @@ class Judge:
         r = build_rail(self.tau, values, y_span=1.0)
         return ride(r).on_grid(GRID)
 
-    def gap(self, curve) -> float:
-        """Observation-model gap: the rail through the curve's values at the dot times."""
-        g = self.ride_of_values(np.asarray(curve(self.tau), float))
+    def gap(self, curve, lo: float = 0.0, hi: float = 1.0) -> float:
+        """Observation-model gap: the rail through the curve's values at the dot times.
+
+        With a window [lo, hi], only the dots inside it take the curve's values; the others keep
+        the data's. That judges one piece of a concatenation on its own span."""
+        values = self.v.copy()
+        inside = (self.tau >= lo) & (self.tau <= hi)
+        values[inside] = np.asarray(curve(self.tau[inside]), float)
+        g = self.ride_of_values(values)
         return np.inf if g is None else trace_gap(g, self.grid, self.scale)
 
-    def dense_word(self, curve) -> str | None:
-        y = np.asarray(curve(DENSE), float)
+    def dense_word(self, curve, lo: float = 0.0, hi: float = 1.0) -> str | None:
+        """The word of the curve itself on [lo, hi], read in the box's frame."""
+        t = np.linspace(lo, hi, max(int(round((hi - lo) * (DENSE.size - 1))) + 1, 41))
+        y = np.asarray(curve(t), float)
         if not np.all(np.isfinite(y)) or np.abs(y).max() > 1e6:
             return None
-        return read(ride(build_rail(DENSE, y, y_span=1.0))).word
+        return read(ride(build_rail(t, y, y_span=1.0, t_span=1.0))).word
 
-    def verdict(self, curve) -> Verdict:
-        g = self.gap(curve)
+    def verdict(self, curve, lo: float = 0.0, hi: float = 1.0, word: str | None = None) -> Verdict:
+        """Gap within the floor, then the curve's own word must agree with the literal word (of
+        the window, when one is given)."""
+        g = self.gap(curve, lo, hi)
         if not g <= self.floor:
             return Verdict(g, None, False)
-        w = self.dense_word(curve)
-        return Verdict(g, w, w is not None and words_agree(w, self.word))
+        w = self.dense_word(curve, lo, hi)
+        target = self.word if word is None else word
+        return Verdict(g, w, w is not None and words_agree(w, target))
 
 
 def words_agree(a: str, b: str) -> bool:

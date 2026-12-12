@@ -243,21 +243,25 @@ def fit_model(
     knots: list[float],
     seed: int = 0,
     warm_starts: int = WARM_STARTS,
+    window: tuple[float, float] = (0.0, 1.0),
+    extra: tuple[np.ndarray, ...] = (),
 ) -> Fit:
-    """Warm start on the rail, then values on the dots. Returns the best fit on the dots."""
+    """Warm start on the rail over `window`, then values on the dots. Returns the best fit on
+    the dots. `extra` starts (e.g. pieces fitted span by span) are always refined on the dots."""
     rng = np.random.default_rng(seed)
-    tw = np.linspace(0.0, 1.0, WARM_GRID)
+    tw = np.linspace(window[0], window[1], WARM_GRID)
     yw = rail_curve(tw)
     scored = []
     for p0 in starts(model, rng, hints, knots, warm_starts):
         p = _complete(model, tw, yw, p0)
         scored.append((np.inf if p is None else _rms(model(tw, p) - yw), p0))
     scored.sort(key=lambda z: z[0])
-    if not np.isfinite(scored[0][0]):
+    if not np.isfinite(scored[0][0]) and not extra:
         return Fit(model, scored[0][1], np.inf)
-    mask = free_mask(model, scored[0][1], tw)
+    mask = free_mask(model, extra[0] if extra else scored[0][1], tw)
     warm = [refine(model, tw, yw, p0, mask, max_nfev=80) for p0 in _diverse(mask, scored, KEEP)]
     warm.sort(key=lambda f: f.rms)
     t, y = dots
-    fits = [refine(model, t, y, w.params, mask) for w in warm[:DOT_REFINE]]
+    pool = list(extra) + [w.params for w in warm[:DOT_REFINE]]
+    fits = [refine(model, t, y, p0, mask) for p0 in pool]
     return min(fits, key=lambda f: f.rms)
