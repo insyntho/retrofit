@@ -289,13 +289,17 @@ def compress(
     us = units(reading, judge.rail)
     cuts = cut_times(reading, judge.rail)
     out = Compression(judge.word, n, None)
-    menus: dict[tuple[int, int], SpanMenu] = {}
+    menus: dict[tuple, SpanMenu] = {}  # one menu per distinct (lo, hi, word)
+    by_cut: dict[tuple[int, int], tuple] = {}
 
     def menu(ij: tuple[int, int]) -> SpanMenu:
-        if ij not in menus:
+        if ij not in by_cut:
             span = make_span(us, cuts, *ij, judge.tau)
-            menus[ij] = SpanMenu(span, judge, cap, rank, per_cost, seed, out.rewrites)
-        return menus[ij]
+            key = (round(span.lo, 9), round(span.hi, 9), span.word)
+            if key not in menus:
+                menus[key] = SpanMenu(span, judge, cap, rank, per_cost, seed, out.rewrites)
+            by_cut[ij] = key
+        return menus[by_cut[ij]]
 
     heap: list = []
     seen: set = set()

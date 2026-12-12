@@ -282,23 +282,28 @@ class Model:
             i += piece.n_params
         return p[0], p[1], knots, scales, out
 
-    def shape(self, t: np.ndarray, p: np.ndarray) -> np.ndarray:
-        """The concatenation before the outer c, s.
-
-        With q_j = w_j·piece_j, piece j runs on [k_j, k_(j+1)) as q_j + d_j, where d_1 = 0 and
-        d_j = q_(j-1)(k_j) + d_(j-1) - q_j(k_j): continuous at every knot.
-        """
-        t = np.asarray(t, float)
+    def glue(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Scale w_j and offset d_j of every piece: piece j runs on [k_j, k_(j+1)) as
+        w_j·piece_j + d_j, with w_1 = 1, d_1 = 0 and d_j = w_(j-1)·piece_(j-1)(k_j) + d_(j-1)
+        - w_j·piece_j(k_j), so the curve is continuous at every knot."""
         _, _, knots, w, pp = self.split(p)
-        out, _ = self.pieces[0].evaluate(t, pp[0])
-        d = 0.0
+        d = np.zeros(len(self.pieces))
         for j in range(1, len(self.pieces)):
             k = np.array([knots[j - 1]])
             before, _ = self.pieces[j - 1].evaluate(k, pp[j - 1])
             after, _ = self.pieces[j].evaluate(k, pp[j])
-            d = w[j - 1] * before[0] + d - w[j] * after[0]
+            d[j] = w[j - 1] * before[0] + d[j - 1] - w[j] * after[0]
+        return w, d
+
+    def shape(self, t: np.ndarray, p: np.ndarray) -> np.ndarray:
+        """The concatenation before the outer c, s."""
+        t = np.asarray(t, float)
+        _, _, knots, _, pp = self.split(p)
+        w, d = self.glue(p)
+        out, _ = self.pieces[0].evaluate(t, pp[0])
+        for j in range(1, len(self.pieces)):
             here, _ = self.pieces[j].evaluate(t, pp[j])
-            out = np.where(t < k[0], out, w[j] * here + d)
+            out = np.where(t < knots[j - 1], out, w[j] * here + d[j])
         return out
 
     def __call__(self, t, p) -> np.ndarray:
