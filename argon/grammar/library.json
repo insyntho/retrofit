@@ -1,0 +1,1570 @@
+[
+{
+"key": "\u03b5",
+"cost": 2
+},
+{
+"key": "exp(\u03b5)",
+"cost": 3
+},
+{
+"key": "ln(\u03b5)",
+"cost": 3
+},
+{
+"key": "prod(\u03b5,\u03b5)",
+"cost": 3
+},
+{
+"key": "sum(prod(\u03b5,\u03b5),\u03b5)",
+"cost": 3
+},
+{
+"key": "pow(\u03b5)",
+"cost": 4
+},
+{
+"key": "wave",
+"cost": 4
+},
+{
+"key": "exp(exp(\u03b5))",
+"cost": 4
+},
+{
+"key": "exp(wave)",
+"cost": 4
+},
+{
+"key": "ln(ln(\u03b5))",
+"cost": 4
+},
+{
+"key": "ln(wave)",
+"cost": 4
+},
+{
+"key": "exp(affw(exp(\u03b5)))",
+"cost": 4
+},
+{
+"key": "exp(affw(ln(\u03b5)))",
+"cost": 4
+},
+{
+"key": "exp(exp(wave))",
+"cost": 4
+},
+{
+"key": "exp(prod(\u03b5,\u03b5))",
+"cost": 4
+},
+{
+"key": "ln(affwc(exp(\u03b5)))",
+"cost": 4
+},
+{
+"key": "ln(affwc(ln(\u03b5)))",
+"cost": 4
+},
+{
+"key": "ln(prod(\u03b5,\u03b5))",
+"cost": 4
+},
+{
+"key": "prod(exp(\u03b5),\u03b5)",
+"cost": 4
+},
+{
+"key": "prod(\u03b5,\u03b5,\u03b5)",
+"cost": 4
+},
+{
+"key": "sum(exp(\u03b5),\u03b5)",
+"cost": 4
+},
+{
+"key": "sum(ln(\u03b5),\u03b5)",
+"cost": 4
+},
+{
+"key": "ln(affc(prod(\u03b5,\u03b5)))",
+"cost": 4
+},
+{
+"key": "exp(sum(prod(\u03b5,\u03b5),\u03b5))",
+"cost": 4
+},
+{
+"key": "ln(sum(prod(\u03b5,\u03b5),\u03b5))",
+"cost": 4
+},
+{
+"key": "prod(exp(affw(exp(\u03b5))),\u03b5)",
+"cost": 4
+},
+{
+"key": "sum(prod(\u03b5,\u03b5,\u03b5),\u03b5)",
+"cost": 4
+},
+{
+"key": "exp(pow(\u03b5))",
+"cost": 5
+},
+{
+"key": "pow(ln(\u03b5))",
+"cost": 5
+},
+{
+"key": "pow(wave)",
+"cost": 5
+},
+{
+"key": "exp(affw(pow(\u03b5)))",
+"cost": 5
+},
+{
+"key": "exp(affw(wave))",
+"cost": 5
+},
+{
+"key": "exp(pow(wave))",
+"cost": 5
+},
+{
+"key": "ln(affwc(pow(\u03b5)))",
+"cost": 5
+},
+{
+"key": "ln(affwc(wave))",
+"cost": 5
+},
+{
+"key": "pow(affwc(exp(\u03b5)))",
+"cost": 5
+},
+{
+"key": "pow(affwc(ln(\u03b5)))",
+"cost": 5
+},
+{
+"key": "pow(affwc(pow(\u03b5)))",
+"cost": 5
+},
+{
+"key": "pow(affwc(wave))",
+"cost": 5
+},
+{
+"key": "pow(exp(wave))",
+"cost": 5
+},
+{
+"key": "pow(prod(\u03b5,\u03b5))",
+"cost": 5
+},
+{
+"key": "prod(ln(\u03b5),\u03b5)",
+"cost": 5
+},
+{
+"key": "prod(pow(\u03b5),\u03b5)",
+"cost": 5
+},
+{
+"key": "prod(wave,\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(pow(\u03b5),\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(wave,\u03b5)",
+"cost": 5
+},
+{
+"key": "exp(affw(exp(wave)))",
+"cost": 5
+},
+{
+"key": "exp(affw(ln(wave)))",
+"cost": 5
+},
+{
+"key": "exp(exp(affwc(wave)))",
+"cost": 5
+},
+{
+"key": "exp(exp(prod(\u03b5,\u03b5)))",
+"cost": 5
+},
+{
+"key": "exp(pow(affwc(wave)))",
+"cost": 5
+},
+{
+"key": "exp(prod(exp(\u03b5),\u03b5))",
+"cost": 5
+},
+{
+"key": "exp(prod(\u03b5,\u03b5,\u03b5))",
+"cost": 5
+},
+{
+"key": "exp(sum(exp(\u03b5),\u03b5))",
+"cost": 5
+},
+{
+"key": "exp(sum(ln(\u03b5),\u03b5))",
+"cost": 5
+},
+{
+"key": "ln(affwc(exp(wave)))",
+"cost": 5
+},
+{
+"key": "ln(affwc(ln(wave)))",
+"cost": 5
+},
+{
+"key": "ln(ln(prod(\u03b5,\u03b5)))",
+"cost": 5
+},
+{
+"key": "ln(prod(ln(\u03b5),\u03b5))",
+"cost": 5
+},
+{
+"key": "ln(prod(pow(\u03b5),\u03b5))",
+"cost": 5
+},
+{
+"key": "ln(prod(wave,\u03b5))",
+"cost": 5
+},
+{
+"key": "ln(prod(\u03b5,\u03b5,\u03b5))",
+"cost": 5
+},
+{
+"key": "ln(sum(exp(\u03b5),\u03b5))",
+"cost": 5
+},
+{
+"key": "ln(sum(ln(\u03b5),\u03b5))",
+"cost": 5
+},
+{
+"key": "pow(affc(prod(\u03b5,\u03b5)))",
+"cost": 5
+},
+{
+"key": "pow(affwc(ln(wave)))",
+"cost": 5
+},
+{
+"key": "pow(ln(prod(\u03b5,\u03b5)))",
+"cost": 5
+},
+{
+"key": "pow(prod(exp(\u03b5),\u03b5))",
+"cost": 5
+},
+{
+"key": "pow(sum(exp(\u03b5),\u03b5))",
+"cost": 5
+},
+{
+"key": "prod(exp(exp(\u03b5)),\u03b5)",
+"cost": 5
+},
+{
+"key": "prod(exp(wave),\u03b5)",
+"cost": 5
+},
+{
+"key": "prod(exp(\u03b5),ln(\u03b5))",
+"cost": 5
+},
+{
+"key": "prod(exp(\u03b5),pow(\u03b5))",
+"cost": 5
+},
+{
+"key": "prod(exp(\u03b5),wave)",
+"cost": 5
+},
+{
+"key": "prod(exp(\u03b5),\u03b5,\u03b5)",
+"cost": 5
+},
+{
+"key": "prod(ln(ln(\u03b5)),\u03b5)",
+"cost": 5
+},
+{
+"key": "prod(ln(wave),\u03b5)",
+"cost": 5
+},
+{
+"key": "prod(\u03b5,\u03b5,\u03b5,\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(exp(exp(\u03b5)),\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(exp(wave),\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(exp(\u03b5),exp(\u03b5))",
+"cost": 5
+},
+{
+"key": "sum(exp(\u03b5),ln(\u03b5))",
+"cost": 5
+},
+{
+"key": "sum(ln(ln(\u03b5)),\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(ln(wave),\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(ln(\u03b5),ln(\u03b5))",
+"cost": 5
+},
+{
+"key": "exp(affw(exp(affw(wave))))",
+"cost": 5
+},
+{
+"key": "exp(affw(exp(prod(\u03b5,\u03b5))))",
+"cost": 5
+},
+{
+"key": "exp(affw(ln(affwc(wave))))",
+"cost": 5
+},
+{
+"key": "exp(affw(ln(prod(\u03b5,\u03b5))))",
+"cost": 5
+},
+{
+"key": "exp(affw(pow(affwc(wave))))",
+"cost": 5
+},
+{
+"key": "exp(prod(exp(\u03b5),wave))",
+"cost": 5
+},
+{
+"key": "ln(affc(prod(exp(\u03b5),\u03b5)))",
+"cost": 5
+},
+{
+"key": "ln(affc(prod(\u03b5,\u03b5,\u03b5)))",
+"cost": 5
+},
+{
+"key": "ln(affwc(exp(affw(wave))))",
+"cost": 5
+},
+{
+"key": "ln(affwc(exp(prod(\u03b5,\u03b5))))",
+"cost": 5
+},
+{
+"key": "ln(affwc(ln(prod(\u03b5,\u03b5))))",
+"cost": 5
+},
+{
+"key": "ln(affwc(pow(prod(\u03b5,\u03b5))))",
+"cost": 5
+},
+{
+"key": "ln(ln(affc(prod(\u03b5,\u03b5))))",
+"cost": 5
+},
+{
+"key": "ln(prod(exp(wave),\u03b5))",
+"cost": 5
+},
+{
+"key": "ln(prod(exp(\u03b5),\u03b5,\u03b5))",
+"cost": 5
+},
+{
+"key": "ln(prod(ln(wave),\u03b5))",
+"cost": 5
+},
+{
+"key": "ln(prod(pow(\u03b5),pow(\u03b5)))",
+"cost": 5
+},
+{
+"key": "ln(sum(ln(\u03b5),ln(\u03b5)))",
+"cost": 5
+},
+{
+"key": "pow(affwc(exp(affw(wave))))",
+"cost": 5
+},
+{
+"key": "pow(affwc(ln(affwc(wave))))",
+"cost": 5
+},
+{
+"key": "pow(prod(exp(\u03b5),pow(\u03b5)))",
+"cost": 5
+},
+{
+"key": "pow(sum(prod(\u03b5,\u03b5),\u03b5))",
+"cost": 5
+},
+{
+"key": "prod(exp(affw(ln(\u03b5))),\u03b5)",
+"cost": 5
+},
+{
+"key": "prod(exp(affw(wave)),\u03b5)",
+"cost": 5
+},
+{
+"key": "prod(exp(exp(wave)),\u03b5)",
+"cost": 5
+},
+{
+"key": "prod(exp(exp(\u03b5)),exp(\u03b5))",
+"cost": 5
+},
+{
+"key": "prod(exp(exp(\u03b5)),wave)",
+"cost": 5
+},
+{
+"key": "prod(exp(prod(\u03b5,\u03b5)),\u03b5)",
+"cost": 5
+},
+{
+"key": "prod(exp(wave),exp(\u03b5))",
+"cost": 5
+},
+{
+"key": "prod(exp(\u03b5),ln(ln(\u03b5)))",
+"cost": 5
+},
+{
+"key": "prod(exp(\u03b5),ln(wave))",
+"cost": 5
+},
+{
+"key": "prod(exp(\u03b5),\u03b5,\u03b5,\u03b5)",
+"cost": 5
+},
+{
+"key": "prod(pow(affwc(pow(\u03b5))),\u03b5)",
+"cost": 5
+},
+{
+"key": "prod(pow(exp(wave)),\u03b5)",
+"cost": 5
+},
+{
+"key": "prod(sum(pow(\u03b5),\u03b5),\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(exp(affw(exp(\u03b5))),\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(exp(affw(ln(\u03b5))),\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(exp(exp(wave)),\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(exp(prod(\u03b5,\u03b5)),\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(exp(\u03b5),exp(\u03b5),\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(exp(\u03b5),prod(\u03b5,\u03b5))",
+"cost": 5
+},
+{
+"key": "sum(ln(affwc(exp(\u03b5))),\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(ln(affwc(ln(\u03b5))),\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(ln(affwc(pow(\u03b5))),\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(ln(prod(\u03b5,\u03b5)),\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(ln(\u03b5),prod(\u03b5,\u03b5))",
+"cost": 5
+},
+{
+"key": "sum(pow(affwc(ln(\u03b5))),\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(pow(\u03b5),prod(\u03b5,\u03b5))",
+"cost": 5
+},
+{
+"key": "sum(prod(exp(\u03b5),\u03b5),\u03b5)",
+"cost": 5
+},
+{
+"key": "sum(prod(ln(\u03b5),\u03b5),\u03b5)",
+"cost": 5
+},
+{
+"key": "exp(affw(pow(wave)))",
+"cost": 6
+},
+{
+"key": "exp(pow(prod(\u03b5,\u03b5)))",
+"cost": 6
+},
+{
+"key": "exp(prod(ln(\u03b5),\u03b5))",
+"cost": 6
+},
+{
+"key": "exp(prod(pow(\u03b5),\u03b5))",
+"cost": 6
+},
+{
+"key": "exp(prod(wave,\u03b5))",
+"cost": 6
+},
+{
+"key": "exp(sum(pow(\u03b5),\u03b5))",
+"cost": 6
+},
+{
+"key": "exp(sum(wave,\u03b5))",
+"cost": 6
+},
+{
+"key": "ln(affwc(pow(wave)))",
+"cost": 6
+},
+{
+"key": "ln(ln(affwc(wave)))",
+"cost": 6
+},
+{
+"key": "ln(sum(pow(\u03b5),\u03b5))",
+"cost": 6
+},
+{
+"key": "ln(sum(wave,\u03b5))",
+"cost": 6
+},
+{
+"key": "pow(affwc(exp(wave)))",
+"cost": 6
+},
+{
+"key": "pow(affwc(pow(wave)))",
+"cost": 6
+},
+{
+"key": "pow(ln(affwc(wave)))",
+"cost": 6
+},
+{
+"key": "pow(prod(ln(\u03b5),\u03b5))",
+"cost": 6
+},
+{
+"key": "pow(prod(pow(\u03b5),\u03b5))",
+"cost": 6
+},
+{
+"key": "pow(prod(wave,\u03b5))",
+"cost": 6
+},
+{
+"key": "pow(prod(\u03b5,\u03b5,\u03b5))",
+"cost": 6
+},
+{
+"key": "pow(sum(ln(\u03b5),\u03b5))",
+"cost": 6
+},
+{
+"key": "pow(sum(pow(\u03b5),\u03b5))",
+"cost": 6
+},
+{
+"key": "prod(exp(pow(\u03b5)),\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(ln(\u03b5),ln(\u03b5))",
+"cost": 6
+},
+{
+"key": "prod(ln(\u03b5),pow(\u03b5))",
+"cost": 6
+},
+{
+"key": "prod(ln(\u03b5),wave)",
+"cost": 6
+},
+{
+"key": "prod(ln(\u03b5),\u03b5,\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(pow(ln(\u03b5)),\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(pow(wave),\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(pow(\u03b5),pow(\u03b5))",
+"cost": 6
+},
+{
+"key": "prod(pow(\u03b5),wave)",
+"cost": 6
+},
+{
+"key": "prod(pow(\u03b5),\u03b5,\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(wave,wave)",
+"cost": 6
+},
+{
+"key": "prod(wave,\u03b5,\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(exp(pow(\u03b5)),\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(exp(\u03b5),pow(\u03b5))",
+"cost": 6
+},
+{
+"key": "sum(exp(\u03b5),wave)",
+"cost": 6
+},
+{
+"key": "sum(ln(\u03b5),pow(\u03b5))",
+"cost": 6
+},
+{
+"key": "sum(ln(\u03b5),wave)",
+"cost": 6
+},
+{
+"key": "sum(pow(ln(\u03b5)),\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(pow(wave),\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(pow(\u03b5),pow(\u03b5))",
+"cost": 6
+},
+{
+"key": "sum(pow(\u03b5),wave)",
+"cost": 6
+},
+{
+"key": "exp(affw(pow(prod(\u03b5,\u03b5))))",
+"cost": 6
+},
+{
+"key": "exp(exp(prod(wave,\u03b5)))",
+"cost": 6
+},
+{
+"key": "exp(exp(prod(\u03b5,\u03b5,\u03b5)))",
+"cost": 6
+},
+{
+"key": "exp(exp(sum(wave,\u03b5)))",
+"cost": 6
+},
+{
+"key": "exp(pow(affc(prod(\u03b5,\u03b5))))",
+"cost": 6
+},
+{
+"key": "exp(prod(exp(wave),\u03b5))",
+"cost": 6
+},
+{
+"key": "exp(prod(exp(\u03b5),ln(\u03b5)))",
+"cost": 6
+},
+{
+"key": "exp(prod(exp(\u03b5),pow(\u03b5)))",
+"cost": 6
+},
+{
+"key": "exp(prod(exp(\u03b5),\u03b5,\u03b5))",
+"cost": 6
+},
+{
+"key": "exp(prod(ln(wave),\u03b5))",
+"cost": 6
+},
+{
+"key": "exp(prod(ln(\u03b5),ln(\u03b5)))",
+"cost": 6
+},
+{
+"key": "exp(prod(ln(\u03b5),wave))",
+"cost": 6
+},
+{
+"key": "exp(prod(wave,wave))",
+"cost": 6
+},
+{
+"key": "exp(prod(\u03b5,\u03b5,\u03b5,\u03b5))",
+"cost": 6
+},
+{
+"key": "exp(sum(exp(wave),\u03b5))",
+"cost": 6
+},
+{
+"key": "exp(sum(exp(\u03b5),exp(\u03b5)))",
+"cost": 6
+},
+{
+"key": "exp(sum(ln(wave),\u03b5))",
+"cost": 6
+},
+{
+"key": "exp(sum(ln(\u03b5),ln(\u03b5)))",
+"cost": 6
+},
+{
+"key": "exp(sum(pow(\u03b5),pow(\u03b5)))",
+"cost": 6
+},
+{
+"key": "ln(affc(prod(ln(\u03b5),\u03b5)))",
+"cost": 6
+},
+{
+"key": "ln(affc(prod(pow(\u03b5),\u03b5)))",
+"cost": 6
+},
+{
+"key": "ln(affc(prod(wave,\u03b5)))",
+"cost": 6
+},
+{
+"key": "ln(affwc(ln(affwc(wave))))",
+"cost": 6
+},
+{
+"key": "ln(ln(prod(wave,\u03b5)))",
+"cost": 6
+},
+{
+"key": "ln(ln(prod(\u03b5,\u03b5,\u03b5)))",
+"cost": 6
+},
+{
+"key": "ln(prod(ln(\u03b5),ln(\u03b5)))",
+"cost": 6
+},
+{
+"key": "ln(prod(ln(\u03b5),pow(\u03b5)))",
+"cost": 6
+},
+{
+"key": "ln(prod(ln(\u03b5),wave))",
+"cost": 6
+},
+{
+"key": "ln(prod(ln(\u03b5),\u03b5,\u03b5))",
+"cost": 6
+},
+{
+"key": "ln(prod(pow(wave),\u03b5))",
+"cost": 6
+},
+{
+"key": "ln(prod(pow(\u03b5),wave))",
+"cost": 6
+},
+{
+"key": "ln(prod(pow(\u03b5),\u03b5,\u03b5))",
+"cost": 6
+},
+{
+"key": "ln(prod(wave,wave))",
+"cost": 6
+},
+{
+"key": "ln(prod(wave,\u03b5,\u03b5))",
+"cost": 6
+},
+{
+"key": "ln(prod(\u03b5,\u03b5,\u03b5,\u03b5))",
+"cost": 6
+},
+{
+"key": "ln(sum(exp(wave),\u03b5))",
+"cost": 6
+},
+{
+"key": "ln(sum(exp(\u03b5),exp(\u03b5)))",
+"cost": 6
+},
+{
+"key": "ln(sum(exp(\u03b5),ln(\u03b5)))",
+"cost": 6
+},
+{
+"key": "ln(sum(ln(wave),\u03b5))",
+"cost": 6
+},
+{
+"key": "ln(sum(ln(\u03b5),wave))",
+"cost": 6
+},
+{
+"key": "ln(sum(wave,wave))",
+"cost": 6
+},
+{
+"key": "pow(affc(prod(exp(\u03b5),\u03b5)))",
+"cost": 6
+},
+{
+"key": "pow(affc(prod(ln(\u03b5),\u03b5)))",
+"cost": 6
+},
+{
+"key": "pow(affc(prod(pow(\u03b5),\u03b5)))",
+"cost": 6
+},
+{
+"key": "pow(affc(prod(wave,\u03b5)))",
+"cost": 6
+},
+{
+"key": "pow(affc(prod(\u03b5,\u03b5,\u03b5)))",
+"cost": 6
+},
+{
+"key": "pow(affwc(exp(prod(\u03b5,\u03b5))))",
+"cost": 6
+},
+{
+"key": "pow(affwc(ln(prod(\u03b5,\u03b5))))",
+"cost": 6
+},
+{
+"key": "pow(affwc(pow(affwc(wave))))",
+"cost": 6
+},
+{
+"key": "pow(ln(affc(prod(\u03b5,\u03b5))))",
+"cost": 6
+},
+{
+"key": "pow(prod(exp(wave),\u03b5))",
+"cost": 6
+},
+{
+"key": "pow(prod(exp(\u03b5),ln(\u03b5)))",
+"cost": 6
+},
+{
+"key": "pow(prod(exp(\u03b5),wave))",
+"cost": 6
+},
+{
+"key": "pow(prod(exp(\u03b5),\u03b5,\u03b5))",
+"cost": 6
+},
+{
+"key": "pow(prod(ln(wave),\u03b5))",
+"cost": 6
+},
+{
+"key": "pow(prod(ln(\u03b5),wave))",
+"cost": 6
+},
+{
+"key": "pow(prod(pow(\u03b5),pow(\u03b5)))",
+"cost": 6
+},
+{
+"key": "pow(sum(exp(\u03b5),exp(\u03b5)))",
+"cost": 6
+},
+{
+"key": "pow(sum(exp(\u03b5),wave))",
+"cost": 6
+},
+{
+"key": "pow(sum(wave,wave))",
+"cost": 6
+},
+{
+"key": "prod(exp(affw(pow(\u03b5))),\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(exp(exp(\u03b5)),ln(\u03b5))",
+"cost": 6
+},
+{
+"key": "prod(exp(exp(\u03b5)),pow(\u03b5))",
+"cost": 6
+},
+{
+"key": "prod(exp(exp(\u03b5)),\u03b5,\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(exp(pow(wave)),\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(exp(pow(\u03b5)),exp(\u03b5))",
+"cost": 6
+},
+{
+"key": "prod(exp(wave),ln(\u03b5))",
+"cost": 6
+},
+{
+"key": "prod(exp(wave),pow(\u03b5))",
+"cost": 6
+},
+{
+"key": "prod(exp(wave),wave)",
+"cost": 6
+},
+{
+"key": "prod(exp(wave),\u03b5,\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(exp(\u03b5),ln(\u03b5),\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(exp(\u03b5),pow(ln(\u03b5)))",
+"cost": 6
+},
+{
+"key": "prod(exp(\u03b5),pow(wave))",
+"cost": 6
+},
+{
+"key": "prod(exp(\u03b5),pow(\u03b5),\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(exp(\u03b5),wave,\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(ln(affwc(exp(\u03b5))),\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(ln(affwc(ln(\u03b5))),\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(ln(ln(\u03b5)),ln(\u03b5))",
+"cost": 6
+},
+{
+"key": "prod(ln(ln(\u03b5)),pow(\u03b5))",
+"cost": 6
+},
+{
+"key": "prod(ln(ln(\u03b5)),wave)",
+"cost": 6
+},
+{
+"key": "prod(ln(ln(\u03b5)),\u03b5,\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(ln(prod(\u03b5,\u03b5)),\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(ln(wave),ln(\u03b5))",
+"cost": 6
+},
+{
+"key": "prod(ln(wave),pow(\u03b5))",
+"cost": 6
+},
+{
+"key": "prod(ln(wave),wave)",
+"cost": 6
+},
+{
+"key": "prod(ln(wave),\u03b5,\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(ln(\u03b5),pow(ln(\u03b5)))",
+"cost": 6
+},
+{
+"key": "prod(ln(\u03b5),pow(\u03b5),\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(pow(affwc(exp(\u03b5))),\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(pow(affwc(ln(\u03b5))),\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(pow(ln(\u03b5)),pow(\u03b5))",
+"cost": 6
+},
+{
+"key": "prod(pow(prod(\u03b5,\u03b5)),\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(sum(exp(\u03b5),\u03b5),\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(sum(ln(\u03b5),\u03b5),\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(wave,\u03b5,\u03b5,\u03b5)",
+"cost": 6
+},
+{
+"key": "prod(\u03b5,\u03b5,\u03b5,\u03b5,\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(exp(affw(pow(\u03b5))),\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(exp(affw(wave)),\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(exp(exp(\u03b5)),exp(\u03b5))",
+"cost": 6
+},
+{
+"key": "sum(exp(exp(\u03b5)),ln(\u03b5))",
+"cost": 6
+},
+{
+"key": "sum(exp(pow(wave)),\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(exp(pow(\u03b5)),exp(\u03b5))",
+"cost": 6
+},
+{
+"key": "sum(exp(pow(\u03b5)),ln(\u03b5))",
+"cost": 6
+},
+{
+"key": "sum(exp(pow(\u03b5)),wave)",
+"cost": 6
+},
+{
+"key": "sum(exp(wave),exp(\u03b5))",
+"cost": 6
+},
+{
+"key": "sum(exp(wave),ln(\u03b5))",
+"cost": 6
+},
+{
+"key": "sum(exp(\u03b5),ln(ln(\u03b5)))",
+"cost": 6
+},
+{
+"key": "sum(exp(\u03b5),ln(wave))",
+"cost": 6
+},
+{
+"key": "sum(exp(\u03b5),ln(\u03b5),\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(exp(\u03b5),pow(ln(\u03b5)))",
+"cost": 6
+},
+{
+"key": "sum(exp(\u03b5),wave,\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(ln(affwc(wave)),\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(ln(ln(\u03b5)),ln(\u03b5))",
+"cost": 6
+},
+{
+"key": "sum(ln(wave),ln(\u03b5))",
+"cost": 6
+},
+{
+"key": "sum(ln(\u03b5),ln(\u03b5),\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(ln(\u03b5),wave,\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(pow(affwc(exp(\u03b5))),\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(pow(affwc(pow(\u03b5))),\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(pow(affwc(wave)),\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(pow(exp(wave)),\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(pow(prod(\u03b5,\u03b5)),\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(pow(wave),pow(\u03b5))",
+"cost": 6
+},
+{
+"key": "sum(pow(\u03b5),wave,\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(prod(pow(\u03b5),\u03b5),\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(prod(wave,\u03b5),\u03b5)",
+"cost": 6
+},
+{
+"key": "sum(prod(\u03b5,\u03b5),wave)",
+"cost": 6
+},
+{
+"key": "sum(wave,wave,\u03b5)",
+"cost": 6
+},
+{
+"key": "pow(sum(wave,\u03b5))",
+"cost": 7
+},
+{
+"key": "sum(wave,wave)",
+"cost": 7
+},
+{
+"key": "exp(pow(prod(wave,\u03b5)))",
+"cost": 7
+},
+{
+"key": "exp(pow(prod(\u03b5,\u03b5,\u03b5)))",
+"cost": 7
+},
+{
+"key": "exp(pow(sum(wave,\u03b5)))",
+"cost": 7
+},
+{
+"key": "exp(prod(ln(\u03b5),pow(\u03b5)))",
+"cost": 7
+},
+{
+"key": "exp(prod(ln(\u03b5),\u03b5,\u03b5))",
+"cost": 7
+},
+{
+"key": "exp(prod(pow(wave),\u03b5))",
+"cost": 7
+},
+{
+"key": "exp(prod(pow(\u03b5),pow(\u03b5)))",
+"cost": 7
+},
+{
+"key": "exp(prod(pow(\u03b5),wave))",
+"cost": 7
+},
+{
+"key": "exp(prod(pow(\u03b5),\u03b5,\u03b5))",
+"cost": 7
+},
+{
+"key": "exp(prod(wave,\u03b5,\u03b5))",
+"cost": 7
+},
+{
+"key": "exp(sum(exp(\u03b5),ln(\u03b5)))",
+"cost": 7
+},
+{
+"key": "exp(sum(exp(\u03b5),pow(\u03b5)))",
+"cost": 7
+},
+{
+"key": "exp(sum(exp(\u03b5),wave))",
+"cost": 7
+},
+{
+"key": "exp(sum(ln(\u03b5),pow(\u03b5)))",
+"cost": 7
+},
+{
+"key": "exp(sum(ln(\u03b5),wave))",
+"cost": 7
+},
+{
+"key": "exp(sum(pow(wave),\u03b5))",
+"cost": 7
+},
+{
+"key": "exp(sum(pow(\u03b5),wave))",
+"cost": 7
+},
+{
+"key": "ln(affwc(pow(affwc(wave))))",
+"cost": 7
+},
+{
+"key": "ln(ln(sum(wave,\u03b5)))",
+"cost": 7
+},
+{
+"key": "ln(sum(exp(\u03b5),pow(\u03b5)))",
+"cost": 7
+},
+{
+"key": "ln(sum(exp(\u03b5),wave))",
+"cost": 7
+},
+{
+"key": "ln(sum(ln(\u03b5),pow(\u03b5)))",
+"cost": 7
+},
+{
+"key": "ln(sum(pow(wave),\u03b5))",
+"cost": 7
+},
+{
+"key": "ln(sum(pow(\u03b5),pow(\u03b5)))",
+"cost": 7
+},
+{
+"key": "ln(sum(pow(\u03b5),wave))",
+"cost": 7
+},
+{
+"key": "pow(affwc(pow(prod(\u03b5,\u03b5))))",
+"cost": 7
+},
+{
+"key": "pow(ln(prod(wave,\u03b5)))",
+"cost": 7
+},
+{
+"key": "pow(ln(prod(\u03b5,\u03b5,\u03b5)))",
+"cost": 7
+},
+{
+"key": "pow(prod(ln(\u03b5),ln(\u03b5)))",
+"cost": 7
+},
+{
+"key": "pow(prod(ln(\u03b5),pow(\u03b5)))",
+"cost": 7
+},
+{
+"key": "pow(prod(ln(\u03b5),\u03b5,\u03b5))",
+"cost": 7
+},
+{
+"key": "pow(prod(pow(wave),\u03b5))",
+"cost": 7
+},
+{
+"key": "pow(prod(pow(\u03b5),wave))",
+"cost": 7
+},
+{
+"key": "pow(prod(pow(\u03b5),\u03b5,\u03b5))",
+"cost": 7
+},
+{
+"key": "pow(prod(wave,wave))",
+"cost": 7
+},
+{
+"key": "pow(prod(wave,\u03b5,\u03b5))",
+"cost": 7
+},
+{
+"key": "pow(prod(\u03b5,\u03b5,\u03b5,\u03b5))",
+"cost": 7
+},
+{
+"key": "pow(sum(exp(wave),\u03b5))",
+"cost": 7
+},
+{
+"key": "pow(sum(exp(\u03b5),ln(\u03b5)))",
+"cost": 7
+},
+{
+"key": "pow(sum(ln(wave),\u03b5))",
+"cost": 7
+},
+{
+"key": "pow(sum(ln(\u03b5),ln(\u03b5)))",
+"cost": 7
+},
+{
+"key": "pow(sum(ln(\u03b5),pow(\u03b5)))",
+"cost": 7
+},
+{
+"key": "pow(sum(pow(wave),\u03b5))",
+"cost": 7
+},
+{
+"key": "prod(exp(pow(\u03b5)),ln(\u03b5))",
+"cost": 7
+},
+{
+"key": "prod(exp(pow(\u03b5)),pow(\u03b5))",
+"cost": 7
+},
+{
+"key": "prod(exp(pow(\u03b5)),wave)",
+"cost": 7
+},
+{
+"key": "prod(exp(pow(\u03b5)),\u03b5,\u03b5)",
+"cost": 7
+},
+{
+"key": "prod(ln(affwc(pow(\u03b5))),\u03b5)",
+"cost": 7
+},
+{
+"key": "prod(ln(affwc(wave)),\u03b5)",
+"cost": 7
+},
+{
+"key": "prod(ln(\u03b5),ln(\u03b5),\u03b5)",
+"cost": 7
+},
+{
+"key": "prod(ln(\u03b5),pow(wave))",
+"cost": 7
+},
+{
+"key": "prod(ln(\u03b5),wave,\u03b5)",
+"cost": 7
+},
+{
+"key": "prod(ln(\u03b5),\u03b5,\u03b5,\u03b5)",
+"cost": 7
+},
+{
+"key": "prod(pow(affwc(wave)),\u03b5)",
+"cost": 7
+},
+{
+"key": "prod(pow(ln(\u03b5)),wave)",
+"cost": 7
+},
+{
+"key": "prod(pow(ln(\u03b5)),\u03b5,\u03b5)",
+"cost": 7
+},
+{
+"key": "prod(pow(wave),pow(\u03b5))",
+"cost": 7
+},
+{
+"key": "prod(pow(wave),wave)",
+"cost": 7
+},
+{
+"key": "prod(pow(wave),\u03b5,\u03b5)",
+"cost": 7
+},
+{
+"key": "prod(pow(\u03b5),pow(\u03b5),\u03b5)",
+"cost": 7
+},
+{
+"key": "prod(pow(\u03b5),wave,\u03b5)",
+"cost": 7
+},
+{
+"key": "prod(pow(\u03b5),\u03b5,\u03b5,\u03b5)",
+"cost": 7
+},
+{
+"key": "prod(sum(wave,\u03b5),\u03b5)",
+"cost": 7
+},
+{
+"key": "prod(wave,wave,\u03b5)",
+"cost": 7
+},
+{
+"key": "sum(exp(exp(\u03b5)),pow(\u03b5))",
+"cost": 7
+},
+{
+"key": "sum(exp(exp(\u03b5)),wave)",
+"cost": 7
+},
+{
+"key": "sum(exp(wave),pow(\u03b5))",
+"cost": 7
+},
+{
+"key": "sum(exp(wave),wave)",
+"cost": 7
+},
+{
+"key": "sum(exp(\u03b5),pow(wave))",
+"cost": 7
+},
+{
+"key": "sum(exp(\u03b5),pow(\u03b5),\u03b5)",
+"cost": 7
+},
+{
+"key": "sum(ln(ln(\u03b5)),pow(\u03b5))",
+"cost": 7
+},
+{
+"key": "sum(ln(ln(\u03b5)),wave)",
+"cost": 7
+},
+{
+"key": "sum(ln(wave),pow(\u03b5))",
+"cost": 7
+},
+{
+"key": "sum(ln(wave),wave)",
+"cost": 7
+},
+{
+"key": "sum(ln(\u03b5),pow(ln(\u03b5)))",
+"cost": 7
+},
+{
+"key": "sum(ln(\u03b5),pow(wave))",
+"cost": 7
+},
+{
+"key": "sum(ln(\u03b5),pow(\u03b5),\u03b5)",
+"cost": 7
+},
+{
+"key": "sum(pow(ln(\u03b5)),pow(\u03b5))",
+"cost": 7
+},
+{
+"key": "sum(pow(ln(\u03b5)),wave)",
+"cost": 7
+},
+{
+"key": "sum(pow(wave),wave)",
+"cost": 7
+},
+{
+"key": "sum(pow(\u03b5),pow(\u03b5),\u03b5)",
+"cost": 7
+},
+{
+"key": "exp(sum(wave,wave))",
+"cost": 8
+},
+{
+"key": "pow(ln(sum(wave,\u03b5)))",
+"cost": 8
+},
+{
+"key": "pow(sum(exp(\u03b5),pow(\u03b5)))",
+"cost": 8
+},
+{
+"key": "pow(sum(ln(\u03b5),wave))",
+"cost": 8
+},
+{
+"key": "pow(sum(pow(\u03b5),pow(\u03b5)))",
+"cost": 8
+},
+{
+"key": "sum(exp(pow(\u03b5)),pow(\u03b5))",
+"cost": 8
+}
+]
