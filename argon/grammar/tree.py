@@ -17,16 +17,16 @@ Laws (u, v are trees)
 Subtraction is a sum with a negative weight, division is a product with a power -1. The
 logistic is sugar: (1 + exp∘ε)^-1 = (exp∘ε + c)^r at r = -1.
 
-A Piece is a concatenation-free tree. A Model is c + s·(piece_1 ⧺ piece_2 ⧺ ...): the outer
-c, s are the box's offset and scale. Concatenation only ever appears at the top (normal form
-rule N1 floats it there), so a Model is the whole grammar.
+A Piece is a concatenation-free tree. A Model is c + s·(piece_1 ⧺ w_2·piece_2 ⧺ ...): the outer
+c, s are the box's offset and scale, each later piece has its own scale w_j. Concatenation only
+ever appears at the top (normal form rule N1 floats it there), so a Model is the whole grammar.
 
 Every tree evaluates on numpy arrays and also as a sympy expression (for export).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 import sympy as sp
@@ -241,10 +241,14 @@ def Affine(u: Node) -> Node:
 # -------------------------------------------------------------------- the model
 @dataclass(frozen=True)
 class Model:
-    """c + s·(pieces[0] ⧺ pieces[1] ⧺ ...), knots between the pieces, glued continuously."""
+    """c + s·(piece_1 ⧺ w_2·piece_2 ⧺ ...): knots between the pieces, each later piece with its
+    own scale w_j, glued so the curve is continuous at every knot.
+
+    Numbers: c, s, the knots, the scales, the pieces' own numbers. Each junction adds a knot
+    and a scale and the glue removes an offset, so a concatenation costs the sum of its pieces'
+    standalone costs (c + s·piece each)."""
 
     pieces: tuple[Node, ...]
-    meta: dict = field(default_factory=dict, compare=False, hash=False)
 
     @property
     def n_knots(self) -> int:
@@ -252,7 +256,7 @@ class Model:
 
     @property
     def n_params(self) -> int:
-        return 2 + self.n_knots + sum(p.n_params for p in self.pieces)
+        return 2 + 2 * self.n_knots + sum(p.n_params for p in self.pieces)
 
     def __str__(self) -> str:
         return " ⧺ ".join(
@@ -260,34 +264,37 @@ class Model:
         )
 
     def roles(self) -> list[str]:
-        return ["c", "s"] + ["knot"] * self.n_knots + [r for p in self.pieces for r in p.roles()]
+        head = ["c", "s"] + ["knot"] * self.n_knots + ["weight"] * self.n_knots
+        return head + [r for p in self.pieces for r in p.roles()]
 
     def split(self, p: np.ndarray):
-        """(c, s, knots, [piece params])."""
-        knots = np.sort(np.asarray(p[2 : 2 + self.n_knots], float))
-        out, i = [], 2 + self.n_knots
+        """(c, s, knots, scales (1 for the first piece), [piece params])."""
+        k = self.n_knots
+        knots = np.sort(np.asarray(p[2 : 2 + k], float))
+        scales = np.concatenate([[1.0], np.asarray(p[2 + k : 2 + 2 * k], float)])
+        out, i = [], 2 + 2 * k
         for piece in self.pieces:
             out.append(np.asarray(p[i : i + piece.n_params], float))
             i += piece.n_params
-        return p[0], p[1], knots, out
+        return p[0], p[1], knots, scales, out
 
     def shape(self, t: np.ndarray, p: np.ndarray) -> np.ndarray:
         """The concatenation before the outer c, s.
 
-        Piece j runs on [k_j, k_{j+1}) shifted by d_j so the curve is continuous at each knot:
-        d_0 = 0 and d_j = piece_{j-1}(k_j) + d_{j-1} - piece_j(k_j).
+        With q_j = w_j·piece_j, piece j runs on [k_j, k_(j+1)) as q_j + d_j, where d_1 = 0 and
+        d_j = q_(j-1)(k_j) + d_(j-1) - q_j(k_j): continuous at every knot.
         """
         t = np.asarray(t, float)
-        _, _, knots, pp = self.split(p)
+        _, _, knots, w, pp = self.split(p)
         out, _ = self.pieces[0].evaluate(t, pp[0])
         d = 0.0
         for j in range(1, len(self.pieces)):
             k = np.array([knots[j - 1]])
             before, _ = self.pieces[j - 1].evaluate(k, pp[j - 1])
             after, _ = self.pieces[j].evaluate(k, pp[j])
-            d = before[0] + d - after[0]
+            d = w[j - 1] * before[0] + d - w[j] * after[0]
             here, _ = self.pieces[j].evaluate(t, pp[j])
-            out = np.where(t < k[0], out, here + d)
+            out = np.where(t < k[0], out, w[j] * here + d)
         return out
 
     def __call__(self, t, p) -> np.ndarray:

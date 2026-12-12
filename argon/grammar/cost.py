@@ -26,6 +26,7 @@ def draw_params(model: Model, rng: np.random.Generator, tries: int = 200) -> np.
         p = rng.normal(0.0, 1.0, n)
         if model.n_knots:
             p[2 : 2 + model.n_knots] = np.sort(rng.uniform(0.15, 0.85, model.n_knots))
+            p[2 + model.n_knots : 2 + 2 * model.n_knots] = rng.uniform(0.5, 2.0, model.n_knots)
         y = model(GRID, p)
         if np.all(np.isfinite(y)) and np.ptp(y) > 1e-6 and np.abs(y).max() < 1e6:
             return p
@@ -42,16 +43,23 @@ def jacobian(model: Model, p: np.ndarray, t: np.ndarray = GRID, h: float = 1e-6)
 
 
 def generic_rank(model: Model, draws: int = 3, seed: int = 0) -> int:
+    """Rows next to a knot are left out: a finite difference across a kink is not a derivative."""
     rng = np.random.default_rng(seed)
     best = 0
     for _ in range(draws):
         p = draw_params(model, rng)
         if p is None:
             continue
-        J = jacobian(model, p)
+        knots = p[2 : 2 + model.n_knots]
+        t = GRID[np.all(np.abs(GRID[:, None] - knots[None, :]) > 1e-3, axis=1)]
+        J = jacobian(model, p, t)
         if not np.all(np.isfinite(J)):
             continue
-        sv = np.linalg.svd(J / np.maximum(np.linalg.norm(J, axis=0), 1e-300), compute_uv=False)
+        # A column the glue cancels exactly (a later piece's intercept) is pure rounding noise;
+        # normalising it would turn the noise into a fake direction, so it is dropped first.
+        norms = np.linalg.norm(J, axis=0)
+        live = norms > 1e-6 * norms.max()
+        sv = np.linalg.svd(J[:, live] / norms[live], compute_uv=False)
         best = max(best, int(np.sum(sv > TOL * sv[0])))
     return best
 

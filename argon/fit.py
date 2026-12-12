@@ -109,7 +109,7 @@ def starts(model: Model, rng: np.random.Generator, hints: list[Hints], knots: li
     m = sum(1 for piece in model.pieces for x in piece.walk() if x.kind == "exp")
     for i in range(n):
         signs = [1 if (i >> b) & 1 else -1 for b in range(m)]
-        p = [0.0, 1.0] + list(knots)
+        p = [0.0, 1.0] + list(knots) + [1.0] * len(knots)
         for piece, h in zip(model.pieces, hints, strict=True):
             p += draw(piece, rng, h, signs=signs)
         yield np.array(p, float)
