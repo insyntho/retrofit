@@ -16,9 +16,9 @@ from __future__ import annotations
 import numpy as np
 from scipy.optimize import least_squares, minimize_scalar
 
-from krypton.fit.fitter import FitResult, _finalize, dot_residual_fn
+from krypton.stage2.fitting.fitter import FitResult, _finalize, dot_residual_fn
 from krypton.grammar.ast import Exp, Periodic
-from krypton.sense.rail import Rail
+from krypton.stage1.preprocess.rail import Rail
 
 
 def _basis(t, w, K):

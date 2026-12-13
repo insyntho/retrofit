@@ -28,8 +28,10 @@ from krypton.grammar import (
 )
 from krypton.grammar.eval_ast import collect_param_specs, eval_basis_columns, solve_varpro
 from krypton.grammar.sampler import CURRICULUM_ARCHETYPES, sample_curve, sample_random_ast
-from krypton.model import CausalS4DLayer, KryptonModel, beam_search
-from krypton.sense import build_rail, charged_rune_labels, diagnostic_word, dots_to_tensor
+from krypton.legacy_v4.model import CausalS4DLayer, KryptonModel, beam_search
+from krypton.legacy_v4.word import charged_rune_labels, diagnostic_word
+from krypton.stage1.preprocess.rail import build_rail
+from krypton.stage1.preprocess.t2l import dots_to_tensor
 
 
 def test_grammar_normal_form_identities_and_preservations():

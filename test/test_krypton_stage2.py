@@ -8,11 +8,13 @@ import numpy as np
 import torch
 
 from krypton.export import export_antimony
-from krypton.fit import fit_ast, select_best
+from krypton.stage2.fitting.fitter import fit_ast
+from krypton.stage2.optimisation.judge import select_best
 from krypton.grammar import Add, Affine, Concat, Exp, Leaf, Ln, Mul, Pow, Sqr, Wave
-from krypton.model import KryptonModel
-from krypton.pipeline import run_krypton
-from krypton.sense import build_rail, ride
+from krypton.legacy_v4.model import KryptonModel
+from krypton.legacy_v4.pipeline import run_krypton
+from krypton.stage1.preprocess.rail import build_rail
+from krypton.stage1.preprocess.t2l import ride
 
 
 def test_stage2_known_shapes_recovery_and_speed():

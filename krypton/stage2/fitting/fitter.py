@@ -15,7 +15,7 @@ from krypton.grammar.eval_ast import (
     solve_varpro,
 )
 from krypton.grammar.sampler import draw_param
-from krypton.sense.rail import Rail
+from krypton.stage1.preprocess.rail import Rail
 
 
 @dataclass

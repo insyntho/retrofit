@@ -16,8 +16,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from krypton.model.s4d import CausalS4DLayer
-from krypton.sense.word import NUM_CHARGED_RUNES
+from krypton.legacy_v4.model.s4d import CausalS4DLayer
+from krypton.legacy_v4.word import NUM_CHARGED_RUNES
 
 
 class _S4DBlock(nn.Module):

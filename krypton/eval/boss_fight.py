@@ -13,8 +13,8 @@ import numpy as np
 import torch
 
 from krypton.grammar.eval_ast import eval_basis_columns
-from krypton.model import KryptonModel
-from krypton.pipeline import run_krypton
+from krypton.legacy_v4.model import KryptonModel
+from krypton.legacy_v4.pipeline import run_krypton
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA_REAL = ROOT / "data" / "real"
