@@ -12,9 +12,11 @@ g and g' are written with every inner node replaced by its own state, so the rig
 only hold states, numbers and time (through the lines a + b·t). Sums and products of states
 are algebra, so the output is an assignment rule. One piece = a closed system of rate rules.
 
-A concatenation is a switched system: piece j's states sit still (rate 0) until its knot and
-start from their value at the knot, and the output switches piece at each knot with the glue
-offsets that keep it continuous (`piecewise`). Nothing is compiled into one giant ODE.
+A concatenation is a switched system: piece j's states sit still (rate 0) until an event at
+its knot switches them on, starting from their value at the knot (the event makes the solver
+restart there instead of stepping blindly across the jump in the rates), and the output
+switches piece at each knot with the glue offsets that keep it continuous (`piecewise`).
+Nothing is compiled into one giant ODE.
 
 All numbers are mapped back from the box: box time tau = (time - t0) / T, value
 y = y0 + Y·(c + s·shape).
@@ -121,14 +123,19 @@ def antimony(series: Series, fit: Fit, name: str = "argon") -> str:
         f"// {len(model.pieces)} piece(s), {len(states)} state(s); fitted on {series.n} dots",
         f"model {name}()",
     ]
+    switches = sorted({st.since for st in states if st.since > series.t0})
+    gate = {k: f"on{i + 2}" for i, k in enumerate(switches)}
     for st in states:
         rate = _ant(st.rate)
-        if st.since > series.t0:
-            rate = f"piecewise({rate}, time >= {st.since!r}, 0)"
+        if st.since in gate:
+            rate = f"{gate[st.since]}*({rate})"
         lines.append(f"  {st.name}' = {rate}")
     lines.append(f"  y := {_ant(out)}")
     for st in states:
         lines.append(f"  {st.name} = {st.start!r}")
+    for k, g in gate.items():  # an event switches each later piece on: the solver restarts there
+        lines.append(f"  {g} = 0")
+        lines.append(f"  at (time >= {k!r}): {g} = 1")
     lines.append("end")
     return "\n".join(lines) + "\n"
 

@@ -34,6 +34,8 @@ from .judge import Judge, make_judge
 from .letters import Reading, read
 from .series import Series, from_arrays, load_csv
 
+PER_COST = 10  # with the suggester: its top 10 pieces of each cost per span are tried
+
 
 @dataclass
 class Result:
@@ -100,8 +102,10 @@ def run(
         ant = antimony(series, comp.answer.fit, series.name)
         try:
             gap = check(ant, series, comp.answer.fit)
-        except ImportError:
+        except ImportError:  # libRoadRunner not installed: the file is written, not checked
             gap = None
+        except RuntimeError:  # the simulator failed: reported as an infinite gap, never hidden
+            gap = float("inf")
     return Result(series, judge, reading, comp, ant, gap, time.perf_counter() - t0)
 
 
@@ -178,7 +182,7 @@ def main(argv=None) -> None:
         from .suggest.model import CHECKPOINT, load
 
         net = load() if CHECKPOINT.exists() else None
-    result = run(s, args.seconds, suggester=net)
+    result = run(s, args.seconds, suggester=net, per_cost=PER_COST if net else None)
     folder = write(result, args.out)
     print(json.dumps(result.summary(), indent=2, ensure_ascii=False))
     print(f"-> {folder}")

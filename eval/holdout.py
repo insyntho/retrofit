@@ -22,7 +22,7 @@ SECONDS = 120.0
 
 
 def run_case(case: dict, seconds: float = SECONDS, suggest: bool = True) -> dict:
-    from argon.pipeline import run
+    from argon.pipeline import PER_COST, run
     from argon.series import from_arrays
 
     t, y, k = np.array(case["t"]), np.array(case["y"]), case["hide"]
@@ -33,7 +33,7 @@ def run_case(case: dict, seconds: float = SECONDS, suggest: bool = True) -> dict
 
         net = load() if CHECKPOINT.exists() else None
     t0 = time.perf_counter()
-    r = run(seen, seconds, suggester=net)
+    r = run(seen, seconds, suggester=net, per_cost=PER_COST if net else None)
     tau = (t[k] - seen.t0) / seen.T
     argon = float(seen.value(r.curve(np.array([tau])))[0])
     spline = float(seen.value(r.judge.rail.spline(tau)))
