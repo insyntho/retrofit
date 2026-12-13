@@ -38,13 +38,19 @@ def score_candidate(
     rail_data: Rail,
     trace_data: Trace,
     *,
-    gamma: float = 0.25,
+    w_dense: float = 0.15,
+    w_ride: float = 0.02,
     eps0: float = 1e-3,
-    lam_bic: float = 1.0,
-    lam_aicc: float = 0.5,
-    lam_concat: float = 0.4,
+    lam_bic: float = 0.35,
+    lam_aicc: float = 0.15,
+    lam_concat: float = 0.15,
 ) -> JudgeScore:
-    """Compute log-scale BIC + AICc T2L ride score for a fitted AST candidate."""
+    """Compute log-scale BIC + AICc score anchored on dot_rmse + rail + T2L ride gap.
+
+    Second-derivative T2L curvature gap (e_obs) is O(10x) noisier than dot_rmse on a cubic
+    spline, so weighting e_obs^2 by w_ride=0.02 prevents it from drowning out dot_rmse^2
+    while still penalizing wrong-curvature excursions (like ln(sin) cusps vs exp(sin) peaks).
+    """
     n = len(rail_data.t_dots)
     k = fit.k_honest
     n_knots = fit.ast.concat_count()
@@ -62,11 +68,11 @@ def score_candidate(
     except Exception:
         e_obs = 10.0
 
-    # Soft between-dot excursion guard against the data rail
+    e_dot = float(fit.dot_rmse)
     e_dense = float(fit.rail_rmse)
     over_cap = k >= max(n - 1, 2)
 
-    data_term = float(np.log(e_obs**2 + gamma * (e_dense**2) + eps0**2))
+    data_term = float(np.log(e_dot**2 + w_dense * (e_dense**2) + w_ride * (e_obs**2) + eps0**2))
     bic_pen = lam_bic * k * (np.log(max(n, 2)) / max(n, 2))
     aicc_pen = lam_aicc * (k / max(n - k - 1, 0.5))
     concat_pen = lam_concat * n_knots
