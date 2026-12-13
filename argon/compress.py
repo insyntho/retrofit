@@ -280,7 +280,7 @@ def compress(
     reading: Reading,
     rank: Ranker | None = None,
     per_cost: int | None = None,
-    max_fits: int = 600,
+    max_fits: int | None = None,
     max_seconds: float = 300.0,
     seed: int = 0,
 ) -> Compression:
@@ -321,10 +321,8 @@ def compress(
     accepted: list[Assembly] = []
     assembled: set = set()
     while heap:
-        if (
-            len(out.rewrites) + len(out.assemblies) >= max_fits
-            or time.perf_counter() - start > max_seconds
-        ):
+        fits = len(out.rewrites) + len(out.assemblies)
+        if (max_fits is not None and fits >= max_fits) or time.perf_counter() - start > max_seconds:
             out.exhausted = False
             break
         bound, _, _, seg, idx = heapq.heappop(heap)
