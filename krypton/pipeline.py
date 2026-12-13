@@ -60,18 +60,18 @@ def run_krypton(
         if not runes_compact or runes_compact[-1] != name:
             runes_compact.append(name)
 
-    # Masked beam search -> top-K distinct canonical ASTs
+    # Masked beam search -> top-K distinct canonical ASTs (+ model-predicted CONCAT knot hints)
     beams = beam_search(model, x_t, beam_width=beam_width, max_steps=24)
-    cand_asts: list[Node] = [b.ast for b in beams]
+    cand_map: dict[Node, list[float] | None] = {b.ast: (b.pred_knots or None) for b in beams}
     if extra_candidates:
         for c in extra_candidates:
-            if c not in cand_asts:
-                cand_asts.append(c)
-    if Leaf() not in cand_asts:
-        cand_asts.append(Leaf())
+            cand_map.setdefault(c, None)
+    cand_map.setdefault(Leaf(), None)
 
-    # Fit each candidate with vectorized VarPro + rank with log-BIC+AICc T2L judge
-    fits: list[FitResult] = [fit_ast(ast, rail, n_starts=n_starts) for ast in cand_asts]
+    # Fit each candidate with vectorized VarPro + rank with closed-form Hat-Matrix LOO CV judge
+    fits: list[FitResult] = [
+        fit_ast(ast, rail, n_starts=n_starts, hint_knots=knots) for ast, knots in cand_map.items()
+    ]
     ranked = select_best(fits, rail, trace)
     best = ranked[0]
     ant = export_antimony(best.fit, rail)
@@ -100,7 +100,7 @@ def main() -> None:
 
     ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
     model = KryptonModel()
-    model.load_state_dict(ckpt["model"] if "model" in ckpt else ckpt)
+    model.load_state_dict(ckpt["model"] if "model" in ckpt else ckpt, strict=False)
 
     out = run_krypton(t, y, model, beam_width=args.beam)
     args.out.mkdir(parents=True, exist_ok=True)

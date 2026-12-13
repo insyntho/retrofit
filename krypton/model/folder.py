@@ -94,6 +94,9 @@ class KryptonModel(nn.Module):
             nn.Linear(2 * d_model, NUM_ACTIONS),
         )
 
+        # Learned CONCAT knot head: predicts knot k in (0, 1) straight from [c_s, fold_vec]
+        self.knot_head = nn.Linear(2 * d_model, 1)
+
     def _apply_action(
         self,
         stack: list[StackFrame],

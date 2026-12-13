@@ -41,14 +41,15 @@ def _fft_dominant_modes(t_dense: np.ndarray, y_dense: np.ndarray) -> list[tuple[
     fft_c = np.fft.rfft(yd)
     spec = np.abs(fft_c)
     freqs = np.fft.rfftfreq(n, d=1.0 / (n - 1))  # cycles per unit box
-    valid = np.where((freqs >= 0.6) & (freqs <= 12.0))[0]
+    # Keep frequencies up to rail Nyquist (no arbitrary upper cap!)
+    nyq = 0.45 * (n - 1)
+    valid = np.where((freqs >= 0.5) & (freqs <= nyq))[0]
     if len(valid) == 0:
         return [(2.0 * np.pi * 2.0, 0.0), (2.0 * np.pi * 4.0, 0.0)]
     order = valid[np.argsort(spec[valid])[::-1]]
     modes: list[tuple[float, float]] = []
     for idx in order:
         w = float(2.0 * np.pi * freqs[idx])
-        # cos(w*t + angle) = sin(w*t + angle + pi/2)
         ph = float(((np.angle(fft_c[idx]) + 0.5 * np.pi + np.pi) % (2 * np.pi)) - np.pi)
         if all(abs(w - prev_w) > 3.0 for prev_w, _ in modes):
             modes.append((w, ph))
@@ -56,8 +57,8 @@ def _fft_dominant_modes(t_dense: np.ndarray, y_dense: np.ndarray) -> list[tuple[
             break
     # Ensure 2nd harmonic of fundamental is always at index 1 (for asymmetric pulse trains!)
     if modes:
-        w0, ph0 = modes[0]
-        w2 = min(2.0 * w0, 78.0)
+        w0, _ = modes[0]
+        w2 = 2.0 * w0
         idx2 = int(np.argmin(np.abs(2.0 * np.pi * freqs - w2)))
         ph2 = float(((np.angle(fft_c[idx2]) + 0.5 * np.pi + np.pi) % (2 * np.pi)) - np.pi)
         if len(modes) < 2 or abs(modes[1][0] - w2) > 4.0:
@@ -72,9 +73,10 @@ def fit_ast(
     n_starts: int = 48,
     top_rail_refine: int = 3,
     top_dot_polish: int = 2,
+    hint_knots: list[float] | None = None,
     seed: int = 0,
 ) -> FitResult:
-    """Fit any Krypton v3 AST to exact dots using vectorized VarPro warm-start + rail->dot refinement."""
+    """Fit any Krypton AST to exact dots using vectorized VarPro warm-start + rail->dot refinement."""
     rng = np.random.default_rng(seed)
     t_dots = rail.t_dots
     y_dots = rail.y_dots
@@ -107,9 +109,10 @@ def fit_ast(
     hi = np.array([s.hi for s in specs], dtype=np.float64)
     modes = _fft_dominant_modes(t_dense, y_rail)
     freq_indices = [i for i, s in enumerate(specs) if s.role == "freq"]
+    knot_indices = [i for i, s in enumerate(specs) if s.role == "knot"]
 
     eff_starts = max(n_starts, 128) if P >= 6 else n_starts
-    # 1. Generate vectorized starts (seeding BOTH frequency AND phase from complex FFT!)
+    # 1. Generate vectorized starts (FFT freq+phase; model-predicted knots if given, else uniform (0,1))
     starts = np.empty((eff_starts, P), dtype=np.float64)
     for b in range(eff_starts):
         for j, s in enumerate(specs):
@@ -122,6 +125,10 @@ def fit_ast(
                 if fi + 1 < P and specs[fi + 1].role == "phase" and b % 2 == 0:
                     ph_j = ((base_ph + rng.uniform(-0.5, 0.5) + np.pi) % (2 * np.pi)) - np.pi
                     starts[b, fi + 1] = float(np.clip(ph_j, lo[fi + 1], hi[fi + 1]))
+        if knot_indices and hint_knots and b < eff_starts // 2:
+            for k_i, ki in enumerate(knot_indices):
+                hk = hint_knots[min(k_i, len(hint_knots) - 1)]
+                starts[b, ki] = float(np.clip(hk + rng.uniform(-0.08, 0.08), 0.01, 0.99))
 
     # 2. Vectorized batch evaluation on the 256-pt rail with closed-form SVD VarPro
     phi_batch, _ = eval_basis_columns(ast, starts, t_dense, t_dense=t_dense)  # (B, 256, M)
@@ -129,10 +136,11 @@ def fit_ast(
     rail_errs = np.sqrt(np.mean((yhat_batch - y_rail[None, :]) ** 2, axis=1))
     rail_errs = np.where(np.isfinite(rail_errs), rail_errs, 1e9)
 
-    # Pick top_rail_refine diverse starts
+    # Pick top_rail_refine diverse starts (safe finite span when hi == inf)
     order = np.argsort(rail_errs)
     chosen: list[int] = []
-    span = np.maximum(hi - lo, 1e-6)
+    raw_span = hi - lo
+    span = np.where(np.isfinite(raw_span), np.maximum(raw_span, 1e-6), 25.0)
     for idx in order:
         if len(chosen) >= top_rail_refine:
             break

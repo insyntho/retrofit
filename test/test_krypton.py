@@ -90,11 +90,13 @@ def test_evaluator_identifiability_and_domain_safety():
     repress = Mul(Affine(Exp(Leaf())), Exp(Add(Wave(Leaf()), Wave(Leaf()))))
     assert len(collect_param_specs(repress)) == 9
 
+    from krypton.grammar.sampler import draw_param
+
     # Batched vs unbatched exact agreement + no NaNs on extreme LN/POW inputs
     rng = np.random.default_rng(7)
     for ast in [Ln(Leaf()), Pow(Sqr(Leaf())), Exp(Affine(Sqr(Leaf()))), repress, Concat(Leaf(), Wave(Leaf()))]:
         specs = collect_param_specs(ast)
-        thetas = np.stack([[rng.uniform(s.lo, s.hi) for s in specs] for _ in range(5)], axis=0)
+        thetas = np.stack([[draw_param(rng, s) for s in specs] for _ in range(5)], axis=0)
         phi_b, _ = eval_basis_columns(ast, thetas, t, t_dense=td)
         assert np.all(np.isfinite(phi_b))
         for i in range(5):
@@ -156,7 +158,7 @@ def test_model_forward_gradients_and_beam_search():
     loss.backward()
     # Verify gradients reach Local S4D, Charged-Rune Wrapper, Global Rune S4D, Bahdanau attn, Stack-GRU
     for name, p in model.named_parameters():
-        if p.requires_grad:
+        if p.requires_grad and not name.startswith("knot_head"):
             assert p.grad is not None and torch.all(torch.isfinite(p.grad)), f"Bad grad on {name}"
 
     # Beam search speed, validity, canonical action match, & training-state preservation

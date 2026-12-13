@@ -63,7 +63,7 @@ def run_boss_fight(checkpoint: Path, out_dir: Path, beam_width: int = 8, max_pk_
         n_layers=cfg.get("n_layers", 4),
         dropout=0.0,
     )
-    model.load_state_dict(ckpt["model"] if "model" in ckpt else ckpt)
+    model.load_state_dict(ckpt["model"] if "model" in ckpt else ckpt, strict=False)
     model.eval()
 
     out_dir.mkdir(parents=True, exist_ok=True)

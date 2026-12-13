@@ -116,8 +116,8 @@ def draw_param(rng: np.random.Generator, spec: ParamSpec) -> float:
         mag = float(np.exp(rng.uniform(np.log(0.7), np.log(min(8.5, spec.hi)))))
         val = float(rng.choice([-1.0, 1.0]) * mag)
     elif r == "freq":
-        hi_f = min(2.0 * np.pi * 5.5, spec.hi)
-        lo_f = max(2.0 * np.pi * 0.7, spec.lo)
+        hi_f = min(2.0 * np.pi * 10.0, spec.hi)
+        lo_f = max(2.0 * np.pi * 0.6, spec.lo)
         val = float(np.exp(rng.uniform(np.log(lo_f), np.log(hi_f))))
     elif r == "phase":
         val = float(rng.uniform(-np.pi, np.pi))
@@ -137,22 +137,37 @@ def draw_param(rng: np.random.Generator, spec: ParamSpec) -> float:
     elif r == "shift":
         val = float(rng.uniform(-1.2, 1.2))
     elif r == "knot":
-        val = float(rng.uniform(0.2, 0.8))
+        val = float(rng.uniform(0.05, 0.95))
     else:
-        val = float(rng.uniform(spec.lo, spec.hi))
+        lo_s = spec.lo if np.isfinite(spec.lo) else -10.0
+        hi_s = spec.hi if np.isfinite(spec.hi) else 10.0
+        val = float(rng.uniform(lo_s, hi_s))
     return float(np.clip(val, spec.lo, spec.hi))
 
 
-def _draw_spaced_knots(rng: np.random.Generator, n_knots: int, min_gap: float = 0.16) -> np.ndarray:
-    """Draw n_knots in [0.18, 0.82] with guaranteed minimum separation >= min_gap."""
+def _draw_spaced_knots(rng: np.random.Generator, n_knots: int, min_gap: float = 0.12) -> np.ndarray:
+    """Draw n_knots across (0.05, 0.95) with minimum separation >= min_gap."""
     if n_knots == 1:
-        return np.array([rng.uniform(0.2, 0.8)], dtype=np.float64)
-    # 2 knots: sample gap and start cleanly
+        return np.array([rng.uniform(0.06, 0.94)], dtype=np.float64)
     for _ in range(50):
-        ks = np.sort(rng.uniform(0.18, 0.82, size=n_knots))
+        ks = np.sort(rng.uniform(0.06, 0.94, size=n_knots))
         if np.all(np.diff(ks) >= min_gap):
             return ks
-    return np.linspace(0.25, 0.75, n_knots)
+    return np.linspace(0.2, 0.8, n_knots)
+
+
+def _sample_dot_times(rng: np.random.Generator, n_dots: int) -> np.ndarray:
+    """Draw 50% uniform interior times and 50% front-loaded (PK-like log-spaced) times."""
+    if rng.random() < 0.5:
+        # Front-loaded (log/beta-skewed) sampling matching real PK studies (Theoph/Indometh/Remifentanil)
+        u = rng.beta(0.6, 2.2, size=n_dots - 2)
+        interior = np.sort(np.clip(u, 0.01, 0.99))
+    else:
+        interior = np.sort(rng.uniform(0.02, 0.98, size=n_dots - 2))
+    t_dots = np.concatenate([[0.0], interior, [1.0]])
+    if np.any(np.diff(t_dots) < 1e-3):
+        t_dots = np.linspace(0.0, 1.0, n_dots)
+    return t_dots
 
 
 def _is_nearly_linear(t: np.ndarray, y: np.ndarray, tol: float = 1e-2) -> bool:
@@ -189,10 +204,18 @@ def sample_curve(
 
         specs = collect_param_specs(cand)
         theta = np.array([draw_param(rng, s) for s in specs], dtype=np.float64)
-        # Ensure well-spaced knots for multi-segment CONCAT
+
+        # Harmonic (w, 2w) pairing 50% of the time on multi-WAVE trees (teaches asymmetric pulse trains!)
+        freq_idx = [i for i, s in enumerate(specs) if s.role == "freq"]
+        if len(freq_idx) >= 2 and rng.random() < 0.55:
+            w0 = float(np.exp(rng.uniform(np.log(2.0 * np.pi * 1.0), np.log(2.0 * np.pi * 5.5))))
+            theta[freq_idx[0]] = w0
+            for h_i, fi in enumerate(freq_idx[1:], start=2):
+                theta[fi] = float(h_i * w0 * rng.uniform(0.98, 1.02))
+
         knot_idx = [i for i, s in enumerate(specs) if s.role == "knot"]
         if knot_idx:
-            ks = _draw_spaced_knots(rng, len(knot_idx), min_gap=0.16)
+            ks = _draw_spaced_knots(rng, len(knot_idx), min_gap=0.12)
             for k_pos, k_val in zip(knot_idx, ks, strict=True):
                 theta[k_pos] = k_val
 
@@ -201,7 +224,6 @@ def sample_curve(
             continue
 
         M = phi.shape[1]
-        # Reject if ANY non-constant basis column collapsed (don't silently drop AST terms!)
         collapsed = False
         coefs = np.zeros(M, dtype=np.float64)
         coefs[0] = rng.uniform(-0.5, 0.5)
@@ -228,10 +250,7 @@ def sample_curve(
         y_dense_norm = (y_dense - y_min) / ptp
 
         n_dots = int(rng.integers(n_dots_range[0], n_dots_range[1] + 1))
-        interior = np.sort(rng.uniform(0.02, 0.98, size=n_dots - 2))
-        t_dots = np.concatenate([[0.0], interior, [1.0]])
-        if np.any(np.diff(t_dots) < 1e-3):
-            t_dots = np.linspace(0.0, 1.0, n_dots)
+        t_dots = _sample_dot_times(rng, n_dots)
 
         phi_dots, _ = eval_basis_columns(cand, theta, t_dots, t_dense=t_dense)
         y_dots = (phi_dots @ coefs - y_min) / ptp

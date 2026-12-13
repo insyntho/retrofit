@@ -18,6 +18,7 @@ class BeamResult:
     ast: Node
     actions: list[int]
     log_prob: float
+    pred_knots: list[float]
 
 
 @dataclass
@@ -27,6 +28,7 @@ class _BeamState:
     prev_act: int
     stack: list[StackFrame]
     actions: list[int]
+    pred_knots: list[float]
     log_prob: float
 
 
@@ -62,6 +64,7 @@ def beam_search(
                 prev_act=model.bos_id,
                 stack=[],
                 actions=[],
+                pred_knots=[],
                 log_prob=0.0,
             )
         ]
@@ -100,9 +103,14 @@ def beam_search(
                                         ast=canon,
                                         actions=ast_to_actions(canon),
                                         log_prob=new_lp,
+                                        pred_knots=sorted(st.pred_knots),
                                     )
                     else:
                         new_stack = model._apply_action(st.stack, act, c_new, zero)
+                        new_knots = list(st.pred_knots)
+                        if act == int(Action.CONCAT) and hasattr(model, "knot_head"):
+                            k_logit = model.knot_head(torch.cat([c_new, new_stack[-1].vec], dim=-1))
+                            new_knots.append(float(torch.sigmoid(k_logit).item()))
                         candidates.append(
                             _BeamState(
                                 d_s=d_vec,
@@ -110,6 +118,7 @@ def beam_search(
                                 prev_act=act,
                                 stack=new_stack,
                                 actions=new_actions,
+                                pred_knots=new_knots,
                                 log_prob=new_lp,
                             )
                         )

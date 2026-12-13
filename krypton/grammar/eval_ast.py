@@ -74,7 +74,7 @@ def collect_param_specs(root: Node) -> list[ParamSpec]:
     ) -> None:
         if isinstance(node, Leaf):
             if in_wave:
-                _add("freq", 1.5, 80.0)
+                _add("freq", 1e-2, float(np.inf))
                 _add("phase", -np.pi, np.pi)
             elif drop_const:
                 _add("rate", -12.0, 12.0)
@@ -84,7 +84,7 @@ def collect_param_specs(root: Node) -> list[ParamSpec]:
         elif isinstance(node, Affine):
             _walk(node.child, drop_const=False, in_wave=False, is_scaled=True)
             if in_wave:
-                _add("freq", 1.5, 60.0)
+                _add("freq", 1e-2, float(np.inf))
                 _add("phase", -np.pi, np.pi)
             elif drop_const:
                 _add("weight", -8.0, 8.0)
@@ -135,7 +135,7 @@ def collect_param_specs(root: Node) -> list[ParamSpec]:
     if isinstance(root, Concat):
         segs = _flatten_concat(root)
         for _ in range(len(segs) - 1):
-            _add("knot", 0.12, 0.88)
+            _add("knot", 0.0, 1.0)
         for seg in segs:
             _walk_root_segment(seg)
     else:

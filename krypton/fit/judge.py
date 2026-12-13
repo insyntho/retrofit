@@ -1,4 +1,4 @@
-"""Log-scale BIC + AICc Regularized T2L Ride Scorer (Schwarz 1978, Rissanen 1978, Hurvich & Tsai 1989)."""
+"""Closed-form Hat-Matrix Leave-One-Out CV + T2L Ride Scorer (Allen 1974 PRESS / Golub-Heath-Wahba 1979)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from krypton.fit.fitter import FitResult
+from krypton.grammar.eval_ast import eval_basis_columns
 from krypton.sense.rail import Rail, build_rail
 from krypton.sense.t2l import Trace, ride
 
@@ -15,6 +16,7 @@ from krypton.sense.t2l import Trace, ride
 class JudgeScore:
     fit: FitResult
     score: float
+    e_loo: float
     e_obs_ride: float
     e_dense_rail: float
     k_honest: int
@@ -33,29 +35,53 @@ def _trace_rms_gap(tr_ref: Trace, tr_cand: Trace) -> float:
     return float(np.sqrt(np.mean(gaps)))
 
 
+def hat_matrix_loo_rmse(fit: FitResult, rail_data: Rail) -> float:
+    """Exact closed-form Leave-One-Out RMSE over interior dots via the VarPro hat matrix H.
+
+    For linear VarPro basis Phi = U S V^T at the dots, leverage h_i = sum_{s_j > tol} U_{ij}^2,
+    and the exact LOO residual is e_i^LOO = (y_i - y_hat_i) / (1 - h_i).
+    Automatically penalizes overfitting on sparse dots without magic AICc/concat constants.
+    """
+    t_dots = rail_data.t_dots
+    y_dots = rail_data.y_dots
+    n = len(t_dots)
+    if n <= 3:
+        return float(fit.dot_rmse)
+
+    phi, _ = eval_basis_columns(fit.ast, fit.theta, t_dots, t_dense=fit.t_dense)
+    if not np.all(np.isfinite(phi)):
+        return 10.0
+
+    u, s, _ = np.linalg.svd(phi, full_matrices=False)
+    cutoff = 1e-8 * max(float(s[0]), 1.0) if len(s) else 1e-8
+    keep = s > cutoff
+    h_diag = np.sum(u[:, keep] ** 2, axis=1) if np.any(keep) else np.zeros(n)
+
+    # Interior dots (1 .. n-2) match the hidden-dot generalization objective cleanly
+    res = y_dots - fit.y_dots_hat
+    denom = np.maximum(1.0 - h_diag[1:-1], 0.05)
+    loo_res = res[1:-1] / denom
+    # Combine nonlinear dof leverage gently (GCV factor n / max(n - k, 1))
+    k_nl = len(fit.theta)
+    gcv_mult = n / max(n - k_nl, 1.0)
+    return float(gcv_mult * np.sqrt(np.mean(loo_res**2)))
+
+
 def score_candidate(
     fit: FitResult,
     rail_data: Rail,
     trace_data: Trace,
     *,
-    w_dense: float = 0.15,
+    w_dense: float = 0.25,
     w_ride: float = 0.02,
     eps0: float = 1e-3,
-    lam_bic: float = 0.35,
-    lam_aicc: float = 0.15,
-    lam_concat: float = 0.15,
+    lam_bic: float = 0.15,
 ) -> JudgeScore:
-    """Compute log-scale BIC + AICc score anchored on dot_rmse + rail + T2L ride gap.
-
-    Second-derivative T2L curvature gap (e_obs) is O(10x) noisier than dot_rmse on a cubic
-    spline, so weighting e_obs^2 by w_ride=0.02 prevents it from drowning out dot_rmse^2
-    while still penalizing wrong-curvature excursions (like ln(sin) cusps vs exp(sin) peaks).
-    """
+    """Score a fitted AST candidate using closed-form Hat-Matrix LOO CV + rail/T2L ride check."""
     n = len(rail_data.t_dots)
     k = fit.k_honest
     n_knots = fit.ast.concat_count()
 
-    # Observation-model T2L ride gap: build rail through candidate's dot predictions, ride it
     try:
         rail_obs = build_rail(
             rail_data.t_dots,
@@ -68,21 +94,20 @@ def score_candidate(
     except Exception:
         e_obs = 10.0
 
-    e_dot = float(fit.dot_rmse)
+    e_loo = hat_matrix_loo_rmse(fit, rail_data)
     e_dense = float(fit.rail_rmse)
     over_cap = k >= max(n - 1, 2)
 
-    data_term = float(np.log(e_dot**2 + w_dense * (e_dense**2) + w_ride * (e_obs**2) + eps0**2))
+    data_term = float(np.log(e_loo**2 + w_dense * (e_dense**2) + w_ride * (e_obs**2) + eps0**2))
     bic_pen = lam_bic * k * (np.log(max(n, 2)) / max(n, 2))
-    aicc_pen = lam_aicc * (k / max(n - k - 1, 0.5))
-    concat_pen = lam_concat * n_knots
     cap_pen = 5.0 if over_cap else 0.0
     sat_pen = 3.0 if fit.saturated else 0.0
 
-    total = data_term + bic_pen + aicc_pen + concat_pen + cap_pen + sat_pen
+    total = data_term + bic_pen + cap_pen + sat_pen
     return JudgeScore(
         fit=fit,
         score=float(total),
+        e_loo=e_loo,
         e_obs_ride=e_obs,
         e_dense_rail=e_dense,
         k_honest=k,
