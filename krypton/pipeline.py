@@ -11,14 +11,25 @@ import numpy as np
 import torch
 
 from krypton.export.antimony import export_antimony
-from krypton.fit.fitter import FitResult, fit_ast
-from krypton.fit.judge import JudgeScore, select_best
-from krypton.grammar.ast import Leaf, Node
+from krypton.fit.fitter import FitResult, fit_ast, fit_ast_dots
+from krypton.fit.judge import JudgeScore, select_best, select_best_loo
+from krypton.fit.periodic import fit_periodic_candidates
+from krypton.grammar.ast import Binary, Leaf, Node, Unary, Wave
 from krypton.model.beam import beam_search
 from krypton.model.folder import KryptonModel
 from krypton.sense.rail import Rail
 from krypton.sense.t2l import Trace, dots_to_tensor
 from krypton.sense.word import CHARGED_RUNE_NAMES, diagnostic_word
+
+
+def _has_wave(n: Node) -> bool:
+    if isinstance(n, Wave):
+        return True
+    if isinstance(n, Unary):
+        return _has_wave(n.child)
+    if isinstance(n, Binary):
+        return _has_wave(n.left) or _has_wave(n.right)
+    return False
 
 
 @dataclass
@@ -40,6 +51,7 @@ def run_krypton(
     beam_width: int = 8,
     n_starts: int = 48,
     extra_candidates: list[Node] | None = None,
+    stage2: str = "v4",
 ) -> PipelineOutput:
     """Run full Stage I + Stage II + Antimony export on exact dots (t, y)."""
     x_np, rail, trace = dots_to_tensor(t, y, n=256)
@@ -69,12 +81,23 @@ def run_krypton(
     cand_map.setdefault(Leaf(), None)
 
     # Fit each candidate with vectorized VarPro + rank with closed-form Hat-Matrix LOO CV judge
-    fits: list[FitResult] = [
-        fit_ast(ast, rail, n_starts=n_starts, hint_knots=knots) for ast, knots in cand_map.items()
-    ]
-    ranked = select_best(fits, rail, trace)
+    if stage2 == "v4":
+        fits: list[FitResult] = [
+            fit_ast(ast, rail, n_starts=n_starts, hint_knots=knots) for ast, knots in cand_map.items()
+        ]
+        ranked = select_best(fits, rail, trace)
+    else:  # "dots": dots-only Stage II + weight-free leave-one-out-refit judge
+        fits = [fit_ast_dots(ast, rail, hint_knots=knots) for ast, knots in cand_map.items()]
+        # The net proposed a wave -> also offer the repeat operator (its K>=1 generalization) to the judge.
+        if any(_has_wave(a) for a in cand_map):
+            fits += fit_periodic_candidates(rail)
+        ranked = select_best_loo(fits, rail, trace)
     best = ranked[0]
-    ant = export_antimony(best.fit, rail)
+    try:
+        ant = export_antimony(best.fit, rail)
+    except Exception as e:  # rep_K has no Antimony exporter yet
+        ant = f"// no Antimony export for {best.fit.ast.pretty()}: {e}"
+
 
     return PipelineOutput(
         best=best,
