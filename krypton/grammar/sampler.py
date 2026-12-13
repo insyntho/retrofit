@@ -1,4 +1,7 @@
-"""Live recursive grammar sampler with stratified curriculum & degeneracy filtering."""
+"""500K-ready stratified live grammar sampler: 13 density geometries x 5 rune/tree tiers.
+
+No magic frequency caps (Nyquist-scaled to dot count n) and no hardcoded harmonic ratios.
+"""
 
 from __future__ import annotations
 
@@ -34,54 +37,87 @@ class SampledCurve:
     y_dense: np.ndarray
     theta: np.ndarray
     coefs: np.ndarray
+    regime: str = ""
 
 
+# All 13 dot-sampling density geometries (single, transitions, clusters, gaps)
+SAMPLING_REGIMES: tuple[str, ...] = (
+    "sparse",
+    "uniform",
+    "dense",
+    "dense_to_sparse",
+    "sparse_to_dense",
+    "uniform_to_dense",
+    "dense_to_uniform",
+    "sparse_to_uniform",
+    "uniform_to_sparse",
+    "cluster_in_sparse",
+    "cluster_in_uniform",
+    "gap_in_dense",
+    "ends_dense_mid_sparse",
+)
+
+# Tier 1-4 stratified archetypes (covering all single runes, 2-rune pairs, 3-4 rune motifs,
+# periodic/modulated/multi-tone/chirp waves, and multi-regime switches)
 CURRICULUM_ARCHETYPES: list[Node] = [
-    Leaf(),  # line
-    Exp(Leaf()),  # exp
-    Ln(Leaf()),  # log
-    Pow(Leaf()),  # power
-    Sqr(Leaf()),  # parabola
-    Wave(Leaf()),  # wave
-    Pow(Affine(Exp(Leaf()))),  # logistic
-    Pow(Affine(Pow(Leaf()))),  # hill
-    Ln(Affine(Exp(Leaf()))),  # softplus
-    Exp(Affine(Sqr(Leaf()))),  # gaussian bump
-    Pow(Sqr(Leaf())),  # lorentzian peak
-    Add(Exp(Leaf()), Exp(Leaf())),  # biexponential
+    # Tier 1: Single-rune primitives
+    Leaf(),
+    Exp(Leaf()),
+    Ln(Leaf()),
+    Pow(Leaf()),
+    Sqr(Leaf()),
+    # Tier 2: 2-rune inflections, extrema, corners, and ε-transitions
+    Pow(Affine(Exp(Leaf()))),  # logistic (AB / CD)
+    Pow(Affine(Pow(Leaf()))),  # hill (AB / CD)
+    Ln(Affine(Exp(Leaf()))),  # softplus (εA / εB)
+    Exp(Affine(Sqr(Leaf()))),  # gaussian bump (BC / DA)
+    Pow(Sqr(Leaf())),  # lorentzian peak (BC / DA)
+    Ln(Sqr(Leaf())),  # symmetric trough
+    Concat(Leaf(), Leaf()),  # hinge / corner (ε⧺ε)
+    Concat(Leaf(), Exp(Leaf())),  # εA / εD
+    Concat(Exp(Leaf()), Leaf()),  # Aε / Dε
+    Concat(Exp(Leaf()), Exp(Leaf())),  # AC / AD / sharp infusion-washout
+    # Tier 3: 3-rune & 4-rune motifs
+    Add(Exp(Leaf()), Exp(Leaf())),  # biexponential (BCD / DAB)
     Add(Leaf(), Exp(Leaf())),  # exp + line
-    Add(Leaf(), Wave(Leaf())),  # line + wave
-    Add(Exp(Leaf()), Wave(Leaf())),  # exp + wave
-    Add(Wave(Leaf()), Wave(Leaf())),  # wave + wave
+    Mul(Pow(Leaf()), Exp(Leaf())),  # gamma / power*exp (BCD)
+    Wave(Leaf()),  # steady cycle (ABCD)^r
+    Exp(Affine(Wave(Leaf()))),  # floor-hugging peaked pulse train
+    Ln(Wave(Leaf())),  # cusped trough wave
+    # Tier 4: Multi-mode, modulated, drifting, multi-tone, & chirped waves
+    Add(Leaf(), Wave(Leaf())),  # tilted/drifting wave
+    Add(Exp(Leaf()), Wave(Leaf())),  # transient + wave
+    Add(Wave(Leaf()), Wave(Leaf())),  # two-tone wave (independent w1, w2!)
     Mul(Exp(Leaf()), Wave(Leaf())),  # damped / growing wave
-    Mul(Pow(Leaf()), Exp(Leaf())),  # gamma / power*exp
-    Exp(Affine(Wave(Leaf()))),  # symmetric pulse train
     Exp(Add(Wave(Leaf()), Wave(Leaf()))),  # asymmetric pulse train
-    Mul(Affine(Exp(Leaf())), Exp(Affine(Wave(Leaf())))),  # growing symmetric pulse
-    Mul(Affine(Exp(Leaf())), Exp(Add(Wave(Leaf()), Wave(Leaf())))),  # asymmetric repressilator!
-    Concat(Leaf(), Leaf()),  # hinge / corner
-    Concat(Leaf(), Exp(Leaf())),  # line then exp
-    Concat(Leaf(), Wave(Leaf())),  # line then wave
-    Concat(Exp(Leaf()), Exp(Leaf())),  # exp then exp
+    Mul(Affine(Exp(Leaf())), Exp(Affine(Wave(Leaf())))),  # growing/decaying pulse
+    Mul(Affine(Exp(Leaf())), Exp(Add(Wave(Leaf()), Wave(Leaf())))),  # growing asymmetric pulse
+    Wave(Exp(Leaf())),  # exponential chirp
+    Wave(Ln(Leaf())),  # log-time chirp
+    Concat(Leaf(), Wave(Leaf())),  # regime switch to wave
+    Concat(Exp(Leaf()), Wave(Leaf())),  # transient switch to wave
 ]
 
 
-def sample_random_ast(rng: np.random.Generator, max_depth: int = 4, allow_concat: bool = True) -> Node:
-    """Sample a random valid canonical AST directly from the 11-action grammar."""
-    if allow_concat and rng.random() < 0.14:
-        n_segs = 2 if rng.random() < 0.85 else 3
-        segs = [sample_random_ast(rng, max_depth=min(max_depth, 3), allow_concat=False) for _ in range(n_segs)]
+def sample_random_ast(rng: np.random.Generator, max_depth: int = 6, allow_concat: bool = True) -> Node:
+    """Sample a random valid canonical AST directly from the 11-action grammar (depths 1..max_depth)."""
+    if allow_concat and rng.random() < 0.16:
+        n_segs = 2 if rng.random() < 0.80 else 3
+        segs = [
+            sample_random_ast(rng, max_depth=min(max_depth, 3), allow_concat=False)
+            for _ in range(n_segs)
+        ]
         node: Node = segs[-1]
         for s in reversed(segs[:-1]):
             node = Concat(s, node)
         return canonicalize(node)
 
     def _build(depth_left: int) -> Node:
-        if depth_left <= 1 or rng.random() < 0.22:
+        if depth_left <= 1 or rng.random() < 0.25:
             return Leaf()
         roll = rng.random()
-        if roll < 0.62:
-            chart = rng.choice(["EXP", "LN", "POW", "SQR", "WAVE"], p=[0.28, 0.14, 0.18, 0.12, 0.28])
+        if roll < 0.60:
+            chart = rng.choice(["EXP", "LN", "POW", "SQR", "WAVE"], p=[0.26, 0.14, 0.18, 0.14, 0.28])
             child = _build(depth_left - 1)
             if not isinstance(child, (Leaf, Add, Affine)) and rng.random() < 0.45:
                 child = Affine(child)
@@ -97,27 +133,107 @@ def sample_random_ast(rng: np.random.Generator, max_depth: int = 4, allow_concat
         op = "ADD" if rng.random() < 0.58 else "MUL"
         left = _build(depth_left - 1)
         right = _build(depth_left - 1)
-        if op == "ADD":
-            return Add(left, right)
-        return Mul(left, right)
+        return Add(left, right) if op == "ADD" else Mul(left, right)
 
     for _ in range(30):
         raw = _build(max_depth)
         canon = canonicalize(raw)
-        if not has_subsumed_pattern(canon) and canon.size() <= 14:
+        if not has_subsumed_pattern(canon) and canon.size() <= 18:
             return canon
     return Leaf()
 
 
-def draw_param(rng: np.random.Generator, spec: ParamSpec) -> float:
+def sample_dot_times(rng: np.random.Generator, regime: str | None = None) -> tuple[np.ndarray, str]:
+    """Sample exact sorted dot times in [0, 1] across all 13 density geometries."""
+    if regime is None:
+        regime = SAMPLING_REGIMES[int(rng.integers(len(SAMPLING_REGIMES)))]
+
+    def _clean(pts: np.ndarray, fallback_n: int) -> np.ndarray:
+        interior = np.sort(np.clip(pts, 0.005, 0.995))
+        t_all = np.concatenate([[0.0], interior, [1.0]])
+        # Deduplicate points closer than 1e-3
+        keep = [t_all[0]]
+        for v in t_all[1:]:
+            if v - keep[-1] >= 1e-3:
+                keep.append(v)
+        if keep[-1] < 1.0 - 1e-4:
+            keep.append(1.0)
+        if len(keep) < 5:
+            return np.linspace(0.0, 1.0, max(fallback_n, 5))
+        return np.asarray(keep, dtype=np.float64)
+
+    if regime == "sparse":
+        n = int(rng.integers(5, 11))
+        return _clean(rng.uniform(0.02, 0.98, size=n - 2), n), regime
+    if regime == "uniform":
+        n = int(rng.integers(12, 31))
+        grid = np.linspace(0.0, 1.0, n)[1:-1]
+        jitter = rng.uniform(-0.3, 0.3, size=n - 2) / n
+        return _clean(grid + jitter, n), regime
+    if regime == "dense":
+        n = int(rng.integers(30, 61))
+        return _clean(rng.uniform(0.01, 0.99, size=n - 2), n), regime
+    if regime == "dense_to_sparse":
+        n = int(rng.integers(10, 46))
+        return _clean(rng.beta(0.5, 2.5, size=n - 2), n), regime
+    if regime == "sparse_to_dense":
+        n = int(rng.integers(10, 46))
+        return _clean(rng.beta(2.5, 0.5, size=n - 2), n), regime
+    if regime == "uniform_to_dense":
+        split = float(rng.uniform(0.35, 0.65))
+        n1, n2 = int(rng.integers(4, 12)), int(rng.integers(14, 32))
+        pts = np.concatenate([rng.uniform(0.01, split, n1), rng.uniform(split, 0.99, n2)])
+        return _clean(pts, n1 + n2 + 2), regime
+    if regime == "dense_to_uniform":
+        split = float(rng.uniform(0.35, 0.65))
+        n1, n2 = int(rng.integers(14, 32)), int(rng.integers(4, 12))
+        pts = np.concatenate([rng.uniform(0.01, split, n1), rng.uniform(split, 0.99, n2)])
+        return _clean(pts, n1 + n2 + 2), regime
+    if regime == "sparse_to_uniform":
+        split = float(rng.uniform(0.3, 0.6))
+        n1, n2 = int(rng.integers(1, 4)), int(rng.integers(10, 24))
+        pts = np.concatenate([rng.uniform(0.01, split, n1), rng.uniform(split, 0.99, n2)])
+        return _clean(pts, n1 + n2 + 2), regime
+    if regime == "uniform_to_sparse":
+        split = float(rng.uniform(0.4, 0.7))
+        n1, n2 = int(rng.integers(10, 24)), int(rng.integers(1, 4))
+        pts = np.concatenate([rng.uniform(0.01, split, n1), rng.uniform(split, 0.99, n2)])
+        return _clean(pts, n1 + n2 + 2), regime
+    if regime == "cluster_in_sparse":
+        n_cl = int(rng.integers(1, 4))
+        centers = rng.uniform(0.12, 0.88, size=n_cl)
+        parts = [rng.uniform(0.02, 0.98, size=int(rng.integers(2, 6)))]
+        for c in centers:
+            parts.append(rng.normal(c, rng.uniform(0.015, 0.04), size=int(rng.integers(4, 10))))
+        return _clean(np.concatenate(parts), 16), regime
+    if regime == "cluster_in_uniform":
+        n_cl = int(rng.integers(1, 3))
+        centers = rng.uniform(0.12, 0.88, size=n_cl)
+        parts = [rng.uniform(0.02, 0.98, size=int(rng.integers(10, 20)))]
+        for c in centers:
+            parts.append(rng.normal(c, rng.uniform(0.015, 0.04), size=int(rng.integers(5, 12))))
+        return _clean(np.concatenate(parts), 24), regime
+    if regime == "gap_in_dense":
+        gap_c = float(rng.uniform(0.25, 0.75))
+        gap_w = float(rng.uniform(0.15, 0.35))
+        n = int(rng.integers(25, 50))
+        pts = rng.uniform(0.01, 0.99, size=n)
+        pts = pts[np.abs(pts - gap_c) > 0.5 * gap_w]
+        return _clean(pts, 18), regime
+    # ends_dense_mid_sparse
+    n = int(rng.integers(12, 42))
+    return _clean(rng.beta(0.45, 0.45, size=n - 2), n), regime
+
+
+def draw_param(rng: np.random.Generator, spec: ParamSpec, *, max_cycles: float = 10.0) -> float:
     """Draw a well-conditioned parameter value strictly within [spec.lo, spec.hi]."""
     r = spec.role
     if r == "rate":
-        mag = float(np.exp(rng.uniform(np.log(0.7), np.log(min(8.5, spec.hi)))))
+        mag = float(np.exp(rng.uniform(np.log(0.7), np.log(min(9.0, spec.hi)))))
         val = float(rng.choice([-1.0, 1.0]) * mag)
     elif r == "freq":
-        hi_f = min(2.0 * np.pi * 10.0, spec.hi)
-        lo_f = max(2.0 * np.pi * 0.6, spec.lo)
+        hi_f = min(2.0 * np.pi * max(max_cycles, 1.5), spec.hi)
+        lo_f = max(2.0 * np.pi * 0.5, spec.lo)
         val = float(np.exp(rng.uniform(np.log(lo_f), np.log(hi_f))))
     elif r == "phase":
         val = float(rng.uniform(-np.pi, np.pi))
@@ -146,7 +262,6 @@ def draw_param(rng: np.random.Generator, spec: ParamSpec) -> float:
 
 
 def _draw_spaced_knots(rng: np.random.Generator, n_knots: int, min_gap: float = 0.12) -> np.ndarray:
-    """Draw n_knots across (0.05, 0.95) with minimum separation >= min_gap."""
     if n_knots == 1:
         return np.array([rng.uniform(0.06, 0.94)], dtype=np.float64)
     for _ in range(50):
@@ -154,20 +269,6 @@ def _draw_spaced_knots(rng: np.random.Generator, n_knots: int, min_gap: float = 
         if np.all(np.diff(ks) >= min_gap):
             return ks
     return np.linspace(0.2, 0.8, n_knots)
-
-
-def _sample_dot_times(rng: np.random.Generator, n_dots: int) -> np.ndarray:
-    """Draw 50% uniform interior times and 50% front-loaded (PK-like log-spaced) times."""
-    if rng.random() < 0.5:
-        # Front-loaded (log/beta-skewed) sampling matching real PK studies (Theoph/Indometh/Remifentanil)
-        u = rng.beta(0.6, 2.2, size=n_dots - 2)
-        interior = np.sort(np.clip(u, 0.01, 0.99))
-    else:
-        interior = np.sort(rng.uniform(0.02, 0.98, size=n_dots - 2))
-    t_dots = np.concatenate([[0.0], interior, [1.0]])
-    if np.any(np.diff(t_dots) < 1e-3):
-        t_dots = np.linspace(0.0, 1.0, n_dots)
-    return t_dots
 
 
 def _is_nearly_linear(t: np.ndarray, y: np.ndarray, tol: float = 1e-2) -> bool:
@@ -185,15 +286,19 @@ def sample_curve(
     rng: np.random.Generator,
     *,
     ast: Node | None = None,
-    archetype_prob: float = 0.45,
-    max_depth: int = 4,
-    n_dots_range: tuple[int, int] = (8, 40),
+    archetype_prob: float = 0.50,
+    max_depth: int = 6,
+    regime: str | None = None,
     n_dense: int = 256,
 ) -> SampledCurve:
-    """Sample a non-degenerate synthetic curve with exact dots and canonical action sequence."""
+    """Sample a non-degenerate synthetic curve across all 13 density geometries & 5 tiers."""
     t_dense = np.linspace(0.0, 1.0, n_dense)
 
     for _ in range(120):
+        t_dots, chosen_regime = sample_dot_times(rng, regime=regime)
+        # Nyquist-scaled physical cycle limit from the actual dot count n (zero magic cap!)
+        nyq_cycles = max(1.5, min(0.4 * (len(t_dots) - 1), 16.0))
+
         if ast is None:
             if rng.random() < archetype_prob:
                 cand = canonicalize(CURRICULUM_ARCHETYPES[int(rng.integers(len(CURRICULUM_ARCHETYPES)))])
@@ -203,15 +308,7 @@ def sample_curve(
             cand = canonicalize(ast)
 
         specs = collect_param_specs(cand)
-        theta = np.array([draw_param(rng, s) for s in specs], dtype=np.float64)
-
-        # Harmonic (w, 2w) pairing 50% of the time on multi-WAVE trees (teaches asymmetric pulse trains!)
-        freq_idx = [i for i, s in enumerate(specs) if s.role == "freq"]
-        if len(freq_idx) >= 2 and rng.random() < 0.55:
-            w0 = float(np.exp(rng.uniform(np.log(2.0 * np.pi * 1.0), np.log(2.0 * np.pi * 5.5))))
-            theta[freq_idx[0]] = w0
-            for h_i, fi in enumerate(freq_idx[1:], start=2):
-                theta[fi] = float(h_i * w0 * rng.uniform(0.98, 1.02))
+        theta = np.array([draw_param(rng, s, max_cycles=nyq_cycles) for s in specs], dtype=np.float64)
 
         knot_idx = [i for i, s in enumerate(specs) if s.role == "knot"]
         if knot_idx:
@@ -249,9 +346,6 @@ def sample_curve(
         y_min = float(y_dense.min())
         y_dense_norm = (y_dense - y_min) / ptp
 
-        n_dots = int(rng.integers(n_dots_range[0], n_dots_range[1] + 1))
-        t_dots = _sample_dot_times(rng, n_dots)
-
         phi_dots, _ = eval_basis_columns(cand, theta, t_dots, t_dense=t_dense)
         y_dots = (phi_dots @ coefs - y_min) / ptp
         if not np.all(np.isfinite(y_dots)):
@@ -266,6 +360,7 @@ def sample_curve(
             y_dense=y_dense_norm,
             theta=theta,
             coefs=coefs,
+            regime=chosen_regime,
         )
 
     t_dots = np.linspace(0.0, 1.0, 12)
@@ -278,4 +373,5 @@ def sample_curve(
         y_dense=t_dense.copy(),
         theta=np.zeros(0),
         coefs=np.array([0.0, 1.0]),
+        regime="uniform",
     )

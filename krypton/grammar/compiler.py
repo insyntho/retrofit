@@ -111,7 +111,7 @@ def valid_action_mask(
     stack: list[Node],
     *,
     step: int = 0,
-    max_steps: int = 24,
+    max_steps: int = 32,
     max_concats: int = 2,
 ) -> np.ndarray:
     """Return boolean mask of shape (NUM_ACTIONS,) enforcing canonical v3 grammar & subsumption rules."""

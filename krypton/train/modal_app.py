@@ -20,10 +20,10 @@ if modal.is_local():
         ignore=["**/__pycache__"],
     )
 
-app = modal.App("retrofit-krypton-v3")
-vol = modal.Volume.from_name("retrofit-krypton-v3-data", create_if_missing=True)
+app = modal.App("retrofit-krypton-v4")
+vol = modal.Volume.from_name("retrofit-krypton-v4-data", create_if_missing=True)
 CHUNK = 2000
-MAX_ACT_LEN = 24
+MAX_ACT_LEN = 32
 
 
 def _setup_path() -> None:
@@ -41,7 +41,7 @@ def gen_shard(seed: int, n_samples: int = CHUNK) -> str:
     from krypton.grammar.sampler import sample_curve
     from krypton.sense import charged_rune_labels, dots_to_tensor
 
-    path = f"/data/krypton_v3_shard_{seed:05d}.npz"
+    path = f"/data/krypton_v4_shard_{seed:05d}.npz"
     if pathlib.Path(path).exists():
         return path
 
@@ -52,7 +52,7 @@ def gen_shard(seed: int, n_samples: int = CHUNK) -> str:
     A_len = np.empty((n_samples,), dtype=np.uint8)
 
     for i in range(n_samples):
-        c = sample_curve(rng, archetype_prob=0.45, max_depth=4, n_dots_range=(8, 40), n_dense=256)
+        c = sample_curve(rng, archetype_prob=0.50, max_depth=6, n_dense=256)
         x_np, _, tr = dots_to_tensor(c.t_dots, c.y_dots, n=256)
         r_np = charged_rune_labels(tr)
         acts = c.actions[:MAX_ACT_LEN]

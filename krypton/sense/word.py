@@ -1,4 +1,4 @@
-"""Charged-rune definitions (20 classes: {ε, A, B, C, D} x {+, -, +1/2, -1/2}) and diagnostics."""
+"""Charged-rune definitions (21 explicit classes: ε^0 + {ε, A, B, C, D} x {+, -, +1/2, -1/2})."""
 
 from __future__ import annotations
 
@@ -11,24 +11,24 @@ MIN_TURN = np.pi / 8
 
 BASE_RUNES = ("ε", "A", "B", "C", "D")
 CHARGES = ("+", "-", "+1/2", "-1/2")
-CHARGED_RUNE_NAMES: tuple[str, ...] = tuple(
+CHARGED_RUNE_NAMES: tuple[str, ...] = ("ε^0",) + tuple(
     f"{r}^{c}" for r in BASE_RUNES for c in CHARGES
 )
-NUM_CHARGED_RUNES = len(CHARGED_RUNE_NAMES)  # 5 x 4 = 20
+NUM_CHARGED_RUNES = len(CHARGED_RUNE_NAMES)  # 1 (ε^0) + 5 x 4 = 21
 
 
 def _rune_id(base_idx: int, charge_idx: int) -> int:
-    return base_idx * 4 + charge_idx
+    return 1 + base_idx * 4 + charge_idx
 
 
 def charged_rune_labels(tr: Trace) -> np.ndarray:
-    """Compute per-frame (N,) charged-rune labels in 0..19 on the T2L moment signal.
+    """Compute per-frame (N,) charged-rune labels in 0..20 on the T2L moment signal.
 
-    Used strictly as auxiliary supervision for Stage 1A (Local Raw S4D) so the encoder
-    learns to emit soft, threshold-free charged runes with their inner payload:
-      - 5 base runes: ε (flat/linear at any angle), A (+,+), B (+,-), C (-,-), D (-,+)
-      - 4 charges per contiguous run:
-          '+'    : entire run >= 0 (including exact 0 baseline)
+    Used as auxiliary supervision for Stage 1A (Local Raw S4D) so the encoder learns
+    threshold-free charged runes with their inner payload:
+      - 0: ε^0 (dead-on the 0 baseline / quiet flat stretch)
+      - 1..20: {ε, A, B, C, D} x {+, -, +1/2, -1/2}:
+          '+'    : entire run > 0
           '-'    : entire run < 0
           '+1/2' : crosses 0 with HEAD (start) in +
           '-1/2' : crosses 0 with HEAD (start) in -
@@ -38,21 +38,23 @@ def charged_rune_labels(tr: Trace) -> np.ndarray:
     scale = max(float(np.abs(m).max()), 1e-2)
     mn = m / scale
     if float(np.abs(mn).max()) < 0.03:
-        # Flat/straight line -> ε^+ (base_idx=0, charge_idx=0)
+        # Entire signal sits dead-on 0 baseline -> ε^0
         return np.zeros(n, dtype=np.int64)
 
-    # Light 3-point smoothing for clean trend derivatives
     kernel = np.array([0.25, 0.5, 0.25])
     ms = np.convolve(np.pad(mn, 1, mode="edge"), kernel, mode="valid")
     d1 = np.gradient(ms)
     d2 = np.gradient(d1)
+    d1_eps = 0.02 * max(float(np.abs(d1).max()), 1e-6)
     d2_eps = 0.03 * max(float(np.abs(d2).max()), 1e-6)
 
-    # Per-frame base rune: 0 = ε (straight at any angle: |m''| tiny), 1..4 = A/B/C/D
+    # -1 = ε^0 (dead-on zero baseline), 0 = ε (straight at any angle), 1..4 = A/B/C/D
     base = np.zeros(n, dtype=np.int64)
     for i in range(n):
-        if abs(d2[i]) < d2_eps:
-            base[i] = 0  # ε: flat/linear at any slope!
+        if abs(ms[i]) < 0.02 and abs(d1[i]) < d1_eps:
+            base[i] = -1  # ε^0
+        elif abs(d2[i]) < d2_eps:
+            base[i] = 0  # ε (linear/flat at non-zero height or slope)
         elif d1[i] >= 0 and d2[i] >= 0:
             base[i] = 1  # A: (+, +)
         elif d1[i] >= 0 and d2[i] < 0:
@@ -69,18 +71,24 @@ def charged_rune_labels(tr: Trace) -> np.ndarray:
         j = i + 1
         while j < n and int(base[j]) == b:
             j += 1
-        seg = mn[i:j]
-        has_pos = bool(np.any(seg > 1e-3))
-        has_neg = bool(np.any(seg < -1e-3))
-        if has_pos and has_neg:
-            # Crossing run: charge depends on whether HEAD (start) is in + or -
-            head_pos = bool(seg[0] >= 0.0)
-            charge_idx = 2 if head_pos else 3  # +1/2 or -1/2
-        elif has_neg:
-            charge_idx = 1  # -
+        if b == -1:
+            labels[i:j] = 0  # ε^0
         else:
-            charge_idx = 0  # + (includes exact 0 baseline)
-        labels[i:j] = _rune_id(b, charge_idx)
+            seg = mn[i:j]
+            has_pos = bool(np.any(seg > 1e-3))
+            has_neg = bool(np.any(seg < -1e-3))
+            if has_pos and has_neg:
+                head_pos = bool(seg[0] >= 0.0)
+                charge_idx = 2 if head_pos else 3  # +1/2 or -1/2
+            elif has_pos:
+                charge_idx = 0  # +
+            elif has_neg:
+                charge_idx = 1  # -
+            else:
+                labels[i:j] = 0  # ε^0
+                i = j
+                continue
+            labels[i:j] = _rune_id(b, charge_idx)
         i = j
     return labels
 
