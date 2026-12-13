@@ -120,6 +120,9 @@ def library() -> tuple[Piece, ...]:
     return tuple(Piece(parse(r["key"]), r["cost"]) for r in rows)
 
 
-def matching(word: str, max_cost: int) -> list[Piece]:
-    """Pieces whose language can spell `word`, cheapest first."""
-    return [p for p in library() if p.cost <= max_cost and piece_language(p.tree).accepts(word)]
+@lru_cache(maxsize=4096)
+def matching(word: str, max_cost: int) -> tuple[Piece, ...]:
+    """Pieces whose language can spell `word`, cheapest first (cached: spans share words)."""
+    return tuple(
+        p for p in library() if p.cost <= max_cost and piece_language(p.tree).accepts(word)
+    )

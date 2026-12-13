@@ -195,20 +195,28 @@ class SpanMenu:
         log: list[Rewrite],
     ):
         self.span, self.judge, self.seed, self.log = span, judge, seed, log
-        menu = matching(span.word, min(cap, span.dots - 1))
-        if rank is not None:
-            menu = sorted(menu, key=lambda p: (p.cost, -rank(span, p)))
-        if per_cost is not None:
+        self.rank, self.per_cost = rank, per_cost
+        self.menu = matching(span.word, min(cap, span.dots - 1))
+        self.ranked = False
+        self.cursor = 0
+        self.ok: list[Rewrite] = []
+
+    def _order(self) -> None:
+        """Rank and cap the menu, once, just before its first rewrite. Spans that are never
+        rewritten never pay for the suggester (a long series has thousands of spans). Until
+        then the unranked menu gives the bound: same cheapest cost, a superset of pieces."""
+        menu = self.menu
+        if self.rank is not None:
+            menu = sorted(menu, key=lambda p: (p.cost, -self.rank(self.span, p)))
+        if self.per_cost is not None:
             seen: Counter = Counter()
             kept = []
             for p in menu:
                 seen[p.cost] += 1
-                if seen[p.cost] <= per_cost:
+                if seen[p.cost] <= self.per_cost:
                     kept.append(p)
             menu = kept
-        self.menu = menu
-        self.cursor = 0
-        self.ok: list[Rewrite] = []
+        self.menu, self.ranked = menu, True
 
     def bound(self, k: int) -> int:
         if k < len(self.ok):
@@ -222,6 +230,10 @@ class SpanMenu:
 
     def step(self) -> None:
         """Rewrite the span with the next piece of the menu."""
+        if not self.ranked:
+            self._order()
+            if self.cursor >= len(self.menu):
+                return
         piece = self.menu[self.cursor]
         self.cursor += 1
         s, j = self.span, self.judge
@@ -312,11 +324,14 @@ def compress(
             counter += 1
             heapq.heappush(heap, (bound, len(seg), counter, seg, idx))
 
+    start = time.perf_counter()
     for seg in segmentations(cuts):
+        if time.perf_counter() - start > max_seconds:
+            out.exhausted = False
+            break
         seen.add((seg, (0,) * len(seg)))
         push(seg, (0,) * len(seg))
 
-    start = time.perf_counter()
     best_cost = INF
     accepted: list[Assembly] = []
     assembled: set = set()
@@ -337,6 +352,8 @@ def compress(
             menu(open_spans[0]).step()
             push(seg, idx)
             continue
+        if any(k >= len(menu(ij).ok) for ij, k in zip(seg, idx, strict=True)):
+            continue  # defensive: a span's menu ran out, this candidate cannot be completed
         rewrites = tuple(menu(ij).ok[k] for ij, k in zip(seg, idx, strict=True))
         for k in range(len(seg)):  # the next-cheapest neighbours of this candidate
             nxt = idx[:k] + (idx[k] + 1,) + idx[k + 1 :]

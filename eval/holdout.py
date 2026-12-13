@@ -94,10 +94,22 @@ if modal is not None:
         todo = json.loads(pathlib.Path(cases).read_text())
         dest = pathlib.Path(out)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        with dest.open("w") as f:
-            for row in remote_case.map(
-                todo, kwargs={"seconds": seconds, "suggest": suggest}, order_outputs=False
+        done = set()
+        if dest.exists():  # resume: only the cases not written yet
+            done = {json.loads(x)["id"] for x in dest.read_text().splitlines() if x.strip()}
+        todo = [c for c in todo if c["id"] not in done]
+        with dest.open("a") as f:
+            for case, row in zip(
+                todo,
+                remote_case.map(
+                    todo,
+                    kwargs={"seconds": seconds, "suggest": suggest},
+                    return_exceptions=True,
+                ),
+                strict=True,
             ):
+                if isinstance(row, BaseException):  # e.g. the 900 s container timeout
+                    row = {"id": case["id"], "group": case["group"], "error": repr(row)}
                 f.write(json.dumps(row) + "\n")
                 f.flush()
         print(f"{len(todo)} cases -> {dest}")
