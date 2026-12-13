@@ -70,10 +70,12 @@ def gen_shard(seed: int, n_samples: int = CHUNK) -> str:
 def train_gpu(
     paths: list[str],
     epochs: int = 16,
-    batch_size: int = 512,
-    lr: float = 2e-3,
+    batch_size: int = 2048,
+    lr: float = 3e-3,
     d_model: int = 192,
     d_state: int = 64,
+    resume_path: str = "",
+    start_epoch: int = 1,
 ) -> tuple[bytes, list[str]]:
     _setup_path()
     import time
@@ -134,9 +136,19 @@ def train_gpu(
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = KryptonModel(d_model=d_model, d_state=d_state, n_layers=4, dropout=0.05).to(device)
+    best_val_acc = -1.0
+    best_state = None
+    if resume_path and pathlib.Path(resume_path).exists():
+        ckpt = torch.load(resume_path, map_location=device, weights_only=False)
+        model.load_state_dict(ckpt["model"])
+        best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+        log(f"Resumed weights from {resume_path} at epoch {start_epoch}/{epochs}")
+
     n_params = sum(p.numel() for p in model.parameters())
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4, fused=(device.type == "cuda"))
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs)
+    for _ in range(max(0, start_epoch - 1)):
+        sched.step()
 
     # Preload entire 500K dataset directly into A100 VRAM (~1.6 GB!) -> ZERO PCIe bottleneck!
     t_load = time.perf_counter()
@@ -148,7 +160,6 @@ def train_gpu(
     def _plan_to_gpu(p: dict[str, np.ndarray]) -> dict[str, torch.Tensor]:
         out_p = {}
         for k, v in p.items():
-            # Compact integer dtypes in VRAM (actions/slots <= 32 fit in int16/uint8!)
             if k in ("actions", "top1_slot", "top2_slot", "parent_slot"):
                 out_p[k] = torch.from_numpy(v.astype(np.int16)).to(device)
             elif k == "depth_feat":
@@ -161,16 +172,14 @@ def train_gpu(
     plan_val_g = _plan_to_gpu(plan_val)
     vram_gb = torch.cuda.memory_allocated() / 1e9 if device.type == "cuda" else 0.0
     log(
-        f"Krypton v4 A100 VRAM-resident training | params={n_params:,} | "
+        f"Krypton v4 A100 VRAM-resident training | params={n_params:,} | bs={batch_size} | "
         f"train={len(X_tr):,} | val={nv:,} | VRAM={vram_gb:.2f}GB ({time.perf_counter()-t_load:.1f}s)"
     )
 
-    best_val_acc = -1.0
-    best_state = None
     t0 = time.perf_counter()
     use_bf16 = device.type == "cuda"
 
-    for ep in range(1, epochs + 1):
+    for ep in range(start_epoch, epochs + 1):
         model.train()
         perm = torch.randperm(len(X_tr_g), device=device)
         tr_loss_acc = torch.zeros((), device=device)
@@ -253,20 +262,22 @@ def train_gpu(
             b8 += 1
     log(f"Held-out Beam Check ({n_beam} curves): top-1={b1/n_beam*100:.1f}%, top-8={b8/n_beam*100:.1f}%")
 
-    buf = io.BytesIO()
-    torch.save(
-        {
-            "model": best_state,
-            "config": {"d_model": d_model, "d_state": d_state, "n_layers": 4},
-            "metrics": {
-                "best_val_acc": best_val_acc,
-                "beam1": b1 / n_beam,
-                "beam8": b8 / n_beam,
-                "n_train": len(X_tr),
-            },
+    final_payload = {
+        "model": best_state,
+        "config": {"d_model": d_model, "d_state": d_state, "n_layers": 4},
+        "metrics": {
+            "best_val_acc": best_val_acc,
+            "beam1": b1 / n_beam,
+            "beam8": b8 / n_beam,
+            "n_train": len(X_tr),
         },
-        buf,
-    )
+    }
+    torch.save(final_payload, "/data/krypton_v4_final.pt")
+    pathlib.Path("/data/krypton_v4_logs.txt").write_text("\n".join(logs) + "\n")
+    vol.commit()
+
+    buf = io.BytesIO()
+    torch.save(final_payload, buf)
     return buf.getvalue(), logs
 
 
@@ -274,20 +285,48 @@ def train_gpu(
 def main(
     n: int = 500000,
     epochs: int = 16,
-    batch_size: int = 1024,
+    batch_size: int = 2048,
     lr: float = 3e-3,
     d_model: int = 192,
+    resume_path: str = "",
+    start_epoch: int = 1,
+    skip_gen: bool = False,
+    spawn: bool = False,
     out: str = "models/krypton_v4.pt",
 ):
     n_shards = max(1, n // CHUNK)
     seeds = list(range(1, n_shards + 1))
-    print(f"Generating {n_shards * CHUNK:,} live Krypton v4 curves across {n_shards} Modal shards...")
-    paths = sorted(list(gen_shard.map(seeds, order_outputs=False)))
+    if skip_gen:
+        paths = [f"/data/krypton_v4_shard_{s:05d}.npz" for s in seeds]
+        print(f"Using {len(paths)} existing shards on Modal volume.")
+    else:
+        print(f"Ensuring {n_shards * CHUNK:,} live Krypton v4 curves across {n_shards} Modal shards...")
+        paths = sorted(list(gen_shard.map(seeds, order_outputs=False)))
     print(
         f"All {len(paths)} shards ready. Starting 1xA100 VRAM-resident BF16 training "
-        f"(d_model={d_model}, bs={batch_size}, lr={lr}) for {epochs} epochs..."
+        f"(d_model={d_model}, bs={batch_size}, lr={lr}, ep={start_epoch}..{epochs})..."
     )
-    ckpt_bytes, logs = train_gpu.remote(paths, epochs=epochs, batch_size=batch_size, lr=lr, d_model=d_model)
+    if spawn:
+        fc = train_gpu.spawn(
+            paths,
+            epochs=epochs,
+            batch_size=batch_size,
+            lr=lr,
+            d_model=d_model,
+            resume_path=resume_path,
+            start_epoch=start_epoch,
+        )
+        print(f"Spawned detached train_gpu call: {fc.object_id}")
+        return
+    ckpt_bytes, logs = train_gpu.remote(
+        paths,
+        epochs=epochs,
+        batch_size=batch_size,
+        lr=lr,
+        d_model=d_model,
+        resume_path=resume_path,
+        start_epoch=start_epoch,
+    )
     p = pathlib.Path(out)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(ckpt_bytes)
