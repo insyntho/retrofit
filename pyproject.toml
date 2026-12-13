@@ -5,14 +5,19 @@ build-backend = "hatchling.build"
 [project]
 name = "retrofit"
 version = "0.1.0"
-description = "Sparse time-series curve scanner and mechanistic ODE discovery"
+description = "Argon: open-depth shape grammar for exact sparse time series (rail -> T2L -> word -> tree)"
 requires-python = ">=3.12"
 dependencies = [
     "matplotlib>=3.9",
     "numpy>=2.0",
     "scipy>=1.14",
+    "sympy>=1.13",
     "torch>=2.4",
 ]
+
+[project.optional-dependencies]
+eval = ["libroadrunner>=2.7", "antimony>=2.15"]
+modal = ["modal[api-proxy-support]>=1.0"]
 
 [dependency-groups]
 dev = [
@@ -29,7 +34,7 @@ explicit = true
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src", "lib", "eval"]
+packages = ["argon", "eval"]
 
 [tool.ruff]
 line-length = 100
@@ -39,8 +44,8 @@ target-version = "py312"
 select = ["E", "F", "I", "B", "UP"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["src", "lib", "eval"]
+known-first-party = ["argon", "eval"]
 
 [tool.pytest.ini_options]
-testpaths = ["test"]
+testpaths = ["tests"]
 pythonpath = ["."]
