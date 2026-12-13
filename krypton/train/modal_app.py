@@ -66,13 +66,13 @@ def gen_shard(seed: int, n_samples: int = CHUNK) -> str:
     return path
 
 
-@app.function(image=image, gpu="A100", cpu=8, memory=32768, timeout=2400, volumes={"/data": vol})
+@app.function(image=image, gpu="H100", cpu=8, memory=49152, timeout=5400, volumes={"/data": vol})
 def train_gpu(
     paths: list[str],
-    epochs: int = 16,
-    batch_size: int = 256,
+    epochs: int = 18,
+    batch_size: int = 512,
     lr: float = 2e-3,
-    d_model: int = 128,
+    d_model: int = 192,
     d_state: int = 64,
 ) -> tuple[bytes, list[str]]:
     _setup_path()
@@ -84,6 +84,9 @@ def train_gpu(
     from krypton.grammar.compiler import actions_to_ast
     from krypton.model import KryptonModel, beam_search
 
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
+
     vol.reload()
     parts = [np.load(p) for p in paths]
     X_all = np.concatenate([p["X"] for p in parts], axis=0)
@@ -92,7 +95,7 @@ def train_gpu(
     L_all = np.concatenate([p["A_len"] for p in parts], axis=0)
 
     n_total = len(X_all)
-    nv = min(5000, n_total // 10)
+    nv = min(8000, n_total // 10)
     X_val, R_val, A_val, L_val = X_all[:nv], R_all[:nv], A_all[:nv], L_all[:nv]
     X_tr, R_tr, A_tr, L_tr = X_all[nv:], R_all[nv:], A_all[nv:], L_all[nv:]
 
@@ -108,7 +111,7 @@ def train_gpu(
         print(msg, flush=True)
         logs.append(msg)
 
-    log(f"Krypton v3 A100 training | params={n_params:,} | train={len(X_tr):,} | val={nv:,} | device={device}")
+    log(f"Krypton v4 H100 training | params={n_params:,} | train={len(X_tr):,} | val={nv:,} | device={device}")
 
     rng = np.random.default_rng(42)
     best_val_acc = -1.0
@@ -128,7 +131,7 @@ def train_gpu(
             tb = [A_tr[i, : int(L_tr[i])].tolist() for i in idx]
 
             opt.zero_grad(set_to_none=True)
-            loss, acc = model.forward_loss(xb, tb, rune_targets=rb, rune_loss_weight=0.25)
+            loss, acc = model.forward_loss(xb, tb, rune_targets=rb, rune_loss_weight=0.25, max_steps=MAX_ACT_LEN)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
             opt.step()
@@ -140,7 +143,6 @@ def train_gpu(
         tr_loss /= max(n_steps, 1)
         tr_acc /= max(n_steps, 1)
 
-        # Validation pass (action exact acc + 20-class charged-rune acc)
         model.eval()
         val_loss = 0.0
         val_acc = 0.0
@@ -153,7 +155,7 @@ def train_gpu(
                 xb = torch.from_numpy(X_val[start:end].astype(np.float32)).to(device)
                 rb = torch.from_numpy(R_val[start:end].astype(np.int64)).to(device)
                 tb = [A_val[i, : int(L_val[i])].tolist() for i in range(start, end)]
-                vl, va = model.forward_loss(xb, tb, rune_targets=rb, rune_loss_weight=0.25)
+                vl, va = model.forward_loss(xb, tb, rune_targets=rb, rune_loss_weight=0.25, max_steps=MAX_ACT_LEN)
                 _, _, r_logits = model.encoder(xb)
                 rune_correct += int((r_logits.argmax(dim=-1) == rb).sum().item())
                 rune_total += int(rb.numel())
@@ -167,10 +169,15 @@ def train_gpu(
         if val_acc > best_val_acc:
             best_val_acc = val_acc
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            torch.save(
+                {"model": best_state, "config": {"d_model": d_model, "d_state": d_state, "n_layers": 4}},
+                "/data/krypton_v4_best.pt",
+            )
+            vol.commit()
 
         log(
             f"Epoch {ep:2d}/{epochs} | tr_loss={tr_loss:.4f} tr_acc={tr_acc*100:5.1f}% | "
-            f"val_loss={val_loss:.4f} val_acc={val_acc*100:5.1f}% rune20_acc={rune_acc*100:5.1f}% | "
+            f"val_loss={val_loss:.4f} val_acc={val_acc*100:5.1f}% rune21_acc={rune_acc*100:5.1f}% | "
             f"{time.perf_counter()-t0:.0f}s"
         )
 
@@ -178,13 +185,12 @@ def train_gpu(
     model.load_state_dict({k: v.to(device) for k, v in best_state.items()})
     model.eval()
 
-    # Held-out Beam-8 check on 200 validation curves
     b1, b8 = 0, 0
     n_beam = min(200, nv)
     for i in range(n_beam):
         xb = torch.from_numpy(X_val[i].astype(np.float32)).to(device)
         gold_ast = actions_to_ast(A_val[i, : int(L_val[i])].tolist())
-        res = beam_search(model, xb, beam_width=8, max_steps=24)
+        res = beam_search(model, xb, beam_width=8, max_steps=MAX_ACT_LEN)
         pred_asts = [r.ast for r in res]
         if pred_asts and pred_asts[0] == gold_ast:
             b1 += 1
@@ -210,15 +216,15 @@ def train_gpu(
 
 
 @app.local_entrypoint()
-def main(n: int = 250000, epochs: int = 16, out: str = "models/krypton_v3.pt"):
+def main(n: int = 500000, epochs: int = 18, d_model: int = 192, out: str = "models/krypton_v4.pt"):
     n_shards = max(1, n // CHUNK)
     seeds = list(range(1, n_shards + 1))
-    print(f"Generating {n_shards * CHUNK:,} live Krypton v3 curves across {n_shards} Modal shards...")
+    print(f"Generating {n_shards * CHUNK:,} live Krypton v4 curves across {n_shards} Modal shards...")
     paths = sorted(list(gen_shard.map(seeds, order_outputs=False)))
-    print(f"All {len(paths)} shards ready. Starting A100 training for {epochs} epochs...")
-    ckpt_bytes, logs = train_gpu.remote(paths, epochs=epochs)
+    print(f"All {len(paths)} shards ready. Starting 1xH100 training (d_model={d_model}) for {epochs} epochs...")
+    ckpt_bytes, logs = train_gpu.remote(paths, epochs=epochs, d_model=d_model)
     p = pathlib.Path(out)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(ckpt_bytes)
-    print(f"Saved trained Krypton v3 checkpoint -> {p} ({len(ckpt_bytes) / 1e6:.2f} MB)")
+    print(f"Saved trained Krypton v4 checkpoint -> {p} ({len(ckpt_bytes) / 1e6:.2f} MB)")
     print("\n".join(logs[-4:]))

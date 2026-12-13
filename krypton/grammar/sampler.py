@@ -40,11 +40,12 @@ class SampledCurve:
     regime: str = ""
 
 
-# All 13 dot-sampling density geometries (single, transitions, clusters, gaps)
+# All 14 dot-sampling density geometries (single, transitions, log-spaced PK, clusters, gaps)
 SAMPLING_REGIMES: tuple[str, ...] = (
     "sparse",
     "uniform",
     "dense",
+    "log_spaced_pk",
     "dense_to_sparse",
     "sparse_to_dense",
     "uniform_to_dense",
@@ -57,8 +58,8 @@ SAMPLING_REGIMES: tuple[str, ...] = (
     "ends_dense_mid_sparse",
 )
 
-# Tier 1-4 stratified archetypes (covering all single runes, 2-rune pairs, 3-4 rune motifs,
-# periodic/modulated/multi-tone/chirp waves, and multi-regime switches)
+# Tier 1-4 stratified archetypes (36 geometries covering all single runes, 2-rune pairs,
+# 3-4 rune motifs, triexp, diauxie, overshoot-settle, delayed onset, and multi-mode waves)
 CURRICULUM_ARCHETYPES: list[Node] = [
     # Tier 1: Single-rune primitives
     Leaf(),
@@ -74,19 +75,23 @@ CURRICULUM_ARCHETYPES: list[Node] = [
     Pow(Sqr(Leaf())),  # lorentzian peak (BC / DA)
     Ln(Sqr(Leaf())),  # symmetric trough
     Concat(Leaf(), Leaf()),  # hinge / corner (ε⧺ε)
-    Concat(Leaf(), Exp(Leaf())),  # εA / εD
+    Concat(Leaf(), Exp(Leaf())),  # εA / εD (MM proxy)
     Concat(Exp(Leaf()), Leaf()),  # Aε / Dε
     Concat(Exp(Leaf()), Exp(Leaf())),  # AC / AD / sharp infusion-washout
-    # Tier 3: 3-rune & 4-rune motifs
-    Add(Exp(Leaf()), Exp(Leaf())),  # biexponential (BCD / DAB)
+    Concat(Leaf(), Pow(Affine(Exp(Leaf())))),  # delayed onset (ε ⧺ logistic)
+    # Tier 3: 3-rune, 4-rune & multi-compartment motifs
+    Add(Exp(Leaf()), Exp(Leaf())),  # biexponential (2-compartment PK)
+    Add(Add(Exp(Leaf()), Exp(Leaf())), Exp(Leaf())),  # triexponential (3-compartment PK, Remifentanil!)
+    Add(Pow(Affine(Exp(Leaf()))), Pow(Affine(Exp(Leaf())))),  # diauxie (double logistic)
     Add(Leaf(), Exp(Leaf())),  # exp + line
     Mul(Pow(Leaf()), Exp(Leaf())),  # gamma / power*exp (BCD)
     Wave(Leaf()),  # steady cycle (ABCD)^r
     Exp(Affine(Wave(Leaf()))),  # floor-hugging peaked pulse train
     Ln(Wave(Leaf())),  # cusped trough wave
-    # Tier 4: Multi-mode, modulated, drifting, multi-tone, & chirped waves
+    # Tier 4: Multi-mode, modulated, overshoot-settle, multi-tone, chirp & switch waves
     Add(Leaf(), Wave(Leaf())),  # tilted/drifting wave
     Add(Exp(Leaf()), Wave(Leaf())),  # transient + wave
+    Add(Exp(Leaf()), Mul(Exp(Leaf()), Wave(Leaf()))),  # overshoot then settle (step response!)
     Add(Wave(Leaf()), Wave(Leaf())),  # two-tone wave (independent w1, w2!)
     Mul(Exp(Leaf()), Wave(Leaf())),  # damped / growing wave
     Exp(Add(Wave(Leaf()), Wave(Leaf()))),  # asymmetric pulse train
@@ -158,13 +163,20 @@ def sample_dot_times(rng: np.random.Generator, regime: str | None = None) -> tup
                 keep.append(v)
         if keep[-1] < 1.0 - 1e-4:
             keep.append(1.0)
-        if len(keep) < 5:
-            return np.linspace(0.0, 1.0, max(fallback_n, 5))
+        if len(keep) < 3:
+            return np.linspace(0.0, 1.0, max(fallback_n, 3))
         return np.asarray(keep, dtype=np.float64)
 
     if regime == "sparse":
-        n = int(rng.integers(5, 11))
-        return _clean(rng.uniform(0.02, 0.98, size=n - 2), n), regime
+        n = int(rng.integers(3, 11))  # includes ultra-sparse n = 3-4 dots!
+        return _clean(rng.uniform(0.02, 0.98, size=max(n - 2, 1)), n), regime
+    if regime == "log_spaced_pk":
+        # Real PK schedule: 0, 0.25, 0.5, 1, 2, 4, 8, 12, 24h (geometric progression + jitter)
+        n = int(rng.integers(8, 32))
+        t_start = float(np.exp(rng.uniform(np.log(0.004), np.log(0.03))))
+        grid = np.geomspace(t_start, 1.0, n - 1)[:-1]
+        jitter = rng.uniform(0.85, 1.15, size=len(grid))
+        return _clean(grid * jitter, n), regime
     if regime == "uniform":
         n = int(rng.integers(12, 31))
         grid = np.linspace(0.0, 1.0, n)[1:-1]
@@ -316,7 +328,17 @@ def sample_curve(
             for k_pos, k_val in zip(knot_idx, ks, strict=True):
                 theta[k_pos] = k_val
 
-        phi, sat = eval_basis_columns(cand, theta, t_dense, t_dense=t_dense)
+        # 25% of curves get edge-clipped (evaluated on a wider domain and cropped mid-feature!)
+        if rng.random() < 0.25 and not isinstance(cand, Concat):
+            w_lo = float(rng.uniform(0.0, 0.28))
+            w_hi = float(rng.uniform(max(w_lo + 0.45, 0.72), 1.0))
+            t_eval_dense = w_lo + (w_hi - w_lo) * t_dense
+            t_eval_dots = w_lo + (w_hi - w_lo) * t_dots
+        else:
+            t_eval_dense = t_dense
+            t_eval_dots = t_dots
+
+        phi, sat = eval_basis_columns(cand, theta, t_eval_dense, t_dense=t_dense)
         if sat or not np.all(np.isfinite(phi)):
             continue
 
@@ -324,12 +346,15 @@ def sample_curve(
         collapsed = False
         coefs = np.zeros(M, dtype=np.float64)
         coefs[0] = rng.uniform(-0.5, 0.5)
+        # 20% of multi-term curves get huge dynamic range (up to 50-100x, matching PK elimination tails!)
+        high_dyn = M >= 3 and rng.random() < 0.20
         for j in range(1, M):
             col_ptp = float(np.ptp(phi[:, j]))
             if col_ptp < 1e-4:
                 collapsed = True
                 break
-            coefs[j] = float(rng.choice([-1.0, 1.0]) * rng.uniform(0.5, 2.0) / col_ptp)
+            mag = float(np.exp(rng.uniform(np.log(0.02), np.log(2.0)))) if high_dyn else float(rng.uniform(0.5, 2.0))
+            coefs[j] = float(rng.choice([-1.0, 1.0]) * mag / col_ptp)
         if collapsed:
             continue
 
@@ -346,7 +371,7 @@ def sample_curve(
         y_min = float(y_dense.min())
         y_dense_norm = (y_dense - y_min) / ptp
 
-        phi_dots, _ = eval_basis_columns(cand, theta, t_dots, t_dense=t_dense)
+        phi_dots, _ = eval_basis_columns(cand, theta, t_eval_dots, t_dense=t_dense)
         y_dots = (phi_dots @ coefs - y_min) / ptp
         if not np.all(np.isfinite(y_dots)):
             continue
