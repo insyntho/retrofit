@@ -125,3 +125,82 @@ def select_best(
     scored = [score_candidate(f, rail_data, trace_data) for f in fits]
     scored.sort(key=lambda s: s.score)
     return scored
+
+
+# ----------------------------------------------------------------------------------------------------------
+# Weight-free judge for sparse dots: exact leave-one-out by REFITTING (not the hat-matrix shortcut, which
+# ignores the nonlinear parameters). Each interior dot is dropped, the tree is refit on the rest (warm start
+# from the full fit), and must predict the dropped dot. Score = RMS of those prediction errors. No weights,
+# no rail, no spline: the only evidence is "does this tree predict dots it has not seen".
+# ----------------------------------------------------------------------------------------------------------
+def loo_stats(fit: FitResult, rail_data: Rail) -> dict:
+    """Refit with each dot left out once. Returns (all in normalized y units, no weights):
+    loo_int  RMS error predicting each held-out INTERIOR dot
+    loo_all  same over ALL dots (endpoints = one-step extrapolation)
+    jack     RMS movement of the dense curve on [0,1] when one dot is removed (between-dot instability)
+    """
+    from scipy.optimize import least_squares
+
+    from krypton.fit.fitter import _fit_bounds, dot_residual_fn
+    from krypton.grammar.eval_ast import collect_param_specs, solve_varpro
+
+    t, y = rail_data.t_dots, rail_data.y_dots
+    n = len(t)
+    td = fit.t_dense
+    specs = collect_param_specs(fit.ast)
+    with np.errstate(all="ignore"):
+        phi_full, _ = eval_basis_columns(fit.ast, fit.theta, td, t_dense=td)
+    f_full = phi_full @ fit.coefs
+    errs, moves = np.full(n, 10.0), np.full(n, 10.0)
+    for i in range(n):
+        m = np.ones(n, bool)
+        m[i] = False
+        th = fit.theta
+        if len(specs):
+            lo, hi = _fit_bounds(specs, t[m])
+            lo, hi = np.minimum(lo, th), np.maximum(hi, th)
+            try:
+                with np.errstate(all="ignore"):
+                    r = least_squares(dot_residual_fn(fit.ast, t[m], y[m], td), th, bounds=(lo, hi), max_nfev=100)
+                th = r.x
+            except Exception:
+                pass
+        with np.errstate(all="ignore"):
+            phi, _ = eval_basis_columns(fit.ast, th, t[m], t_dense=td)
+            c, _ = solve_varpro(phi, y[m])
+            phi_i, _ = eval_basis_columns(fit.ast, th, t[i : i + 1], t_dense=td)
+            p = float((phi_i @ c)[0])
+            phi_d, _ = eval_basis_columns(fit.ast, th, td, t_dense=td)
+            mv = float(np.sqrt(np.mean((phi_d @ c - f_full) ** 2)))
+        if np.isfinite(p):
+            errs[i] = min(abs(p - y[i]), 10.0)
+        if np.isfinite(mv):
+            moves[i] = min(mv, 10.0)
+    rms = lambda v: float(np.sqrt(np.mean(np.square(v)))) if len(v) else float(fit.dot_rmse)  # noqa: E731
+    return {"loo_int": rms(errs[1:-1]), "loo_all": rms(errs), "jack": rms(moves)}
+
+
+JUDGE_VARIANTS = {
+    "loo_int": lambda s: s["loo_int"],
+    "loo_all": lambda s: s["loo_all"],
+    "jack": lambda s: s["jack"],
+    "loo_int+jack": lambda s: float(np.hypot(s["loo_int"], s["jack"])),
+    "loo_all+jack": lambda s: float(np.hypot(s["loo_all"], s["jack"])),
+}
+# Chosen by krypton/eval/calibrate_judge.py on the CALIBRATION split (base_seed 777, never the eval split).
+JUDGE_VARIANT = "loo_int"
+
+
+def select_best_loo(fits: list[FitResult], rail_data: Rail, trace_data: Trace, variant: str | None = None) -> list[JudgeScore]:
+    out = []
+    key = JUDGE_VARIANTS[variant or JUDGE_VARIANT]
+    for f in fits:
+        st = loo_stats(f, rail_data)
+        f.loo = st  # type: ignore[attr-defined]
+        e = key(st)
+        bad = (not np.isfinite(e)) or f.saturated
+        out.append(JudgeScore(fit=f, score=float(e) if not bad else 1e3 + float(np.nan_to_num(e, nan=0.0)),
+                              e_loo=e, e_obs_ride=float("nan"), e_dense_rail=float(f.rail_rmse),
+                              k_honest=f.k_honest, n_knots=f.ast.concat_count(), over_cap=False))
+    out.sort(key=lambda s: (round(s.score, 12), s.k_honest))
+    return out

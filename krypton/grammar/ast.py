@@ -144,6 +144,33 @@ class Wave(Unary):
 
 
 @dataclass(frozen=True)
+class Periodic(Node):
+    """Repeat operator: a smooth motif repeated with one shared period, spelled in its Fourier basis.
+
+    u(t) = sum_{k=1..K} a_k cos(k w t) + b_k sin(k w t). Wave(Leaf) = sin(w t + phi) is exactly the K=1 case.
+    One nonlinear parameter (w); at the root the 2K amplitudes are linear (VarPro), inside a chart they are
+    nonlinear weights. Not a model action: Stage II offers it when the beam proposes a wave.
+    """
+
+    K: int = 1
+
+    def depth(self) -> int:
+        return 1
+
+    def size(self) -> int:
+        return 1 + 2 * self.K
+
+    def concat_count(self) -> int:
+        return 0
+
+    def sort_key(self) -> tuple:
+        return (10, self.K)
+
+    def pretty(self) -> str:
+        return f"rep{self.K}(ε)"
+
+
+@dataclass(frozen=True)
 class Binary(Node):
     left: Node
     right: Node

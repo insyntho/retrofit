@@ -29,6 +29,7 @@ from krypton.grammar.ast import (
     Ln,
     Mul,
     Node,
+    Periodic,
     Pow,
     Sqr,
     Wave,
@@ -72,6 +73,11 @@ def collect_param_specs(root: Node) -> list[ParamSpec]:
         in_wave: bool = False,
         is_scaled: bool = True,
     ) -> None:
+        if isinstance(node, Periodic):
+            _add("freq", 1e-2, float(np.inf))
+            for _k in range(2 * node.K):
+                _add("weight", -50.0, 50.0)
+            return
         if isinstance(node, Leaf):
             if in_wave:
                 _add("freq", 1e-2, float(np.inf))
@@ -124,9 +130,15 @@ def collect_param_specs(root: Node) -> list[ParamSpec]:
     def _walk_root_segment(seg: Node) -> None:
         if isinstance(seg, Leaf):
             return
+        if isinstance(seg, Periodic):
+            _add("freq", 1e-2, float(np.inf))
+            return
         if isinstance(seg, Add):
             for term in _flatten_add(seg):
                 if isinstance(term, Leaf):
+                    continue
+                if isinstance(term, Periodic):
+                    _add("freq", 1e-2, float(np.inf))
                     continue
                 _walk(term, drop_const=False, in_wave=False, is_scaled=True)
             return
@@ -183,6 +195,15 @@ def eval_basis_columns(
         is_scaled: bool = True,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Return (val_on_t, val_on_td), each (B, N) / (B, Nd)."""
+        if isinstance(node, Periodic):
+            w = _next()
+            u = np.zeros_like(t_b)
+            ud = np.zeros_like(td_b)
+            for k in range(1, node.K + 1):
+                a, b = _next(), _next()
+                u = u + a * np.cos(k * w * t_b) + b * np.sin(k * w * t_b)
+                ud = ud + a * np.cos(k * w * td_b) + b * np.sin(k * w * td_b)
+            return u, ud
         if isinstance(node, Leaf):
             if in_wave:
                 w = _next()
@@ -217,7 +238,9 @@ def eval_basis_columns(
             else:
                 us = u
                 uds = ud
-            if np.any(np.abs(uds) > EXP_CLAMP) or np.any(np.abs(us) > EXP_CLAMP):
+            # Only OVERFLOW is saturation. A max-shifted (or fast-decaying) exp sliding below e^-18 is
+            # numerically zero, which is the correct value, not a pathology (fast absorption phases do this).
+            if np.any(uds > EXP_CLAMP) or np.any(us > EXP_CLAMP):
                 saturated[0] = True
             us = np.clip(us, -EXP_CLAMP, EXP_CLAMP)
             uds = np.clip(uds, -EXP_CLAMP, EXP_CLAMP)
@@ -274,12 +297,25 @@ def eval_basis_columns(
 
         raise ValueError(f"Unexpected node in _eval: {type(node)}")
 
+    def _fourier_cols(K: int) -> list[tuple[np.ndarray, np.ndarray]]:
+        w = _next()
+        out = []
+        for k in range(1, K + 1):
+            out.append((np.cos(k * w * t_b), np.cos(k * w * td_b)))
+            out.append((np.sin(k * w * t_b), np.sin(k * w * td_b)))
+        return out
+
     def _seg_cols(seg: Node) -> list[tuple[np.ndarray, np.ndarray]]:
         if isinstance(seg, Leaf):
             return [(t_b, td_b)]
+        if isinstance(seg, Periodic):
+            return _fourier_cols(seg.K)
         if isinstance(seg, Add):
             cols: list[tuple[np.ndarray, np.ndarray]] = []
             for term in _flatten_add(seg):
+                if isinstance(term, Periodic):
+                    cols.extend(_fourier_cols(term.K))
+                    continue
                 if isinstance(term, Leaf):
                     cols.append((t_b, td_b))
                 else:
