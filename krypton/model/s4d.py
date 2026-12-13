@@ -72,16 +72,15 @@ class CausalS4DLayer(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Causal forward pass. Input x: (B, L, H) -> Output: (B, L, H)."""
         B, L, H = x.shape
-        u = x.transpose(1, 2)  # (B, H, L)
-        k = self._kernel(L)  # (H, L)
-
-        # Exact causal linear convolution via zero-padded FFT of size 2*L
-        fft_len = 2 * L
-        u_f = torch.fft.rfft(u, n=fft_len)
-        k_f = torch.fft.rfft(k, n=fft_len)
-        y = torch.fft.irfft(u_f * k_f.unsqueeze(0), n=fft_len)[..., :L]  # (B, H, L)
-        y = y + u * self.D.view(1, H, 1)
-
-        y = F.gelu(y.transpose(1, 2))  # (B, L, H)
+        orig_dtype = x.dtype
+        with torch.amp.autocast(device_type=x.device.type, enabled=False):
+            u = x.float().transpose(1, 2)  # (B, H, L)
+            k = self._kernel(L)  # (H, L)
+            fft_len = 2 * L
+            u_f = torch.fft.rfft(u, n=fft_len)
+            k_f = torch.fft.rfft(k, n=fft_len)
+            y = torch.fft.irfft(u_f * k_f.unsqueeze(0), n=fft_len)[..., :L]
+            y = y + u * self.D.float().view(1, H, 1)
+        y = F.gelu(y.to(orig_dtype).transpose(1, 2))  # (B, L, H)
         y = F.glu(self.out_proj(y), dim=-1)  # (B, L, H)
         return self.drop(y)

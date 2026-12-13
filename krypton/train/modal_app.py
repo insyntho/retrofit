@@ -66,10 +66,10 @@ def gen_shard(seed: int, n_samples: int = CHUNK) -> str:
     return path
 
 
-@app.function(image=image, gpu="H100", cpu=8, memory=49152, timeout=5400, volumes={"/data": vol})
+@app.function(image=image, gpu="A100", cpu=8, memory=49152, timeout=7200, volumes={"/data": vol})
 def train_gpu(
     paths: list[str],
-    epochs: int = 18,
+    epochs: int = 16,
     batch_size: int = 512,
     lr: float = 2e-3,
     d_model: int = 192,
@@ -77,12 +77,14 @@ def train_gpu(
 ) -> tuple[bytes, list[str]]:
     _setup_path()
     import time
+    from concurrent.futures import ThreadPoolExecutor
 
     import numpy as np
     import torch
 
     from krypton.grammar.compiler import actions_to_ast
     from krypton.model import KryptonModel, beam_search
+    from krypton.model.folder import compile_teacher_forcing_plan
 
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
@@ -99,72 +101,125 @@ def train_gpu(
     X_val, R_val, A_val, L_val = X_all[:nv], R_all[:nv], A_all[:nv], L_all[:nv]
     X_tr, R_tr, A_tr, L_tr = X_all[nv:], R_all[nv:], A_all[nv:], L_all[nv:]
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = KryptonModel(d_model=d_model, d_state=d_state, n_layers=4, dropout=0.05).to(device)
-    n_params = sum(p.numel() for p in model.parameters())
-    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs)
-
     logs: list[str] = []
 
     def log(msg: str) -> None:
         print(msg, flush=True)
         logs.append(msg)
 
-    log(f"Krypton v4 H100 training | params={n_params:,} | train={len(X_tr):,} | val={nv:,} | device={device}")
+    t_plan = time.perf_counter()
+    # Compile teacher-forcing plans in parallel chunks across 8 CPUs!
+    def _compile_split(A_sp: np.ndarray, L_sp: np.ndarray) -> dict[str, np.ndarray]:
+        n_sp = len(L_sp)
+        n_workers = 8
+        slices = [(i * n_sp // n_workers, (i + 1) * n_sp // n_workers) for i in range(n_workers)]
+        with ThreadPoolExecutor(max_workers=n_workers) as ex:
+            sub = list(ex.map(lambda ab: compile_teacher_forcing_plan(A_sp[ab[0]:ab[1]], L_sp[ab[0]:ab[1]], max_steps=MAX_ACT_LEN), slices))
+        max_T = max(s["actions"].shape[1] for s in sub)
+        out: dict[str, np.ndarray] = {}
+        for k in sub[0]:
+            padded = []
+            for s in sub:
+                arr = s[k]
+                if arr.shape[1] < max_T:
+                    pad_w = [(0, 0), (0, max_T - arr.shape[1])] + [(0, 0)] * (arr.ndim - 2)
+                    arr = np.pad(arr, pad_w, mode="constant")
+                padded.append(arr)
+            out[k] = np.concatenate(padded, axis=0)
+        return out
 
-    rng = np.random.default_rng(42)
+    plan_tr = _compile_split(A_tr, L_tr)
+    plan_val = _compile_split(A_val, L_val)
+    log(f"Compiled teacher-forcing plans in {time.perf_counter() - t_plan:.1f}s")
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = KryptonModel(d_model=d_model, d_state=d_state, n_layers=4, dropout=0.05).to(device)
+    n_params = sum(p.numel() for p in model.parameters())
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4, fused=(device.type == "cuda"))
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs)
+
+    # Preload entire 500K dataset directly into A100 VRAM (~1.6 GB!) -> ZERO PCIe bottleneck!
+    t_load = time.perf_counter()
+    X_tr_g = torch.from_numpy(X_tr).to(device)  # float16
+    R_tr_g = torch.from_numpy(R_tr).to(device)  # uint8
+    X_val_g = torch.from_numpy(X_val).to(device)
+    R_val_g = torch.from_numpy(R_val).to(device)
+
+    def _plan_to_gpu(p: dict[str, np.ndarray]) -> dict[str, torch.Tensor]:
+        out_p = {}
+        for k, v in p.items():
+            # Compact integer dtypes in VRAM (actions/slots <= 32 fit in int16/uint8!)
+            if k in ("actions", "top1_slot", "top2_slot", "parent_slot"):
+                out_p[k] = torch.from_numpy(v.astype(np.int16)).to(device)
+            elif k == "depth_feat":
+                out_p[k] = torch.from_numpy(v.astype(np.float16)).to(device)
+            else:
+                out_p[k] = torch.from_numpy(v).to(device)
+        return out_p
+
+    plan_tr_g = _plan_to_gpu(plan_tr)
+    plan_val_g = _plan_to_gpu(plan_val)
+    vram_gb = torch.cuda.memory_allocated() / 1e9 if device.type == "cuda" else 0.0
+    log(
+        f"Krypton v4 A100 VRAM-resident training | params={n_params:,} | "
+        f"train={len(X_tr):,} | val={nv:,} | VRAM={vram_gb:.2f}GB ({time.perf_counter()-t_load:.1f}s)"
+    )
+
     best_val_acc = -1.0
     best_state = None
     t0 = time.perf_counter()
+    use_bf16 = device.type == "cuda"
 
     for ep in range(1, epochs + 1):
         model.train()
-        perm = rng.permutation(len(X_tr))
-        tr_loss = 0.0
-        tr_acc = 0.0
+        perm = torch.randperm(len(X_tr_g), device=device)
+        tr_loss_acc = torch.zeros((), device=device)
+        tr_acc_acc = torch.zeros((), device=device)
         n_steps = 0
-        for start in range(0, len(X_tr), batch_size):
+        for start in range(0, len(X_tr_g), batch_size):
             idx = perm[start : start + batch_size]
-            xb = torch.from_numpy(X_tr[idx].astype(np.float32)).to(device, non_blocking=True)
-            rb = torch.from_numpy(R_tr[idx].astype(np.int64)).to(device, non_blocking=True)
-            tb = [A_tr[i, : int(L_tr[i])].tolist() for i in idx]
+            xb = X_tr_g[idx].float()
+            rb = R_tr_g[idx]
+            pb = {k: v[idx] for k, v in plan_tr_g.items()}
 
             opt.zero_grad(set_to_none=True)
-            loss, acc = model.forward_loss(xb, tb, rune_targets=rb, rune_loss_weight=0.25, max_steps=MAX_ACT_LEN)
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                loss, acc = model.forward_loss_compiled(xb, pb, rune_targets=rb, rune_loss_weight=0.25)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
             opt.step()
 
-            tr_loss += float(loss.item())
-            tr_acc += acc
+            tr_loss_acc += loss.detach()
+            tr_acc_acc += acc.detach()
             n_steps += 1
         sched.step()
-        tr_loss /= max(n_steps, 1)
-        tr_acc /= max(n_steps, 1)
+        tr_loss = float((tr_loss_acc / max(n_steps, 1)).item())
+        tr_acc = float((tr_acc_acc / max(n_steps, 1)).item())
 
         model.eval()
-        val_loss = 0.0
-        val_acc = 0.0
-        rune_correct = 0
+        val_loss_acc = torch.zeros((), device=device)
+        val_acc_acc = torch.zeros((), device=device)
+        rune_correct = torch.zeros((), device=device, dtype=torch.long)
         rune_total = 0
         v_steps = 0
         with torch.no_grad():
             for start in range(0, nv, batch_size):
                 end = min(start + batch_size, nv)
-                xb = torch.from_numpy(X_val[start:end].astype(np.float32)).to(device)
-                rb = torch.from_numpy(R_val[start:end].astype(np.int64)).to(device)
-                tb = [A_val[i, : int(L_val[i])].tolist() for i in range(start, end)]
-                vl, va = model.forward_loss(xb, tb, rune_targets=rb, rune_loss_weight=0.25, max_steps=MAX_ACT_LEN)
-                _, _, r_logits = model.encoder(xb)
-                rune_correct += int((r_logits.argmax(dim=-1) == rb).sum().item())
+                sl = slice(start, end)
+                xb = X_val_g[sl].float()
+                rb = R_val_g[sl]
+                pb = {k: v[sl] for k, v in plan_val_g.items()}
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                    vl, va = model.forward_loss_compiled(xb, pb, rune_targets=rb, rune_loss_weight=0.25)
+                    _, _, r_logits = model.encoder(xb)
+                rune_correct += (r_logits.argmax(dim=-1) == rb.long()).sum()
                 rune_total += int(rb.numel())
-                val_loss += float(vl.item())
-                val_acc += va
+                val_loss_acc += vl
+                val_acc_acc += va
                 v_steps += 1
-        val_loss /= max(v_steps, 1)
-        val_acc /= max(v_steps, 1)
-        rune_acc = rune_correct / max(rune_total, 1)
+        val_loss = float((val_loss_acc / max(v_steps, 1)).item())
+        val_acc = float((val_acc_acc / max(v_steps, 1)).item())
+        rune_acc = float(rune_correct.item()) / max(rune_total, 1)
 
         if val_acc > best_val_acc:
             best_val_acc = val_acc
@@ -188,7 +243,7 @@ def train_gpu(
     b1, b8 = 0, 0
     n_beam = min(200, nv)
     for i in range(n_beam):
-        xb = torch.from_numpy(X_val[i].astype(np.float32)).to(device)
+        xb = X_val_g[i].float()
         gold_ast = actions_to_ast(A_val[i, : int(L_val[i])].tolist())
         res = beam_search(model, xb, beam_width=8, max_steps=MAX_ACT_LEN)
         pred_asts = [r.ast for r in res]
@@ -216,13 +271,23 @@ def train_gpu(
 
 
 @app.local_entrypoint()
-def main(n: int = 500000, epochs: int = 18, d_model: int = 192, out: str = "models/krypton_v4.pt"):
+def main(
+    n: int = 500000,
+    epochs: int = 16,
+    batch_size: int = 1024,
+    lr: float = 3e-3,
+    d_model: int = 192,
+    out: str = "models/krypton_v4.pt",
+):
     n_shards = max(1, n // CHUNK)
     seeds = list(range(1, n_shards + 1))
     print(f"Generating {n_shards * CHUNK:,} live Krypton v4 curves across {n_shards} Modal shards...")
     paths = sorted(list(gen_shard.map(seeds, order_outputs=False)))
-    print(f"All {len(paths)} shards ready. Starting 1xH100 training (d_model={d_model}) for {epochs} epochs...")
-    ckpt_bytes, logs = train_gpu.remote(paths, epochs=epochs, d_model=d_model)
+    print(
+        f"All {len(paths)} shards ready. Starting 1xA100 VRAM-resident BF16 training "
+        f"(d_model={d_model}, bs={batch_size}, lr={lr}) for {epochs} epochs..."
+    )
+    ckpt_bytes, logs = train_gpu.remote(paths, epochs=epochs, batch_size=batch_size, lr=lr, d_model=d_model)
     p = pathlib.Path(out)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(ckpt_bytes)

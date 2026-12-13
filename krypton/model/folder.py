@@ -328,3 +328,173 @@ class KryptonModel(nn.Module):
         exact_hits = sum(1 for ok in item_all_correct if ok)
         action_loss = total_loss / max(total_tokens, 1)
         return action_loss + rune_loss_weight * aux_loss, exact_hits / B
+
+    def forward_loss_compiled(
+        self,
+        x: torch.Tensor,
+        plan: dict[str, torch.Tensor],
+        rune_targets: torch.Tensor | None = None,
+        rune_loss_weight: float = 0.25,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """100% sync-free, branchless GPU-native teacher-forced loss for peak A100/H100 utilization.
+
+        Zero CPU-GPU synchronizations inside the loop, zero .clone() copies, full Tensor-Core batching.
+        Returns (total_loss, exact_match_acc_tensor).
+        """
+        device = x.device
+        B = x.shape[0]
+        D = self.d_model
+        H, h_global, rune_logits = self.encoder(x)
+        keys = self.attn.precompute_keys(H)
+
+        aux_loss = x.new_zeros(())
+        if rune_targets is not None:
+            aux_loss = F.cross_entropy(
+                rune_logits.float().reshape(-1, rune_logits.shape[-1]),
+                rune_targets.long().reshape(-1),
+            )
+
+        actions = plan["actions"].long()  # (B, T)
+        active = plan["active"]  # (B, T) bool
+        masks = plan["masks"]  # (B, T, 11) bool
+        top1_slot = plan["top1_slot"].long()  # (B, T)
+        top2_slot = plan["top2_slot"].long()  # (B, T)
+        parent_slot = plan["parent_slot"].long()  # (B, T)
+        depth_feat = plan["depth_feat"]  # (B, T)
+        arity = plan["arity"]  # (B, T) int8: 0=DONE/pad, 1=LEAF, 2=UNARY, 3=BINARY
+
+        T = actions.shape[1]
+        zero_slot = h_global.new_zeros((B, D))
+        vecs_list: list[torch.Tensor] = [zero_slot]
+        shs_list: list[torch.Tensor] = [zero_slot]
+        b_arange = torch.arange(B, device=device)
+
+        d_s = h_global
+        c_prev = h_global
+        prev_act = torch.full((B,), self.bos_id, dtype=torch.long, device=device)
+
+        total_loss = h_global.new_zeros((), dtype=torch.float32)
+        total_tokens = active.sum().clamp_min(1).float()
+        all_correct = torch.ones(B, dtype=torch.bool, device=device)
+
+        for step in range(T):
+            act_mask = active[:, step]
+            dec_in = torch.cat([self.action_emb(prev_act), c_prev], dim=-1)
+            d_s = self.dec_gru(dec_in, d_s)
+            c_s = self.attn(d_s, H, keys)
+
+            # Gather top1, top2, parent from stacked history (no in-place mutation -> zero .clone()!)
+            vecs_stack = torch.stack(vecs_list, dim=1)  # (B, step+1, D)
+            shs_stack = torch.stack(shs_list, dim=1)  # (B, step+1, D)
+            t1 = top1_slot[:, step]
+            t2 = top2_slot[:, step]
+            v_top1 = vecs_stack[b_arange, t1]
+            v_top2 = vecs_stack[b_arange, t2]
+            sh_top = shs_stack[b_arange, t1]
+            df = depth_feat[:, step].unsqueeze(-1).to(c_s.dtype)
+
+            feat = torch.cat([c_s, d_s, sh_top, v_top1, v_top2, df], dim=-1)
+            logits = self.policy(feat).float().masked_fill(~masks[:, step], -1e9)
+            tgt = actions[:, step]
+            per_item_loss = F.cross_entropy(logits, tgt, reduction="none")
+            total_loss = total_loss + (per_item_loss * act_mask.float()).sum()
+
+            preds = logits.argmax(dim=-1)
+            all_correct = all_correct & (~act_mask | (preds == tgt))
+
+            # 100% branchless FoldNet (zero host-device syncs!)
+            ar = arity[:, step]
+            tgt_emb = self.action_emb(tgt)
+            f_leaf = self.leaf_proj(torch.cat([tgt_emb, c_s], dim=-1))
+            f_un = self.fold_unary(torch.cat([tgt_emb, v_top1, c_s], dim=-1))
+            f_bin = self.fold_binary(torch.cat([tgt_emb, v_top2, v_top1, c_s], dim=-1))
+
+            fvec = torch.where(
+                (ar == 1).unsqueeze(-1),
+                f_leaf,
+                torch.where((ar == 2).unsqueeze(-1), f_un, torch.where((ar == 3).unsqueeze(-1), f_bin, zero_slot)),
+            )
+            p_slot = parent_slot[:, step]
+            prev_sh = shs_stack[b_arange, p_slot]
+            new_sh = self.stack_gru(fvec, prev_sh)
+            vecs_list.append(fvec)
+            shs_list.append(new_sh)
+
+            prev_act = torch.where(act_mask, tgt, prev_act)
+            c_prev = c_s
+
+        action_loss = total_loss / total_tokens
+        return action_loss + rune_loss_weight * aux_loss, all_correct.float().mean()
+
+
+def compile_teacher_forcing_plan(
+    A_arr: np.ndarray,
+    L_arr: np.ndarray,
+    *,
+    max_steps: int = 32,
+) -> dict[str, np.ndarray]:
+    """Precompile deterministic stack slots & validity masks on CPU for GPU-native training."""
+    N = len(L_arr)
+    T = int(L_arr.max())
+    actions = np.zeros((N, T), dtype=np.int64)
+    active = np.zeros((N, T), dtype=bool)
+    masks = np.zeros((N, T, NUM_ACTIONS), dtype=bool)
+    top1_slot = np.zeros((N, T), dtype=np.int64)
+    top2_slot = np.zeros((N, T), dtype=np.int64)
+    parent_slot = np.zeros((N, T), dtype=np.int64)
+    depth_feat = np.zeros((N, T), dtype=np.float32)
+    arity = np.zeros((N, T), dtype=np.int8)
+
+    for i in range(N):
+        seq_len = int(L_arr[i])
+        stack_nodes: list[Node] = []
+        stack_slots: list[int] = []
+        for step in range(seq_len):
+            tgt = int(A_arr[i, step])
+            actions[i, step] = tgt
+            active[i, step] = True
+            n = len(stack_slots)
+            top1_slot[i, step] = stack_slots[-1] if n >= 1 else 0
+            top2_slot[i, step] = stack_slots[-2] if n >= 2 else 0
+            depth_feat[i, step] = min(n, 8) / 8.0
+
+            m = valid_action_mask(stack_nodes, step=step, max_steps=max_steps)
+            m[tgt] = True
+            masks[i, step] = m
+
+            act = Action(tgt)
+            if act == Action.DONE:
+                arity[i, step] = 0
+            elif act == Action.LEAF:
+                arity[i, step] = 1
+                parent_slot[i, step] = stack_slots[-1] if stack_slots else 0
+                stack_nodes.append(Leaf())
+                stack_slots.append(step + 1)
+            elif act in UNARY_MAP:
+                arity[i, step] = 2
+                u = stack_nodes.pop()
+                stack_slots.pop()
+                parent_slot[i, step] = stack_slots[-1] if stack_slots else 0
+                stack_nodes.append(UNARY_MAP[act](u))
+                stack_slots.append(step + 1)
+            elif act in BINARY_MAP:
+                arity[i, step] = 3
+                r_node = stack_nodes.pop()
+                l_node = stack_nodes.pop()
+                stack_slots.pop()
+                stack_slots.pop()
+                parent_slot[i, step] = stack_slots[-1] if stack_slots else 0
+                stack_nodes.append(BINARY_MAP[act](l_node, r_node))
+                stack_slots.append(step + 1)
+
+    return {
+        "actions": actions,
+        "active": active,
+        "masks": masks,
+        "top1_slot": top1_slot,
+        "top2_slot": top2_slot,
+        "parent_slot": parent_slot,
+        "depth_feat": depth_feat,
+        "arity": arity,
+    }
+
