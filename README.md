@@ -1,35 +1,54 @@
-# Retrofit
+# Retrofit · argon
 
-**Mechanistic ODE structure discovery from sparse time-series data.**
+**Exact sparse dots → the shortest formula that rides like them, written in a grammar with one
+atom and five laws, exported as an ODE.**
 
-Dots -> C2 interpolating rail -> T2L ride (signed 1D trace) -> Stage I reader (rune word, no numbers) -> Stage II fit -> Antimony model.
+```
+dots ─► rail ─► T2L ride ─► letters ─► literal word ─► compress (grammar + T2L judge) ─► values ─► .ant
+```
 
-## Quickstart
+| step | module | what it does |
+|---|---|---|
+| dots | `argon/series.py` | load a CSV, put it in the unit box; dots are exact (repeated times are rejected) |
+| rail | `argon/rail.py` | natural cubic C² spline through every dot, sampled by arc length in a fixed frame |
+| ride | `argon/t2l.py` | the T2L (trolley, steel cable, load) rides the rail: moment, sway, tension, motor |
+| read | `argon/letters.py`, `argon/word.py` | letters A B C D / ε read on the trace (sign y', sign y''); the literal word |
+| grammar | `argon/grammar/` | trees (`tree.py`), normal form (`normal.py`), honest cost (`cost.py`), word side of each law (`language.py`), piece library (`library.py`) |
+| values | `argon/fit.py` | Stage II: any tree's numbers, warm-started on the rail, refined on the dots |
+| judge | `argon/judge.py` | does a candidate ride like the data? observation-model gap, per-dot rule, word check |
+| compress | `argon/compress.py` | literal word first, then span rewrites and a best-first assembly of the cheapest tree |
+| export | `argon/export.py` | Antimony with chain-rule rate rules (switched system for concatenations), checked in libRoadRunner |
+| suggest | `argon/suggest/` | learned ranking of library pieces per span (trained on Modal); only reorders, never invents |
+| pipeline | `argon/pipeline.py` | the steps above as one CLI |
+
+## Run
 
 ```bash
-uv sync
-uv run pytest -v
-uv run python -m src.pipeline.run data/examples/01_exp_decay.csv --out out/
+uv sync --extra eval
+uv run pytest
+uv run python -m argon.pipeline data/examples/04_decay_wave.csv --out out/
 ```
 
-## Pipeline (neon)
+`out/<name>/`: `result.json`, `model.ant`, `curve.csv`, `ride.png`.
 
-```
-python -m src.pipeline.run your_series.csv --out out/
-```
+## Grammar
 
-One folder per run in `out/<csv name>/`: `rail.png` (dots, straight segments, C² rail, inflated shape),
-`t2l.png` (the signed 1D T2L trace Stage I reads, with the literal rune word), `model.ant` (Antimony),
-`curve.csv`, `result.json`.
+One atom, the line `ε = a + b·t`. Five laws: concatenation `⧺`, power `u^r` (a looping block is
+a wave `wave∘ε = sin(a + b·t)`), sum `+`, product `×`, composition with `exp` and `ln`.
+Subtraction is a sum with a negative weight, division a product with a power −1, the logistic
+is `(w·exp∘ε + c)^-1`. Every law has a word side (what it does to letters), proved in
+`argon/grammar/language.py` and tested in `tests/test_language.py`.
 
-```
-src/flow/stage/symbolic/  preprocess -> model (rail) -> inference (T2L + Stage I reader) -> postprocess
-src/flow/stage/numeric/   optimisation (pick by ride match, compress, ODE / switch / PCLIP) -> fitting
-src/flow/stage/result.py  Stage 3: figures + .ant
-src/model/reader/         grammar-v5 generator, reader net, training (modal run src/model/reader/modal_app.py)
-lib/                      rail.py, t2l.py, grammar.py
-eval/real_data.py         Theoph, Indometh, Remifentanil (geometric fit)
-eval/human_labels.py      friends' red/blue labels vs T2L zones and the reader
+## Eval
+
+```bash
+python -m eval.biomodels        # dense BioModels truth curves -> data/biomodels/
+python -m eval.cases            # 339 hidden-dot cases -> eval/cases.json
+modal run eval/holdout.py       # argon on every case (Modal fan-out)
 ```
 
-`scripts/retrofit_demo.py` is the untouched 4-step backup demo.
+## Suggester
+
+```bash
+modal run argon/suggest/modal_app.py --n 400000 --epochs 12   # -> models/suggester.pt
+```

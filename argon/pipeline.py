@@ -77,10 +77,23 @@ def with_origin(s: Series) -> Series:
     return s
 
 
-def run(series: Series, seconds: float = 300.0, seed: int = 0, rank=None, per_cost=None) -> Result:
+def run(
+    series: Series,
+    seconds: float = 300.0,
+    seed: int = 0,
+    suggester=None,
+    per_cost: int | None = None,
+) -> Result:
+    """The whole pipeline on one series. `suggester` (a loaded net, see argon.suggest) only
+    orders the pieces tried within each cost."""
     t0 = time.perf_counter()
     judge = make_judge(series.tau, series.v)  # stages 2-3 (rail, ride) live in the judge
     reading = read(judge.trace)  # stage 4
+    rank = None
+    if suggester is not None:
+        from .suggest.model import Ranker
+
+        rank = Ranker(suggester, series.tau, series.v)
     comp = compress(judge, reading, rank, per_cost, max_seconds=seconds, seed=seed)  # 5-6
     ant = gap = None
     if comp.answer is not None:  # stage 7
@@ -155,11 +168,17 @@ def main(argv=None) -> None:
     ap.add_argument("--value-col")
     ap.add_argument("--seconds", type=float, default=300.0, help="search budget")
     ap.add_argument("--no-origin", action="store_true", help="do not add the (0, 0) dot")
+    ap.add_argument("--no-suggester", action="store_true", help="try pieces in library order")
     args = ap.parse_args(argv)
     s = load_csv(args.csv, args.time_col, args.value_col)
     if not args.no_origin:
         s = with_origin(s)
-    result = run(s, args.seconds)
+    net = None
+    if not args.no_suggester:
+        from .suggest.model import CHECKPOINT, load
+
+        net = load() if CHECKPOINT.exists() else None
+    result = run(s, args.seconds, suggester=net)
     folder = write(result, args.out)
     print(json.dumps(result.summary(), indent=2, ensure_ascii=False))
     print(f"-> {folder}")
