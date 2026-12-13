@@ -3,7 +3,7 @@
 Different trees can draw the same family of curves (exp∘ε × exp∘ε and exp∘ε are the same
 family). The rules below rewrite a tree into one canonical tree without changing its family
 on the domain where both sides are defined. They are applied bottom-up until nothing changes.
-Each rule's identity is checked numerically in tests/test_normal_form.py.
+Each rule's identity is checked numerically in tests/test_grammar.py.
 
     N1  concatenation floats to the top      pointwise laws commute with "u before k, v after"
     N2  flatten                              (u + v) + w = u + v + w,  (u × v) × w = u × v × w
