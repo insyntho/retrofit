@@ -79,7 +79,10 @@ if modal is not None:
 
     @app.function(image=image, cpu=1, timeout=900, max_containers=100)
     def remote_case(case: dict, seconds: float, suggest: bool) -> dict:
-        return run_case(case, seconds, suggest)
+        try:
+            return run_case(case, seconds, suggest)
+        except Exception as e:  # one broken case must not stop the run; it is reported
+            return {"id": case["id"], "group": case["group"], "error": repr(e)}
 
     @app.local_entrypoint()
     def modal_main(

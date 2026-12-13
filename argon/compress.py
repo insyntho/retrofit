@@ -330,6 +330,10 @@ def compress(
         bound, _, _, seg, idx = heapq.heappop(heap)
         if bound > best_cost:
             break
+        now = sum(menu(ij).bound(k) for ij, k in zip(seg, idx, strict=True))
+        if now > bound:  # a shared menu moved on since this was queued: requeue at its true bound
+            push(seg, idx)
+            continue
         open_spans = [ij for ij, k in zip(seg, idx, strict=True) if not menu(ij).known(k)]
         if open_spans:  # rewrite one more piece of the first open span, then requeue
             menu(open_spans[0]).step()
