@@ -65,9 +65,9 @@ class Result:
         return self.ranked[0]
 
 
-def run(t, y, models: Models, *, beam_width: int = 8) -> Result:
-    # Stage I
-    rail, trace = preprocess(t, y)
+def run(t, y, models: Models, *, beam_width: int = 8, origin: bool = True) -> Result:
+    # Stage I (origin=True: a (0, 0) dot is added unless the data has a dot at t = 0)
+    rail, trace = preprocess(t, y, origin=origin)
     runes = Level1(models.keeper)(rail, trace)
     beam = beam_search(models.builder, token_features(runes), token_heads(runes), width=beam_width)
     cands, wave = candidates(beam)
