@@ -1,6 +1,6 @@
 """Stage I / step 1: preprocess. Dots -> C2 rail -> causal T2L ride -> trace on N_SAMPLES arc-length samples.
 
-Nothing here is learned. The rail is the natural cubic through the dots; the ride is the trolley + steel cable +
+Nothing here is learned. The rail is the cubic through the dots (not-a-knot ends); the ride is the trolley + steel cable +
 load physics. Everything after this step reads the trace (or what was read off it), never the dots.
 """
 

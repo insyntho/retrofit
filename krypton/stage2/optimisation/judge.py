@@ -198,7 +198,10 @@ def select_best_loo(fits: list[FitResult], rail_data: Rail, trace_data: Trace, v
         st = loo_stats(f, rail_data)
         f.loo = st  # type: ignore[attr-defined]
         e = key(st)
-        bad = (not np.isfinite(e)) or f.saturated
+        # A tree with as many numbers as dots threads every dot, and leave-one-out warm-started from that fit then
+        # scores exactly 0 (proof: gallery/mathmaxx/s3_loo_blind.py). The dots can't judge it, so it's not allowed.
+        too_many = f.k_honest >= len(rail_data.t_dots)
+        bad = (not np.isfinite(e)) or f.saturated or too_many
         out.append(JudgeScore(fit=f, score=float(e) if not bad else 1e3 + float(np.nan_to_num(e, nan=0.0)),
                               e_loo=e, e_obs_ride=float("nan"), e_dense_rail=float(f.rail_rmse),
                               k_honest=f.k_honest, n_knots=f.ast.concat_count(), over_cap=False))

@@ -1,8 +1,8 @@
 """Runes: the only thing Level 1 hands to Level 2.
 
 A rune is a stretch of the T2L moment trace (M = the taut string's baseline) with
-  letter  A B C D  read from (slope sign, bend sign) of the trace on that stretch,
-          A = (+,+), B = (+,-), C = (-,-), D = (-,+)   [same rule as the old word.py]
+  letter  A B C D  read from (trace slope sign, trolley heading sign) on that stretch,
+          A = (up,up), B = (up,down), C = (down,down), D = (down,up)   [see letter_signs]
           ε = a boring stretch (flat / not worth a letter)
   charge  '+'    whole stretch above M
           '-'    whole stretch below M
@@ -51,31 +51,26 @@ class Rune:
         return self.i1 - self.i0
 
 
-def letter_signs(m: np.ndarray, s: np.ndarray, t: np.ndarray, t_dots: np.ndarray) -> np.ndarray:
-    """Per-sample letter index 1..4 (A..D) from the signs of slope and bend of the moment trace. Exact.
+def letter_signs(m: np.ndarray, s: np.ndarray, t: np.ndarray, t_dots: np.ndarray, theta: np.ndarray) -> np.ndarray:
+    """Per-sample letter index 1..4 (A..D). Exact.
 
-    The bend is measured as the change of slope across ONE LOCAL DOT SPACING, not sample to sample. Reason: on a
-    natural cubic rail y'' is a straight line inside each gap and y''' jumps at each dot, so M is a chain of nearly
-    straight pieces with a corner at each dot. Sample to sample, the small leftover bend inside a gap can point
-    the other way from the corner, so the bend sign can flip inside a gap and back at the dot (logistic on 12
-    dots: 19 flips on the rail, 14 of them at dots, vs 11 on the true curve). Across one dot spacing, corner and
-    gap count together = the net bend the dots support. With dense dots the spacing is one sample and this is
-    the plain second difference.
+    Two bits, both ones the dots actually support (gallery/mathmaxx, 2026-12-14):
+      bit 1: is the moment trace going up or down (slope sign of M, ~ 3rd derivative of the curve).
+      bit 2: is the trolley heading up or down (sign of the rail heading angle, ~ 1st derivative).
+    The old bit 2 was the BEND of the trace (~ 4th derivative). Inside each gap a cubic rail has a zero 4th
+    derivative, so that bit was set by spline leftovers: right .48 of the time on 5 dots, .62 on 8.
+    Heading is right .94 / .98.
+      A = (trace up,   heading up)     B = (trace up,   heading down)
+      C = (trace down, heading down)   D = (trace down, heading up)
+    t and t_dots stay in the signature for callers; the letter no longer needs the dot spacing.
     """
-    n = len(m)
-    d1 = np.gradient(m, s)
-    k = np.clip(np.searchsorted(t_dots, t), 1, len(t_dots) - 1)
-    dt_per_sample = np.maximum(np.gradient(t), 1e-12)
-    half = np.maximum(1, np.round(0.5 * (t_dots[k] - t_dots[k - 1]) / dt_per_sample)).astype(np.int64)
-    idx = np.arange(n)
-    d2 = d1[np.clip(idx + half, 0, n - 1)] - d1[np.clip(idx - half, 0, n - 1)]
-    up = d1 >= 0
-    convex = d2 >= 0
+    up = np.gradient(m, s) >= 0
+    head_up = np.asarray(theta) >= 0
     out = np.empty(len(m), dtype=np.int64)
-    out[up & convex] = 1  # A
-    out[up & ~convex] = 2  # B
-    out[~up & ~convex] = 3  # C
-    out[~up & convex] = 4  # D
+    out[up & head_up] = 1  # A
+    out[up & ~head_up] = 2  # B
+    out[~up & ~head_up] = 3  # C
+    out[~up & head_up] = 4  # D
     return out
 
 

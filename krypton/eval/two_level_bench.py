@@ -46,7 +46,8 @@ def _engine(name: str, ckpt: str):
         models = Models.load(ckpt)
 
         def go(t, y):
-            r = run(t, y, models)
+            import os
+            r = run(t, y, models, start=os.environ.get("KR_START", "zero"))
             return r, (lambda tq, fit=None: predict(r, tq) if fit is None else _pred_fit(fit, r.rail, tq)), r.word
         return go
 
