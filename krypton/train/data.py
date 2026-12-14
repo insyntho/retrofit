@@ -1,8 +1,8 @@
 """Synthetic training data for both levels. Every example comes from a curve whose formula we know.
 
 Level 1 keeper labels: a letter run on the rail (built from the sparse dots) is "real" if the TRUE curve's trace
-has the same letter over at least half of that run, and the true curve isn't flat there. (Label convention,
-stated: "flat" = |true moment| < 2% of its peak.)
+has the same letter (and isn't flat) within one dot spacing of that run. Label convention, stated: "flat" =
+|true moment| < 2% of its peak; "within one dot spacing" because sparse dots can't place a rune any finer.
 
 Level 2 teacher moves: the known formula, spelled as shift-reduce moves over the runes Level 1 actually
 produced (inference/level2.gold_moves).
@@ -58,9 +58,13 @@ def keeper_example(seed: int):
     letter_idx = {"A": 1, "B": 2, "C": 3, "D": 4}
     labels = np.zeros(len(runs), dtype=np.float32)
     for k, r in enumerate(runs):
-        j = np.clip(np.searchsorted(truth.t_of_s, r.data["t"]), 0, N_SAMPLES - 1)
-        good = (let_true[j] == letter_idx[r.letter]) & sig_true[j]
-        labels[k] = float(good.mean() >= 0.5)
+        # Sparse dots can't place a rune more precisely than one dot spacing, so the truth is searched within
+        # +-1 local dot spacing of the run: real = the true curve has this letter (not flat) somewhere in there.
+        tc = 0.5 * (r.t0 + r.t1)
+        kk = int(np.clip(np.searchsorted(sc.t_dots, tc), 1, len(sc.t_dots) - 1))
+        pad = float(sc.t_dots[kk] - sc.t_dots[kk - 1])
+        win = (truth.t_of_s >= r.t0 - pad) & (truth.t_of_s <= r.t1 + pad)
+        labels[k] = float(np.any((let_true == letter_idx[r.letter]) & sig_true & win))
     return feats, labels
 
 

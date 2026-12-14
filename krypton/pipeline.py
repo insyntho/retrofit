@@ -46,7 +46,7 @@ class Models:
         ck = torch.load(path, map_location="cpu", weights_only=True)
         k = Keeper()
         k.load_state_dict(ck["keeper"])
-        b = Builder(**ck.get("config", {}))
+        b = Builder(ck.get("config", {}).get("width", 128))
         b.load_state_dict(ck["builder"])
         return cls(k.eval(), b.eval())
 
