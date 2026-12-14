@@ -1,0 +1,13 @@
+device cpu, 4 workers
+keeper data: 55297 runs (65.1% real) from 5000 curves in 12s
+keeper val: accuracy 0.793, real runs found 0.842, kept runs that are real 0.836
+builder data: 58533 train / 2938 val curves in 127s (mean 5.1 runes, 11.2 moves)
+epoch 1/8: train 0.788  val 0.533  moves right 0.802  whole parse right 0.244  (156s)
+epoch 2/8: train 0.507  val 0.496  moves right 0.815  whole parse right 0.288  (182s)
+epoch 3/8: train 0.478  val 0.480  moves right 0.821  whole parse right 0.314  (209s)
+epoch 4/8: train 0.458  val 0.468  moves right 0.827  whole parse right 0.331  (238s)
+epoch 5/8: train 0.441  val 0.455  moves right 0.832  whole parse right 0.356  (265s)
+epoch 6/8: train 0.425  val 0.451  moves right 0.833  whole parse right 0.359  (292s)
+epoch 7/8: train 0.413  val 0.447  moves right 0.834  whole parse right 0.368  (318s)
+epoch 8/8: train 0.406  val 0.447  moves right 0.835  whole parse right 0.363  (343s)
+saved models/kr_fix_cpu.pt
