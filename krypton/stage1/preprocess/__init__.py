@@ -14,23 +14,26 @@ from krypton.stage1.preprocess.t2l import Trace, ride
 N_SAMPLES = 1024  # samples per string (Edy's number)
 
 
-def with_origin(t, y) -> tuple[np.ndarray, np.ndarray]:
-    """Edy's origin rule: put a dot at (0, 0) unless the data already has a dot at t = 0.
-
-    Without it the rail starts at the first measured dot and Stage II extrapolates back towards t = 0 freely.
-    Only added when every time is > 0 (a dot at t <= 0 means the data already covers the start).
+def with_origin(t, y, start: str = "zero") -> tuple[np.ndarray, np.ndarray]:
+    """Edy's origin rule: every curve starts at t = 0. If the data has no dot at t <= 0, add one at t = 0:
+      start="zero"  (0, 0)           the usual case (things start at 0)
+      start="flat"  (0, first y)     the curve was already there: flat from the axis to the first dot
+      start="none"  add nothing
+    The dots alone can't tell "zero" from "flat" (both pass through every dot), so it's a setting, default zero.
     """
     t = np.asarray(t, float)
     y = np.asarray(y, float)
-    if len(t) and float(t.min()) > 0.0:
-        return np.concatenate([[0.0], t]), np.concatenate([[0.0], y])
-    return t, y
+    if start == "none" or not len(t) or float(t.min()) <= 0.0:
+        return t, y
+    if start not in ("zero", "flat"):
+        raise ValueError(f"start must be zero, flat or none, got {start!r}")
+    y0 = 0.0 if start == "zero" else float(y[np.argmin(t)])
+    return np.concatenate([[0.0], t]), np.concatenate([[y0], y])
 
 
-def preprocess(t, y, *, n: int = N_SAMPLES, origin: bool = True) -> tuple[Rail, Trace]:
-    """origin=True applies with_origin first, so the rail, the runes and Stage II all see the (0, 0) dot."""
-    if origin:
-        t, y = with_origin(t, y)
+def preprocess(t, y, *, n: int = N_SAMPLES, start: str = "zero") -> tuple[Rail, Trace]:
+    """Applies with_origin first, so the rail, the runes and Stage II all see the t = 0 dot."""
+    t, y = with_origin(t, y, start)
     rail = build_rail(np.asarray(t, float), np.asarray(y, float), n=n)
     return rail, ride(rail)
 
