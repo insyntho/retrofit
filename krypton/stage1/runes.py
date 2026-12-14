@@ -54,11 +54,13 @@ class Rune:
 def letter_signs(m: np.ndarray, s: np.ndarray, t: np.ndarray, t_dots: np.ndarray) -> np.ndarray:
     """Per-sample letter index 1..4 (A..D) from the signs of slope and bend of the moment trace. Exact.
 
-    The bend is measured as the change of slope across ONE LOCAL DOT SPACING, not sample to sample. Reason (math,
-    not taste): the rail is a natural cubic, so y'' is piecewise linear between dots and the moment's bend is
-    concentrated AT the dots (y'''' is a row of spikes there). Sample-to-sample, the bend sign just flickers at
-    every dot. Across one dot spacing it is the bend the dots actually support. With dense dots the spacing is
-    one sample and this is the plain second difference.
+    The bend is measured as the change of slope across ONE LOCAL DOT SPACING, not sample to sample. Reason: on a
+    natural cubic rail y'' is a straight line inside each gap and y''' jumps at each dot, so M is a chain of nearly
+    straight pieces with a corner at each dot. Sample to sample, the small leftover bend inside a gap can point
+    the other way from the corner, so the bend sign can flip inside a gap and back at the dot (logistic on 12
+    dots: 19 flips on the rail, 14 of them at dots, vs 11 on the true curve). Across one dot spacing, corner and
+    gap count together = the net bend the dots support. With dense dots the spacing is one sample and this is
+    the plain second difference.
     """
     n = len(m)
     d1 = np.gradient(m, s)
