@@ -1,0 +1,20 @@
+device cuda, 12 workers
+keeper data: 803272 runs (62.0% real) from 20000 curves in 72s
+keeper val: accuracy 0.828, real runs found 0.838, kept runs that are real 0.881
+builder data: 397168 train / 19854 val curves in 1361s (mean 14.5 runes, 20.6 moves)
+epoch 1/15: train 0.336  val 0.271  moves right 0.901  whole parse right 0.300  (1427s)
+epoch 2/15: train 0.259  val 0.253  moves right 0.907  whole parse right 0.348  (1491s)
+epoch 3/15: train 0.248  val 0.246  moves right 0.910  whole parse right 0.374  (1555s)
+epoch 4/15: train 0.244  val 0.244  moves right 0.910  whole parse right 0.365  (1619s)
+epoch 5/15: train 0.240  val 0.242  moves right 0.911  whole parse right 0.388  (1683s)
+epoch 6/15: train 0.237  val 0.239  moves right 0.913  whole parse right 0.389  (1747s)
+epoch 7/15: train 0.234  val 0.235  moves right 0.914  whole parse right 0.404  (1811s)
+epoch 8/15: train 0.230  val 0.233  moves right 0.915  whole parse right 0.411  (1875s)
+epoch 9/15: train 0.226  val 0.229  moves right 0.916  whole parse right 0.431  (1939s)
+epoch 10/15: train 0.221  val 0.226  moves right 0.918  whole parse right 0.430  (2003s)
+epoch 11/15: train 0.217  val 0.224  moves right 0.918  whole parse right 0.442  (2067s)
+epoch 12/15: train 0.212  val 0.223  moves right 0.918  whole parse right 0.443  (2131s)
+epoch 13/15: train 0.209  val 0.223  moves right 0.919  whole parse right 0.449  (2195s)
+epoch 14/15: train 0.206  val 0.223  moves right 0.919  whole parse right 0.450  (2259s)
+epoch 15/15: train 0.204  val 0.223  moves right 0.919  whole parse right 0.449  (2324s)
+saved /content/out/krypton_two_level.pt
