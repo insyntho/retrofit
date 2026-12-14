@@ -6,10 +6,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from krypton.fit.fitter import FitResult
+from krypton.stage2.fitting.fitter import FitResult
 from krypton.grammar.eval_ast import eval_basis_columns
-from krypton.sense.rail import Rail, build_rail
-from krypton.sense.t2l import Trace, ride
+from krypton.stage1.preprocess.rail import Rail, build_rail
+from krypton.stage1.preprocess.t2l import Trace, ride
 
 
 @dataclass
@@ -141,7 +141,7 @@ def loo_stats(fit: FitResult, rail_data: Rail) -> dict:
     """
     from scipy.optimize import least_squares
 
-    from krypton.fit.fitter import _fit_bounds, dot_residual_fn
+    from krypton.stage2.fitting.fitter import _fit_bounds, dot_residual_fn
     from krypton.grammar.eval_ast import collect_param_specs, solve_varpro
 
     t, y = rail_data.t_dots, rail_data.y_dots

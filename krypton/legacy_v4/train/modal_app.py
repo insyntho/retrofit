@@ -39,7 +39,8 @@ def gen_shard(seed: int, n_samples: int = CHUNK) -> str:
     import numpy as np
 
     from krypton.grammar.sampler import sample_curve
-    from krypton.sense import charged_rune_labels, dots_to_tensor
+    from krypton.legacy_v4.word import charged_rune_labels
+    from krypton.stage1.preprocess.t2l import dots_to_tensor
 
     path = f"/data/krypton_v4_shard_{seed:05d}.npz"
     if pathlib.Path(path).exists():
@@ -85,8 +86,8 @@ def train_gpu(
     import torch
 
     from krypton.grammar.compiler import actions_to_ast
-    from krypton.model import KryptonModel, beam_search
-    from krypton.model.folder import compile_teacher_forcing_plan
+    from krypton.legacy_v4.model import KryptonModel, beam_search
+    from krypton.legacy_v4.model.folder import compile_teacher_forcing_plan
 
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True

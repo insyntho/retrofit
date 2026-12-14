@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from krypton.sense.rail import Rail, build_rail
+from krypton.stage1.preprocess.rail import Rail, build_rail
 
 ZETA = 0.2
 SWAY_WAVELENGTH = 0.08

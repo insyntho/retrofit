@@ -8,8 +8,9 @@ import numpy as np
 import torch
 
 from krypton.grammar.sampler import CURRICULUM_ARCHETYPES, sample_curve
-from krypton.model import KryptonModel, beam_search
-from krypton.sense import charged_rune_labels, dots_to_tensor
+from krypton.legacy_v4.model import KryptonModel, beam_search
+from krypton.legacy_v4.word import charged_rune_labels
+from krypton.stage1.preprocess.t2l import dots_to_tensor
 
 
 def run_overfit_gate(n_curves: int = 100, epochs: int = 90, batch_size: int = 25, seed: int = 0) -> float:

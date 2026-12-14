@@ -21,11 +21,11 @@ import torch
 from scipy.interpolate import CubicSpline
 
 from krypton.eval.sparse_bench import score
-from krypton.fit.fitter import fit_ast
+from krypton.stage2.fitting.fitter import fit_ast
 from krypton.grammar.eval_ast import eval_basis_columns
-from krypton.model import KryptonModel
-from krypton.pipeline import run_krypton
-from krypton.sense.rail import build_rail
+from krypton.legacy_v4.model import KryptonModel
+from krypton.legacy_v4.pipeline import run_krypton
+from krypton.stage1.preprocess.rail import build_rail
 
 warnings.filterwarnings("ignore")
 

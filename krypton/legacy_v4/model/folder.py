@@ -11,7 +11,7 @@ import torch.nn.functional as F
 
 from krypton.grammar.ast import BINARY_MAP, NUM_ACTIONS, UNARY_MAP, Action, Leaf, Node
 from krypton.grammar.compiler import valid_action_mask
-from krypton.model.encoder import S4DEncoder
+from krypton.legacy_v4.model.encoder import S4DEncoder
 
 
 @dataclass

@@ -1,4 +1,17 @@
-"""End-to-end Krypton pipeline: CSV/dots -> S4D Charged-Rune Wrapper -> Beam(8) -> Stage II -> .ant."""
+"""Krypton, two levels (Edy's spec). One function, one step per line.
+
+  Stage I  - symbolic
+    1 preprocess    dots -> rail -> T2L trace (1024 samples)              stage1/preprocess
+    2 model         keeper (L1) + builder (L2) networks                   stage1/model
+    3 inference     L1: growing window -> charged runes, ε, refine        stage1/inference/level1.py
+                    L2: shift-reduce with the laws over the runes ONLY    stage1/inference/level2.py
+    4 postprocess   dedupe, knot hints, + ε, + rep_K if a wave showed up  stage1/postprocess
+  Stage II - numeric
+    1 fitting       each candidate fit to the dots                        stage2/fitting
+    2 optimisation  leave-one-out pick                                    stage2/optimisation
+
+python -m krypton.pipeline data.csv --checkpoint models/krypton_two_level.pt
+"""
 
 from __future__ import annotations
 
@@ -10,140 +23,86 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from krypton.export.antimony import export_antimony
-from krypton.fit.fitter import FitResult, fit_ast, fit_ast_dots
-from krypton.fit.judge import JudgeScore, select_best, select_best_loo
-from krypton.fit.periodic import fit_periodic_candidates
-from krypton.grammar.ast import Binary, Leaf, Node, Unary, Wave
-from krypton.model.beam import beam_search
-from krypton.model.folder import KryptonModel
-from krypton.sense.rail import Rail
-from krypton.sense.t2l import Trace, dots_to_tensor
-from krypton.sense.word import CHARGED_RUNE_NAMES, diagnostic_word
-
-
-def _has_wave(n: Node) -> bool:
-    if isinstance(n, Wave):
-        return True
-    if isinstance(n, Unary):
-        return _has_wave(n.child)
-    if isinstance(n, Binary):
-        return _has_wave(n.left) or _has_wave(n.right)
-    return False
+from krypton.stage1.inference.level1 import Level1, word
+from krypton.stage1.inference.level2 import beam_search
+from krypton.stage1.model.builder import Builder
+from krypton.stage1.model.keeper import Keeper
+from krypton.stage1.postprocess import Candidate, candidates
+from krypton.stage1.preprocess import Rail, Trace, preprocess
+from krypton.stage1.runes import Rune
+from krypton.stage1.tokens import token_features, token_heads
+from krypton.stage2.fitting.fitter import fit_ast_dots
+from krypton.stage2.fitting.periodic import fit_periodic_candidates
+from krypton.stage2.optimisation.judge import JudgeScore, select_best_loo
 
 
 @dataclass
-class PipelineOutput:
-    best: JudgeScore
-    ranked: list[JudgeScore]
-    antimony: str
+class Models:
+    keeper: Keeper | None
+    builder: Builder
+
+    @classmethod
+    def load(cls, path) -> Models:
+        ck = torch.load(path, map_location="cpu", weights_only=True)
+        k = Keeper()
+        k.load_state_dict(ck["keeper"])
+        b = Builder(ck.get("config", {}).get("width", 128))
+        b.load_state_dict(ck["builder"])
+        return cls(k.eval(), b.eval())
+
+
+@dataclass
+class Result:
     rail: Rail
     trace: Trace
-    predicted_charged_runes: list[str]
-    diagnostic_word: str
+    runes: list[Rune]
+    word: str
+    candidates: list[Candidate]
+    ranked: list[JudgeScore]
+
+    @property
+    def best(self) -> JudgeScore:
+        return self.ranked[0]
 
 
-def run_krypton(
-    t,
-    y,
-    model: KryptonModel,
-    *,
-    beam_width: int = 8,
-    n_starts: int = 48,
-    extra_candidates: list[Node] | None = None,
-    stage2: str = "v4",
-) -> PipelineOutput:
-    """Run full Stage I + Stage II + Antimony export on exact dots (t, y)."""
-    x_np, rail, trace = dots_to_tensor(t, y, n=256)
-    x_t = torch.from_numpy(x_np).unsqueeze(0)
-
-    # Read Stage 1A's learned 17-class charged runes for interpretability!
-    was_training = model.training
-    model.eval()
-    with torch.no_grad():
-        _, _, rune_logits = model.encoder(x_t.to(next(model.parameters()).device))
-        rune_ids = rune_logits[0].argmax(dim=-1).cpu().tolist()
-    model.train(was_training)
-
-    # Compress consecutive identical charged-rune predictions for readable summary
-    runes_compact: list[str] = []
-    for rid in rune_ids:
-        name = CHARGED_RUNE_NAMES[rid]
-        if not runes_compact or runes_compact[-1] != name:
-            runes_compact.append(name)
-
-    # Masked beam search -> top-K distinct canonical ASTs (+ model-predicted CONCAT knot hints)
-    beams = beam_search(model, x_t, beam_width=beam_width, max_steps=24)
-    cand_map: dict[Node, list[float] | None] = {b.ast: (b.pred_knots or None) for b in beams}
-    if extra_candidates:
-        for c in extra_candidates:
-            cand_map.setdefault(c, None)
-    cand_map.setdefault(Leaf(), None)
-
-    # Fit each candidate with vectorized VarPro + rank with closed-form Hat-Matrix LOO CV judge
-    if stage2 == "v4":
-        fits: list[FitResult] = [
-            fit_ast(ast, rail, n_starts=n_starts, hint_knots=knots) for ast, knots in cand_map.items()
-        ]
-        ranked = select_best(fits, rail, trace)
-    else:  # "dots": dots-only Stage II + weight-free leave-one-out-refit judge
-        fits = [fit_ast_dots(ast, rail, hint_knots=knots) for ast, knots in cand_map.items()]
-        # The net proposed a wave -> also offer the repeat operator (its K>=1 generalization) to the judge.
-        if any(_has_wave(a) for a in cand_map):
-            fits += fit_periodic_candidates(rail)
-        ranked = select_best_loo(fits, rail, trace)
-    best = ranked[0]
-    try:
-        ant = export_antimony(best.fit, rail)
-    except Exception as e:  # rep_K has no Antimony exporter yet
-        ant = f"// no Antimony export for {best.fit.ast.pretty()}: {e}"
+def run(t, y, models: Models, *, beam_width: int = 8) -> Result:
+    # Stage I
+    rail, trace = preprocess(t, y)
+    runes = Level1(models.keeper)(rail, trace)
+    beam = beam_search(models.builder, token_features(runes), token_heads(runes), width=beam_width)
+    cands, wave = candidates(beam)
+    # Stage II
+    fits = [fit_ast_dots(c.tree, rail, hint_knots=c.knots or None) for c in cands]
+    if wave:
+        fits += fit_periodic_candidates(rail)
+    ranked = select_best_loo(fits, rail, trace)
+    return Result(rail, trace, runes, word(runes), cands, ranked)
 
 
-    return PipelineOutput(
-        best=best,
-        ranked=ranked,
-        antimony=ant,
-        rail=rail,
-        trace=trace,
-        predicted_charged_runes=runes_compact,
-        diagnostic_word=diagnostic_word(rail),
-    )
+def predict(res: Result, t_query) -> np.ndarray:
+    """Evaluate the winning formula at real times (undoes the unit-box normalization)."""
+    from krypton.grammar.eval_ast import eval_basis_columns
+
+    f, rail = res.best.fit, res.rail
+    tau = (np.asarray(t_query, float) - rail.t_min) / rail.t_span
+    with np.errstate(all="ignore"):
+        phi, _ = eval_basis_columns(f.ast, f.theta, tau, t_dense=f.t_dense)
+    return rail.y_min + rail.y_span * (phi @ f.coefs)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run Krypton on a 2-column (t, y) CSV.")
-    parser.add_argument("csv", type=Path, help="Input CSV with columns t,y")
-    parser.add_argument("--checkpoint", type=Path, required=True, help="Trained KryptonModel .pt checkpoint")
-    parser.add_argument("--out", type=Path, default=Path("out/krypton_run"), help="Output directory")
-    parser.add_argument("--beam", type=int, default=8)
-    args = parser.parse_args()
-
-    data = np.loadtxt(args.csv, delimiter=",", skiprows=1)
-    t, y = data[:, 0], data[:, 1]
-
-    ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
-    model = KryptonModel()
-    model.load_state_dict(ckpt["model"] if "model" in ckpt else ckpt, strict=False)
-
-    out = run_krypton(t, y, model, beam_width=args.beam)
-    args.out.mkdir(parents=True, exist_ok=True)
-    (args.out / "model.ant").write_text(out.antimony)
-    summary = {
-        "best_ast": out.best.fit.ast.pretty(),
-        "score": out.best.score,
-        "e_obs_ride": out.best.e_obs_ride,
-        "e_dense_rail": out.best.e_dense_rail,
-        "dot_rmse": out.best.fit.dot_rmse,
-        "k_honest": out.best.k_honest,
-        "diagnostic_word": out.diagnostic_word,
-        "charged_runes": out.predicted_charged_runes,
-        "top_candidates": [
-            {"ast": s.fit.ast.pretty(), "score": s.score, "dot_rmse": s.fit.dot_rmse, "k": s.k_honest}
-            for s in out.ranked[:5]
-        ],
-    }
-    (args.out / "result.json").write_text(json.dumps(summary, indent=2))
-    print(json.dumps(summary, indent=2))
+    ap = argparse.ArgumentParser(description="Run two-level Krypton on a 2-column (t, y) CSV.")
+    ap.add_argument("csv", type=Path)
+    ap.add_argument("--checkpoint", type=Path, required=True)
+    ap.add_argument("--beam", type=int, default=8)
+    a = ap.parse_args()
+    d = np.loadtxt(a.csv, delimiter=",", skiprows=1)
+    res = run(d[:, 0], d[:, 1], Models.load(a.checkpoint), beam_width=a.beam)
+    print(json.dumps({
+        "runes": res.word,
+        "best": res.best.fit.ast.pretty(),
+        "top": [{"tree": s.fit.ast.pretty(), "loo": s.score, "k": s.k_honest} for s in res.ranked[:5]],
+    }, indent=2, ensure_ascii=False))
 
 
 if __name__ == "__main__":

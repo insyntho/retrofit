@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from krypton.fit.fitter import FitResult
+from krypton.stage2.fitting.fitter import FitResult
 from krypton.grammar.ast import (
     Add,
     Affine,
@@ -32,7 +32,7 @@ from krypton.grammar.ast import (
     Wave,
 )
 from krypton.grammar.eval_ast import EXP_CLAMP, POS_FLOOR
-from krypton.sense.rail import Rail
+from krypton.stage1.preprocess.rail import Rail
 
 
 def _fmt(v: float) -> str:

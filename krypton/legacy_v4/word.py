@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from krypton.sense.rail import Rail
-from krypton.sense.t2l import Trace
+from krypton.stage1.preprocess.rail import Rail
+from krypton.stage1.preprocess.t2l import Trace
 
 MIN_TURN = np.pi / 8
 

@@ -9,7 +9,7 @@ import sys
 
 import numpy as np
 
-from krypton.fit.judge import JUDGE_VARIANTS
+from krypton.stage2.optimisation.judge import JUDGE_VARIANTS
 
 
 def pick(row, variant):

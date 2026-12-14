@@ -10,7 +10,7 @@ import torch.nn.functional as F
 from krypton.grammar.ast import Action, Node
 from krypton.grammar.compiler import ast_to_actions, valid_action_mask
 from krypton.grammar.normal_form import canonicalize, has_subsumed_pattern
-from krypton.model.folder import KryptonModel, StackFrame
+from krypton.legacy_v4.model.folder import KryptonModel, StackFrame
 
 
 @dataclass
