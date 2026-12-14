@@ -24,5 +24,23 @@ cmd = [sys.executable, "-m", "krypton.train.train", "--n-keeper", str(N_KEEPER),
        "--out", "/content/out/krypton_two_level.pt"]
 print("running:", " ".join(cmd), flush=True)
 env = dict(os.environ, PYTHONPATH="/content/krypton_src")
-p = subprocess.run(cmd, cwd="/content/krypton_src", env=env)
-print("exit code", p.returncode, flush=True)
+# Stream the trainer's output line by line (the Colab CLI only sees what THIS process prints) and print a
+# heartbeat while data generation is quiet, so the CLI never thinks the kernel went silent.
+import threading
+import time
+
+p = subprocess.Popen(cmd, cwd="/content/krypton_src", env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                     text=True, bufsize=1)
+t_start = time.time()
+
+
+def heartbeat():
+    while p.poll() is None:
+        time.sleep(20)
+        print(f"  ... still running ({(time.time() - t_start) / 60:.0f} min)", flush=True)
+
+
+threading.Thread(target=heartbeat, daemon=True).start()
+for line in p.stdout:
+    print(line, end="", flush=True)
+print("exit code", p.wait(), flush=True)
