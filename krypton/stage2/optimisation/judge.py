@@ -198,7 +198,12 @@ def select_best_loo(fits: list[FitResult], rail_data: Rail, trace_data: Trace, v
         st = loo_stats(f, rail_data)
         f.loo = st  # type: ignore[attr-defined]
         e = key(st)
-        bad = (not np.isfinite(e)) or f.saturated
+        # Blind spot (proof: gallery/mathmaxx/s3_loo_blind.py): a tree with at least as many numbers as dots that
+        # threads every dot gets leave-one-out = 0 exactly, because each warm-started fold never moves. That 0 says
+        # nothing, so the tree can't be judged by the dots and is not allowed. Only the blind case is barred: an
+        # exact tree with fewer numbers than dots also scores ~0 but its folds really predicted the held-out dot.
+        blind = e < 1e-6 and f.k_honest >= len(rail_data.t_dots)
+        bad = (not np.isfinite(e)) or f.saturated or blind
         out.append(JudgeScore(fit=f, score=float(e) if not bad else 1e3 + float(np.nan_to_num(e, nan=0.0)),
                               e_loo=e, e_obs_ride=float("nan"), e_dense_rail=float(f.rail_rmse),
                               k_honest=f.k_honest, n_knots=f.ast.concat_count(), over_cap=False))

@@ -58,7 +58,7 @@ class Level1:
     def raw_runs(self, rail: Rail, tr: Trace) -> tuple[list[Rune], np.ndarray, dict]:
         m, s, t = tr.moment, tr.s, tr.t_of_s
         ctx = string_context(m, s, tr.sway, tr.tension)
-        letters = letter_signs(m, s, t, rail.t_dots)
+        letters = letter_signs(m, s, t, rail.t_dots, rail.theta)
         runs = []
         feats = []
         for i0, i1, li in growing_window(letters):

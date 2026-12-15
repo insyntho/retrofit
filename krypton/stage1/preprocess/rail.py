@@ -1,4 +1,4 @@
-"""Standalone C2 natural cubic spline rail parameterized by arc length (N = 256)."""
+"""Standalone C2 cubic spline rail (not-a-knot ends) parameterized by arc length (N = 256)."""
 
 from __future__ import annotations
 
@@ -60,13 +60,15 @@ def build_rail(
     dense: int = 4096,
     y_span_override: float | None = None,
 ) -> Rail:
-    """Build a C2 natural cubic spline rail resampled uniformly by arc length."""
+    """Build a C2 cubic spline rail (not-a-knot ends) resampled uniformly by arc length."""
     tn, yn, t_min, t_span, y_min, y_span = normalize_dots(t, y)
     if y_span_override is not None:
         y_span = max(float(y_span_override), 1e-12)
         yn = (np.asarray(y, dtype=np.float64)[np.argsort(np.asarray(t, dtype=np.float64))] - y_min) / y_span
 
-    spline = CubicSpline(tn, yn, bc_type="natural")
+    # Ends come from the dots (not-a-knot: first/last two gaps share one cubic), not forced flat.
+    # "natural" pinned the bend to 0 at both ends and erased real start bends (2026-12-14, see_it_ends.png).
+    spline = CubicSpline(tn, yn, bc_type="not-a-knot" if len(tn) >= 4 else "natural")
     tt = np.linspace(0.0, 1.0, dense)
     # Frame aspect ratio: width FRAME_W, height 1.0
     sx = FRAME_W

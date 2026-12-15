@@ -53,7 +53,7 @@ def keeper_example(seed: int):
     runs, feats, _ = Level1().raw_runs(rail, tr)
     truth = build_rail(sc.t_dense, sc.y_dense, n=N_SAMPLES, y_span_override=float(np.ptp(sc.y_dots)))
     m_true = truth.kappa
-    let_true = letter_signs(m_true, truth.s, truth.t_of_s, truth.t_dots)
+    let_true = letter_signs(m_true, truth.s, truth.t_of_s, truth.t_dots, truth.theta)
     sig_true = np.abs(m_true) >= FLAT_LABEL * max(float(np.abs(m_true).max()), 1e-12)
     letter_idx = {"A": 1, "B": 2, "C": 3, "D": 4}
     labels = np.zeros(len(runs), dtype=np.float32)
