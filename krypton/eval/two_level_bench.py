@@ -47,7 +47,7 @@ def _engine(name: str, ckpt: str):
 
         def go(t, y):
             import os
-            r = run(t, y, models, start=os.environ.get("KR_START", "zero"))
+            r = run(t, y, models, start=os.environ.get("KR_START", "zero"), stage2=os.environ.get("KR_STAGE2", "rail"))
             return r, (lambda tq, fit=None: predict(r, tq) if fit is None else _pred_fit(fit, r.rail, tq)), r.word
         return go
 
@@ -86,9 +86,47 @@ def run_case(c: dict, go, kind: str) -> dict:
     else:
         span = max(float(np.ptp(y)), 1e-12)
         err = lambda fit: float(abs(pred([c["t_hide"]], fit)[0] - c["y_hide"]) / span)  # noqa: E731
-    row["beam"] = [{"tree": s.fit.ast.pretty(), "loo": s.score, "k": s.k_honest, "err": err(s.fit)} for s in r.ranked]
+    row["beam"] = [{"tree": s.fit.ast.pretty(), "loo": s.score, "k": s.k_honest, "err": err(s.fit),
+                    "word": getattr(s, "word", None), "word_ok": getattr(s, "word_ok", None),
+                    "gap": getattr(s, "gap", float(s.fit.rail_rmse)), "excess": getattr(s, "excess", None)} for s in r.ranked]
+    if hasattr(r, "rail_word") and r.rail_word:
+        rl = r.rail
+        row["rail_word"] = r.rail_word
+        row["n_rail"] = len(rl.t_dots)
+        row["word_ok"] = row["beam"][0]["word_ok"]
+        row["gap"] = row["beam"][0]["gap"]
+        row["k"] = row["beam"][0]["k"]
+        row["use_rail"] = bool(r.use_rail)
+        row["in_band"] = [bool(getattr(sc, "in_band", False)) for sc in r.ranked]
+        if r.ranked_word:
+            w0 = r.ranked_word[0]
+            row["word_judge"] = {"tree": w0.fit.ast.pretty(), "k": w0.k_honest, "word_ok": w0.word_ok,
+                                 "gap": w0.gap, "err": err(w0.fit)}
+        spl = lambda tq: rl.y_min + rl.y_span * rl.spline((np.asarray(tq, float) - rl.t_min) / rl.t_span)  # noqa: E731
+        if kind == "sparse":
+            row["spline_err"] = score(spl(c["tg"]), c)
+        else:
+            row["spline_err"] = float(abs(spl([c["t_hide"]])[0] - c["y_hide"]) / max(float(np.ptp(y)), 1e-12))
     row["err"] = row["beam"][0]["err"]
     row["tree"] = row["beam"][0]["tree"]
+    if row.get("use_rail"):
+        row["err"], row["tree"] = row["spline_err"], "rail"
+    if getattr(r, "rail_word", ""):
+        # Edy 12-15: one shape, the ML reads it; Stage II fits the numbers on the dots. So also record
+        #   top1       the builder's own first tree (no judge at all), fit to the rail
+        #   top1_dots  that same tree, numbers fit on the dots
+        #   pick_dots  the band judge's tree, numbers fit on the dots (rail if the judge fell back to the rail)
+        from krypton.stage2.fitting.fitter import fit_ast_dots
+
+        c0 = r.candidates[0]
+        f0 = next((sc.fit for sc in r.ranked if sc.fit.ast == c0.tree), None)
+        row["top1_tree"] = c0.tree.pretty()
+        row["top1"] = err(f0) if f0 is not None else float("nan")
+        row["top1_dots"] = err(fit_ast_dots(c0.tree, r.rail, hint_knots=c0.knots or None))
+        if row.get("use_rail"):
+            row["pick_dots"] = row["spline_err"]
+        else:
+            row["pick_dots"] = err(fit_ast_dots(r.best.fit.ast, r.rail))
     errs = [b["err"] for b in row["beam"] if b["err"] == b["err"]]
     row["beam_oracle"] = min(errs) if errs else float("nan")  # truth-peeking, diagnostic only
     return row

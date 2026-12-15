@@ -7,12 +7,12 @@ import json
 
 import modal
 
-app = modal.App("retrofit-krypton-fixbench")
+app = modal.App("retrofit-krypton-railbench")
 image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install("numpy>=2.0", "scipy>=1.14")
     .pip_install("torch==2.6.0", index_url="https://download.pytorch.org/whl/cpu")
-    .env({"KR_START": "none", "OMP_NUM_THREADS": "1", "PYTHONPATH": "/root/src"})
+    .env({"KR_START": "none", "KR_STAGE2": "rail", "OMP_NUM_THREADS": "1", "PYTHONPATH": "/root/src"})
     .add_local_dir("krypton", "/root/src/krypton")
     .add_local_dir("data/real", "/root/src/data/real")
     .add_local_file("models/krypton_two_level_gpu.pt", "/root/src/models/krypton_two_level_gpu.pt")
