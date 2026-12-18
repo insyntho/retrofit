@@ -1,15 +1,9 @@
-"""Authentic NEAT (NeuroEvolution of Augmenting Topologies) for Hadron Organisms.
+"""Authentic NEAT (NeuroEvolution of Augmenting Topologies) for Hadron Vector Organisms.
 
-Every organism starts with **0 hidden neurons** (pure direct sensor-to-actuator
-reflex wiring) in two co-evolving NEAT sub-circuits:
-- ``head``: causal head-growth reflex (11 local dimensionless sensors -> 5 actions)
-- ``ik``: backward tail IK torque reflex (8 local tail sensors -> 3 actions)
-
-Supports authentic structural mutations (``add_node`` identity-preserving splits,
-``add_connection`` acyclic DAG links, weight/bias perturbations, enable toggles),
-historical innovation tracking, homologous crossover, genomic compatibility
-distance, speciation with fitness sharing, and JSON export for live JavaScript
-inference + neural graph visualization in the Hadron Evolution Studio.
+Every organism starts in Generation 0 with **0 hidden neurons** (pure direct
+vector-sensor-to-actuator wiring) across two co-evolving NEAT DAG circuits:
+- ``steer``: continuous open-space 2D vector steering brain (12 vector sensors -> 1 jerk u)
+- ``ik``: joint-arrival neck & backward tail-bending IK reflex (10 vector sensors -> 4 actions)
 """
 
 from __future__ import annotations
@@ -21,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from hadron.spine import N_HEAD_IN, N_HEAD_OUT, N_IK_IN, N_IK_OUT
+from hadron.spine import N_IK_IN, N_IK_OUT, N_STEER_IN, N_STEER_OUT
 
 
 @dataclass
@@ -53,12 +47,11 @@ class InnovationTracker:
         self._gen_conns: dict[tuple[str, int, int], int] = {}
         self._gen_splits: dict[tuple[str, int], tuple[int, int, int]] = {}
         self._next_node_id: dict[str, int] = {
-            "head": N_HEAD_IN + N_HEAD_OUT,
+            "steer": N_STEER_IN + N_STEER_OUT,
             "ik": N_IK_IN + N_IK_OUT,
         }
 
     def start_generation(self) -> None:
-        """Reset per-generation innovation dedup caches."""
         self._gen_conns.clear()
         self._gen_splits.clear()
 
@@ -70,7 +63,6 @@ class InnovationTracker:
         return self._gen_conns[key]
 
     def split_innovation(self, subnet: str, orig_innov: int) -> tuple[int, int, int]:
-        """Return ``(new_node_id, in_to_new_innov, new_to_out_innov)`` for splitting a link."""
         key = (subnet, orig_innov)
         if key not in self._gen_splits:
             nid = self._next_node_id[subnet]
@@ -130,10 +122,9 @@ class NeatNet:
         tracker: InnovationTracker,
         rng: np.random.Generator,
         *,
-        init_scale: float = 0.65,
-        init_density: float = 0.65,
+        init_scale: float = 0.85,
+        init_density: float = 0.70,
     ) -> NeatNet:
-        """Create a minimal 0-hidden-node NEAT network with sparse direct wiring."""
         nodes: dict[int, NodeGene] = {}
         for i in range(n_in):
             nodes[i] = NodeGene(id=i, kind="input", bias=0.0, layer=0.0)
@@ -142,7 +133,7 @@ class NeatNet:
             nodes[oid] = NodeGene(
                 id=oid,
                 kind="output",
-                bias=float(rng.normal(0.0, 0.25)),
+                bias=float(rng.normal(0.0, 0.30)),
                 layer=1.0,
             )
 
@@ -171,7 +162,6 @@ class NeatNet:
         return sum(1 for c in self.conns.values() if c.enabled)
 
     def compile(self) -> CompiledNeatNet:
-        """Compile this NEAT DAG into a fast flat-tuple callable."""
         ordered = sorted(self.nodes.values(), key=lambda nd: (nd.layer, nd.id))
         id_to_idx = {nd.id: idx for idx, nd in enumerate(ordered)}
 
@@ -200,26 +190,23 @@ class NeatNet:
         tracker: InnovationTracker,
         rng: np.random.Generator,
         *,
-        weight_rate: float = 0.85,
+        weight_rate: float = 0.88,
         add_conn_rate: float = 0.14,
         add_node_rate: float = 0.08,
         toggle_rate: float = 0.03,
-        max_hidden: int = 16,
+        max_hidden: int = 14,
     ) -> None:
-        """Apply authentic NEAT weight, bias, and structural growth mutations in-place."""
-        # 1. Perturb weights & biases
         if rng.random() < weight_rate:
             for c in self.conns.values():
                 r = rng.random()
                 if r < 0.72:
-                    c.weight = float(np.clip(c.weight + rng.normal(0.0, 0.22), -5.0, 5.0))
+                    c.weight = float(np.clip(c.weight + rng.normal(0.0, 0.28), -6.0, 6.0))
                 elif r < 0.82:
-                    c.weight = float(np.clip(rng.normal(0.0, 1.0), -5.0, 5.0))
+                    c.weight = float(np.clip(rng.normal(0.0, 1.2), -6.0, 6.0))
             for nd in self.nodes.values():
                 if nd.kind != "input" and rng.random() < 0.35:
-                    nd.bias = float(np.clip(nd.bias + rng.normal(0.0, 0.18), -4.0, 4.0))
+                    nd.bias = float(np.clip(nd.bias + rng.normal(0.0, 0.20), -4.0, 4.0))
 
-        # 2. Structural growth: split an enabled connection to sprout a new hidden neuron!
         if rng.random() < add_node_rate and self.n_hidden < max_hidden:
             enabled_list = [c for c in self.conns.values() if c.enabled]
             if enabled_list:
@@ -249,7 +236,6 @@ class NeatNet:
                         innovation=i2,
                     )
 
-        # 3. Structural growth: add a new feed-forward acyclic connection
         if rng.random() < add_conn_rate:
             existing = {(c.in_id, c.out_id) for c in self.conns.values()}
             node_list = list(self.nodes.values())
@@ -267,19 +253,17 @@ class NeatNet:
                 self.conns[innov] = ConnGene(
                     in_id=u_id,
                     out_id=v_id,
-                    weight=float(rng.normal(0.0, 0.5)),
+                    weight=float(rng.normal(0.0, 0.55)),
                     enabled=True,
                     innovation=innov,
                 )
 
-        # 4. Occasional synapse toggle
         if rng.random() < toggle_rate and self.conns:
             c_list = list(self.conns.values())
             c = c_list[int(rng.integers(0, len(c_list)))]
             c.enabled = not c.enabled
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize topology + weights to JSON-safe dictionary (for replay & JS engine)."""
         ordered = sorted(self.nodes.values(), key=lambda nd: (nd.layer, nd.id))
         return {
             "subnet": self.subnet,
@@ -343,7 +327,6 @@ def net_distance(
     c_disjoint: float = 1.0,
     c_weight: float = 0.45,
 ) -> float:
-    """Standard NEAT genomic compatibility distance between two networks."""
     keys_a = set(a.conns.keys())
     keys_b = set(b.conns.keys())
     n_genes = max(len(keys_a), len(keys_b), 1)
@@ -357,7 +340,6 @@ def net_distance(
 
 
 def crossover_net(fit_a: NeatNet, fit_b: NeatNet, rng: np.random.Generator) -> NeatNet:
-    """NEAT crossover assuming ``fit_a`` has fitness >= ``fit_b``."""
     child_nodes = {nid: copy.copy(nd) for nid, nd in fit_a.nodes.items()}
     child_conns: dict[int, ConnGene] = {}
 
@@ -372,7 +354,6 @@ def crossover_net(fit_a: NeatNet, fit_b: NeatNet, rng: np.random.Generator) -> N
         else:
             child_conns[innov] = copy.copy(gene_a)
 
-    # Also average matching node biases randomly
     for nid, nd_a in child_nodes.items():
         if nid in fit_b.nodes and nd_a.kind != "input" and rng.random() < 0.5:
             nd_a.bias = fit_b.nodes[nid].bias
@@ -388,10 +369,10 @@ def crossover_net(fit_a: NeatNet, fit_b: NeatNet, rng: np.random.Generator) -> N
 
 @dataclass
 class OrganismGenome:
-    """Complete Hadron organism combining a growing NEAT Head Cortex and Tail IK Reflex."""
+    """Complete Hadron organism combining growing NEAT Vector Steering & Tail IK circuits."""
 
     genome_id: int
-    head: NeatNet
+    steer: NeatNet
     ik: NeatNet
     fitness: float = -1e9
     species_id: int = 0
@@ -405,33 +386,33 @@ class OrganismGenome:
     ) -> OrganismGenome:
         return cls(
             genome_id=genome_id,
-            head=NeatNet.create_minimal("head", N_HEAD_IN, N_HEAD_OUT, tracker, rng),
+            steer=NeatNet.create_minimal("steer", N_STEER_IN, N_STEER_OUT, tracker, rng),
             ik=NeatNet.create_minimal("ik", N_IK_IN, N_IK_OUT, tracker, rng),
         )
 
     @property
     def n_hidden(self) -> int:
-        return self.head.n_hidden + self.ik.n_hidden
+        return self.steer.n_hidden + self.ik.n_hidden
 
     @property
     def n_enabled_conns(self) -> int:
-        return self.head.n_enabled_conns + self.ik.n_enabled_conns
+        return self.steer.n_enabled_conns + self.ik.n_enabled_conns
 
     def compile(self) -> tuple[CompiledNeatNet, CompiledNeatNet]:
-        return self.head.compile(), self.ik.compile()
+        return self.steer.compile(), self.ik.compile()
 
     def clone(self, new_id: int) -> OrganismGenome:
         return OrganismGenome(
             genome_id=new_id,
-            head=copy.deepcopy(self.head),
+            steer=copy.deepcopy(self.steer),
             ik=copy.deepcopy(self.ik),
             fitness=self.fitness,
             species_id=self.species_id,
         )
 
     def mutate(self, tracker: InnovationTracker, rng: np.random.Generator) -> None:
-        self.head.mutate(tracker, rng, add_node_rate=0.09, add_conn_rate=0.16, max_hidden=14)
-        self.ik.mutate(tracker, rng, add_node_rate=0.06, add_conn_rate=0.12, max_hidden=10)
+        self.steer.mutate(tracker, rng, add_node_rate=0.09, add_conn_rate=0.15, max_hidden=12)
+        self.ik.mutate(tracker, rng, add_node_rate=0.07, add_conn_rate=0.14, max_hidden=12)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -440,7 +421,7 @@ class OrganismGenome:
             "fitness": round(self.fitness, 5),
             "n_hidden": self.n_hidden,
             "n_conns": self.n_enabled_conns,
-            "head": self.head.to_dict(),
+            "steer": self.steer.to_dict(),
             "ik": self.ik.to_dict(),
         }
 
@@ -450,14 +431,13 @@ class OrganismGenome:
             genome_id=int(data["genome_id"]),
             species_id=int(data.get("species_id", 0)),
             fitness=float(data.get("fitness", -1e9)),
-            head=NeatNet.from_dict(data["head"]),
+            steer=NeatNet.from_dict(data["steer"]),
             ik=NeatNet.from_dict(data["ik"]),
         )
 
 
 def organism_distance(a: OrganismGenome, b: OrganismGenome) -> float:
-    """Genomic distance combining both NEAT circuits."""
-    return 0.65 * net_distance(a.head, b.head) + 0.35 * net_distance(a.ik, b.ik)
+    return 0.55 * net_distance(a.steer, b.steer) + 0.45 * net_distance(a.ik, b.ik)
 
 
 def crossover_organism(
@@ -466,12 +446,11 @@ def crossover_organism(
     new_id: int,
     rng: np.random.Generator,
 ) -> OrganismGenome:
-    """Cross over two organisms, taking excess/disjoint genes from the fitter parent."""
     if p2.fitness > p1.fitness:
         p1, p2 = p2, p1
     return OrganismGenome(
         genome_id=new_id,
-        head=crossover_net(p1.head, p2.head, rng),
+        steer=crossover_net(p1.steer, p2.steer, rng),
         ik=crossover_net(p1.ik, p2.ik, rng),
     )
 
