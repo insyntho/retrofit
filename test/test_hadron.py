@@ -1,168 +1,135 @@
-"""Unit & invariant tests for Hadron v3 single-organism 2D vector FK/IK & dot-by-dot survival."""
+"""Unit & invariant tests for Hadron v4 Pure Evolutionary Two-Story Symbolic ODE Morphogenesis."""
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
-from hadron.arena import sample_arena_batch
-from hadron.evolve import (
-    EvolutionConfig,
-    run_evolution,
-    survival_score_spine,
-)
 from hadron.gauge import make_gauge
 from hadron.gauntlet import build_gauntlet
-from hadron.neat import InnovationTracker, OrganismGenome, crossover_organism
-from hadron.spine import N_IK_IN, N_STEER_IN, grow_from_gauge, grow_spine
+from hadron.morph import MorphConfig, evolve_curve_morphogenesis, evolve_from_gauge
+from hadron.ode_tree import (
+    ExprNode,
+    ODERegime,
+    SymbolicOrganism,
+    integrate_organism,
+    simplify_expr,
+)
 
 
-def test_strict_causality_no_future_leakage() -> None:
-    """Perturbing dots k+2..N-1 MUST NOT change anything grown up to target dot k+1."""
-    tau = np.linspace(0.0, 1.0, 9)
-    y_a = np.array([0.2, 0.35, 0.55, 0.72, 0.80, 0.70, 0.50, 0.30, 0.15])
-    y_b = y_a.copy()
-    y_b[6:] = np.array([0.99, 0.02, 0.98])
-
-    def steer_fn(x: list[float]) -> list[float]:
-        return [float(np.tanh(2.5 * x[2] - 0.8 * x[8]))]
-
-    def ik_fn(x: list[float]) -> list[float]:
-        return [0.2 * x[2], 0.1, -1.0, 0.0]
-
-    sp_a = grow_spine(tau, y_a, steer_fn, ik_fn, record_frames=True)
-    sp_b = grow_spine(tau, y_b, steer_fn, ik_fn, record_frames=True)
-
-    assert sp_a.dots_reached >= 5
-    for f_idx in range(5):
-        fa = sp_a.frames[f_idx]
-        fb = sp_b.frames[f_idx]
-        assert fa.step_idx == fb.step_idx
-        assert fa.reached == fb.reached
-        assert len(fa.span_xs) == len(fb.span_xs)
-        for sx_a, sx_b, sy_a, sy_b in zip(
-            fa.span_xs, fb.span_xs, fa.span_ys, fb.span_ys, strict=True
-        ):
-            assert np.allclose(sx_a, sx_b, atol=1e-12)
-            assert np.allclose(sy_a, sy_b, atol=1e-12)
-        assert np.allclose(fa.ik_deltas, fb.ik_deltas, atol=1e-12)
-
-
-def test_gen0_organisms_can_genuinely_miss_or_crash_and_die() -> None:
-    """Random untrained steering policies genuinely miss dots or crash into y<0 and STOP."""
-    tau = np.array([0.0, 0.25, 0.5, 0.75, 1.0])
-    yn = np.array([0.5, 0.8, 0.2, 0.7, 0.1])
-
-    sp_dead = grow_spine(
-        tau,
-        yn,
-        steer_policy=lambda _: [-1.0],
-        ik_policy=lambda _: [-0.8, 0.0, -1.0, -1.0],
+def test_symbolic_ode_tree_simplify_and_parameter_free_export() -> None:
+    """Open-ended GP trees simplify algebraic bloat and strip constants to k1, k2, ..."""
+    # (0 + (1 * (-3.2 * y))) + (0 * t) -> -3.2 * y -> symbolic: -k1*y
+    raw = ExprNode(
+        "+",
+        left=ExprNode(
+            "+",
+            left=ExprNode("const", val=0.0),
+            right=ExprNode(
+                "*",
+                left=ExprNode("const", val=1.0),
+                right=ExprNode(
+                    "*", left=ExprNode("const", val=-3.2), right=ExprNode("var", var="y")
+                ),
+            ),
+        ),
+        right=ExprNode("*", left=ExprNode("const", val=0.0), right=ExprNode("var", var="t")),
     )
-    assert not sp_dead.survived_all
-    assert sp_dead.dots_reached < sp_dead.n_targets
-    assert sp_dead.died_reason in {"floor_crash", "missed_gate", "ceil_crash", "stalled"}
-    assert sp_dead.death_pt is not None
-    assert float(sp_dead.xs[-1]) < 0.99
+    simp = simplify_expr(raw)
+    assert simp.size() == 3
+    sym = simp.to_symbolic_str()
+    assert "k1" in sym
+    assert "3.2" not in sym
+
+    # Round-trip JSON serialization
+    org = SymbolicOrganism(regimes=[ODERegime(order=1, tree=simp)])
+    reloaded = SymbolicOrganism.from_dict(org.to_dict())
+    assert reloaded.to_symbolic_str() == org.to_symbolic_str()
+
+
+def test_rk4_exact_exponential_and_order2_oscillator() -> None:
+    """Safe RK4 integrator solves Order-1 exponential and Order-2 damped oscillator accurately."""
+    # y' = -3 * y, y(0) = 1 => y(t) = exp(-3t)
+    tree_exp = ExprNode("*", left=ExprNode("const", val=-3.0), right=ExprNode("var", var="y"))
+    org_exp = SymbolicOrganism(regimes=[ODERegime(order=1, tree=tree_exp)])
+    traj = integrate_organism(org_exp, 0.0, 1.0, 1.0)
+    assert not traj.exploded
+    assert abs(float(traj.eval(1.0)) - math.exp(-3.0)) < 1e-4
+
+    # y'' = -2*y' - 25*(y - 0.5) => damped wave staying positive & bounded
+    t1 = ExprNode("*", left=ExprNode("const", val=-2.0), right=ExprNode("var", var="dy"))
+    t2 = ExprNode(
+        "*",
+        left=ExprNode("const", val=-25.0),
+        right=ExprNode("-", left=ExprNode("var", var="y"), right=ExprNode("const", val=0.5)),
+    )
+    org_osc = SymbolicOrganism(
+        regimes=[ODERegime(order=2, tree=ExprNode("+", left=t1, right=t2), v0=0.0)]
+    )
+    traj2 = integrate_organism(org_osc, 0.0, 0.9, 1.0)
+    assert not traj2.exploded
+    assert traj2.y_min > 0.0
+
+
+def test_big_bang_induction_follows_T0() -> None:
+    """Starting at y'=0 on [P0, P1], evolution discovers straight trajectory T0 by induction."""
+    tau = np.array([0.0, 1.0])
+    yn = np.array([0.2, 0.85])
+    res = evolve_curve_morphogenesis(tau, yn, MorphConfig(story2_max_gens=4, seed=7))
+    assert res.frames[0].event == "big_bang"
+    assert res.frames[0].ode_concrete.startswith("y' = 0")
+    # By Gen 1, y'=c bends straight onto T0 and hits P1!
+    assert abs(float(res.winner_traj.eval(1.0)) - 0.85) < 0.02
+    assert res.winner.regimes[0].tree.size() == 1
+
+
+def test_strict_causality_story1_prefix() -> None:
+    """Perturbing unseen future dots P_{k+2}..P_n MUST NOT change Story 1 frames up to P_{k+1}."""
+    tau = np.array([0.0, 0.2, 0.45, 0.72, 1.0])
+    y_a = np.array([1.0, 0.65, 0.42, 0.28, 0.18])
+    y_b = y_a.copy()
+    y_b[3:] = np.array([0.95, 0.05])
+
+    cfg = MorphConfig(max_story1_gens_per_dot=3, story2_max_gens=2, mutations_per_gen=6, seed=11)
+    res_a = evolve_curve_morphogenesis(tau, y_a, cfg)
+    res_b = evolve_curve_morphogenesis(tau, y_b, cfg)
+
+    # All Story 1 frames with active_k <= 2 (seeing only P0, P1, P2) MUST match bit-for-bit!
+    fa = [f for f in res_a.frames if f.story == 1 and f.active_k <= 2]
+    fb = [f for f in res_b.frames if f.story == 1 and f.active_k <= 2]
+    assert len(fa) == len(fb) and len(fa) >= 2
+    for a, b in zip(fa, fb, strict=True):
+        assert a.ode_concrete == b.ode_concrete
+        assert np.allclose(a.ys, b.ys, atol=1e-12)
 
 
 def test_exact_gauge_dilation_invariance() -> None:
-    """Positive dilation (t, y) -> (lam*t, mu*y) produces identical dimensionless trails."""
-    rng = np.random.default_rng(13)
-    tracker = InnovationTracker()
-    org = OrganismGenome.create_minimal(1, tracker, rng)
-    s_fn, i_fn = org.compile()
+    """Positive dilation (t, y) -> (lam*t, mu*y) yields identical dimensionless morphogenesis."""
+    t = np.array([0.0, 0.25, 0.6, 1.2, 2.0])
+    y = np.exp(-1.5 * t)
+    cfg = MorphConfig(max_story1_gens_per_dot=3, story2_max_gens=3, mutations_per_gen=6, seed=19)
 
-    t = np.array([0.0, 0.25, 0.6, 1.4, 3.0, 7.5])
-    y = np.array([0.0, 3.1, 7.8, 6.2, 3.4, 0.9])
+    r1 = evolve_from_gauge(make_gauge(t, y, infer_origin=False), cfg)
+    r2 = evolve_from_gauge(make_gauge(t * 73.1, y * 0.0042, infer_origin=False), cfg)
 
-    sp1 = grow_from_gauge(make_gauge(t, y), s_fn, i_fn)
-    sp2 = grow_from_gauge(make_gauge(t * 43.7, y * 0.0019), s_fn, i_fn)
-
-    assert sp1.dots_reached == sp2.dots_reached
-    assert np.allclose(sp1.xs, sp2.xs, atol=1e-12)
-    assert np.allclose(sp1.ys, sp2.ys, atol=1e-12)
+    assert r1.winner.to_symbolic_str() == r2.winner.to_symbolic_str()
+    assert np.allclose(r1.winner_traj.ys, r2.winner_traj.ys, atol=1e-12)
 
 
-def test_strict_forward_time_and_pinned_ik_tail_bending() -> None:
-    """Trail x-coords are strictly increasing and IK flexes tail while keeping joints pinned."""
-    tau = np.array([0.0, 0.25, 0.50, 0.75, 1.0])
-    yn = np.array([0.95, 0.45, 0.25, 0.15, 0.10])
-
-    sp = grow_spine(
-        tau,
-        yn,
-        steer_policy=lambda x: [float(np.tanh(2.5 * x[2] - 0.7 * x[8]))],
-        ik_policy=lambda _: [0.0, 0.6, -1.0, 0.0],
-        record_frames=True,
-    )
-    assert sp.survived_all
-    assert np.all(np.diff(sp.xs) > 0.0)
-    assert np.allclose(sp.eval(tau), yn, atol=1e-9)
-    assert abs(sp.frames[1].ik_deltas[0]) > 1e-3
-
-
-def test_neat_structural_growth_and_zero_ground_truth_survival_ranking() -> None:
-    """NEAT starts at 0 hidden nodes, grows neurons, and survival prefers full survivors."""
-    rng = np.random.default_rng(123)
-    tracker = InnovationTracker()
-    a = OrganismGenome.create_minimal(1, tracker, rng)
-    b = OrganismGenome.create_minimal(2, tracker, rng)
-    assert a.n_hidden == 0
-    assert b.n_hidden == 0
-
-    for _ in range(40):
-        a.mutate(tracker, rng)
-        b.mutate(tracker, rng)
-    assert a.n_hidden > 0 or b.n_hidden > 0
-
-    child = crossover_organism(a, b, 3, rng)
-    reloaded = OrganismGenome.from_dict(child.to_dict())
-    s1, i1 = child.compile()
-    s2, i2 = reloaded.compile()
-    xs = rng.uniform(-1, 1, size=N_STEER_IN).tolist()
-    xi = rng.uniform(-1, 1, size=N_IK_IN).tolist()
-    assert np.allclose(s1(xs), s2(xs), atol=1e-4)
-    assert np.allclose(i1(xi), i2(xi), atol=1e-4)
-
-    tau = np.linspace(0.0, 1.0, 6)
-    yn = np.array([0.2, 0.45, 0.7, 0.85, 0.6, 0.35])
-    sp_good = grow_spine(
-        tau,
-        yn,
-        steer_policy=lambda x: [float(np.tanh(3.0 * x[2] - 0.8 * x[8]))],
-        ik_policy=lambda _: [0.1, 0.2, -1.0, 0.0],
-    )
-    sp_bad = grow_spine(
-        tau,
-        yn,
-        steer_policy=lambda _: [-1.0],
-        ik_policy=lambda _: [-0.9, 0.0, -1.0, -1.0],
-    )
-    assert sp_good.survived_all and not sp_bad.survived_all
-    assert survival_score_spine(sp_good) > survival_score_spine(sp_bad) + 1.0
-
-
-def test_gauntlet_and_single_champion_smoke() -> None:
-    """End-to-end smoke test of arena, 6-test Gauntlet, single-champion lineage, and studio HTML."""
+def test_two_story_exp_discovery_and_pareto_export() -> None:
+    """Two-Story morphogenesis runs Story 1 -> Story 2 on exp(-3t) and emits clean symbolic ODEs."""
     cases = build_gauntlet()
-    assert len(cases) == 6
-    tracks = sample_arena_batch(np.random.default_rng(1), n_tracks=16)
-    assert len(tracks) == 16
+    exp_case = cases[0]
+    cfg = MorphConfig(max_story1_gens_per_dot=5, story2_max_gens=8, mutations_per_gen=8, seed=42)
+    res = evolve_from_gauge(exp_case.gauge, cfg)
 
-    cfg = EvolutionConfig(
-        pop_size=16, n_gens=4, tracks_per_gen=8, val_tracks=8, n_workers=1, seed=5
+    assert any(f.story == 1 for f in res.frames)
+    assert any(f.story == 2 for f in res.frames)
+    assert len(res.pareto_odes) >= 1
+    assert res.winner_traj.y_min >= -0.02
+
+    true_rmse = float(
+        np.sqrt(np.mean((res.winner_traj.eval(exp_case.grid) - exp_case.y_true) ** 2))
     )
-    res = run_evolution(cfg, verbose=False)
-    assert len(res["gauntlet_report"]) == 6
-    assert len(res["replay"]["lineage"]) >= 2
-
-    champ = OrganismGenome.from_dict(res["checkpoint"]["champion"])
-    s_fn, i_fn = champ.compile()
-    sp = grow_from_gauge(cases[0].gauge, s_fn, i_fn, record_frames=True)
-    assert len(sp.frames) >= 1
-
-    from hadron.visualize import build_evolution_studio_html
-
-    html = build_evolution_studio_html(res["replay"])
-    assert "__HADRON_REPLAY_JSON__" not in html
-    assert "Hadron Live Evolution" in html
+    assert true_rmse < 0.03

@@ -1,18 +1,22 @@
-"""Hadron Live Evolution Studio v3: Single-Organism Real-Time Dot-by-Dot 2D Vector FK/IK.
+"""Hadron Two-Story Symbolic ODE Evolution Studio (v4).
 
-ZERO swarm. ZERO global curve flash. ZERO unexplained holdout dots.
+Single continuous living symbolic ODE morphing live in place — NEVER restarting
+from zero, ZERO swarm, ZERO unexplained holdout dots, ZERO neural networks:
 
-Two modes:
-1. Watch Him Evolve (Live Dot-by-Dot): auto-plays ONE single NEAT organism across
-   its real training lineage (Gen 0 -> Gen N). Every generation starts at P_0 with
-   future dots hidden behind an unseen-future veil, drives micro-step by micro-step
-   using live 2D vectors (heading v, target r, 1D reference line T_k), visibly bends
-   its already-grown tail backward via pinned-joint IK (or snaps a C0 hinge), and
-   genuinely dies on gate misses or y < 0 floor crashes while its NEAT brain grows
-   from 0 hidden neurons right beside the canvas.
-2. Sandbox & Evolve From Scratch: drop your own dots (or pick presets) and either
-   watch the single evolved champion solve them live dot-by-dot, OR spawn a brand-new
-   0-hidden-neuron clueless organism and watch it evolve LIVE in your browser!
+1. Watch Symbolic ODE Morph Live:
+   - Embeds the exact Python-evolved symbolic GP ODE ASTs (compact S-expressions)
+     and integrates every generation LIVE via exact RK4 in the browser!
+   - Auto-plays ONE continuous living symbolic ODE curve across Story 1 (causal
+     dot-by-dot growth with Unseen Future Veil, golden 1D reference vector T_k,
+     dashed red inertial overshoot ghost, and smooth continuous whole-past
+     bending of [P_0 .. P_k]) -> Story 2 (whole-curve optimization & Occam
+     symbolic pruning until convergence).
+   - Live Symbolic ODE equation card, live growing GP Expression Tree (AST)
+     canvas, loss/complexity sparkline, and final Pareto-ranked pure symbolic
+     ODE list ready for Stage II fitting.
+2. Interactive Sandbox (Evolve Live in Browser):
+   - Drop your own dots or pick a preset and run a faithful pure-JS Two-Story
+     Symbolic ODE Morphogenesis engine right in the browser!
 """
 
 from __future__ import annotations
@@ -26,7 +30,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Hadron Live Evolution — Single-Organism 2D Vector FK/IK</title>
+<title>Hadron — Two-Story Symbolic ODE Morphogenesis Studio</title>
 <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
 <style>
   canvas { display: block; touch-action: none; }
@@ -38,7 +42,17 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   .pill-btn[data-active="true"] {
     border-color: var(--primary);
     color: var(--foreground);
-    background: color-mix(in srgb, var(--primary) 18%, transparent);
+    background: color-mix(in srgb, var(--primary) 16%, transparent);
+  }
+  .story1-badge {
+    background: color-mix(in srgb, #0ea5e9 18%, transparent);
+    border-color: color-mix(in srgb, #0ea5e9 55%, var(--border));
+    color: var(--foreground);
+  }
+  .story2-badge {
+    background: color-mix(in srgb, #10b981 20%, transparent);
+    border-color: color-mix(in srgb, #10b981 60%, var(--border));
+    color: var(--foreground);
   }
 </style>
 </head>
@@ -46,33 +60,34 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 <div class="max-w-7xl mx-auto space-y-3 min-w-0">
 
   <!-- HEADER -->
-  <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
+  <header class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
     <div class="min-w-0">
       <div class="flex items-center gap-2 flex-wrap">
-        <h1 class="text-base sm:text-lg font-semibold tracking-tight">Hadron Live Evolution (Single Organism, Dot-by-Dot)</h1>
-        <span id="metaBadge" class="text-xs font-mono px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)]">1 Guy | 0 Swarm</span>
+        <h1 class="text-base sm:text-lg font-semibold tracking-tight">Hadron — Two-Story Symbolic ODE Morphogenesis</h1>
+        <span class="text-xs font-mono px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)]">Pure Symbolic Evolution · 0 Neural Nets · 0 Swarm</span>
       </div>
       <p class="text-xs text-[var(--muted-foreground)] mt-0.5">
-        Starts at P0 seeing ONLY P1 via 1D vector T_k — drives step-by-step with 2D vector inertia, bends its tail via backward IK, and dies if it misses or hits y &lt; 0
+        Story 1 grows dot-by-dot from P0 along T_k, bending the entire past [P0..Pk] continuously without redrawing &rarr; Story 2 optimizes &amp; prunes the full symbolic ODE for Stage II fitting.
       </p>
     </div>
     <div class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap max-w-full">
-      <button class="tab-btn text-xs font-medium px-3 py-1.5 rounded border border-[var(--border)] bg-[var(--card)] cursor-pointer transition" data-tab="evolve" data-active="true">1. Watch Him Evolve (Live)</button>
-      <button class="tab-btn text-xs font-medium px-3 py-1.5 rounded border border-[var(--border)] bg-[var(--card)] cursor-pointer transition" data-tab="sandbox" data-active="false">2. Sandbox &amp; Live Evolve</button>
+      <button class="tab-btn text-xs font-medium px-3 py-1.5 rounded border border-[var(--border)] bg-[var(--card)] cursor-pointer transition" data-tab="evolve" data-active="true">1. Watch Symbolic ODE Morph</button>
+      <button class="tab-btn text-xs font-medium px-3 py-1.5 rounded border border-[var(--border)] bg-[var(--card)] cursor-pointer transition" data-tab="sandbox" data-active="false">2. Interactive Sandbox (Live JS)</button>
     </div>
-  </div>
+  </header>
 
-  <!-- TAB 1: WATCH ONE GUY EVOLVE LIVE DOT-BY-DOT -->
+  <!-- TAB 1: WATCH CONTINUOUS TWO-STORY MORPHOGENESIS -->
   <section id="panel-evolve" class="space-y-3">
     <div id="caseBar" class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap pb-1"></div>
 
+    <!-- PLAYBACK CONTROLS -->
     <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 flex flex-wrap items-center gap-2.5 text-xs">
       <button id="playBtn" class="px-3 py-1.5 rounded font-medium bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">Pause</button>
       <button id="restartBtn" class="px-2.5 py-1.5 rounded border border-[var(--border)] cursor-pointer">Restart Gen 0</button>
       <button id="prevGenBtn" class="px-2 py-1.5 rounded border border-[var(--border)] cursor-pointer" aria-label="Previous generation">&lt; Gen</button>
       <button id="nextGenBtn" class="px-2 py-1.5 rounded border border-[var(--border)] cursor-pointer" aria-label="Next generation">Gen &gt;</button>
-      <label class="flex items-center gap-2 flex-1 min-w-[150px]">
-        <span class="font-mono whitespace-nowrap tabular-nums" id="genLabel">Gen 0</span>
+      <label class="flex items-center gap-2 flex-1 min-w-[155px]">
+        <span class="font-mono whitespace-nowrap tabular-nums" id="genLabel">Gen 0 / 0</span>
         <input id="genSlider" type="range" min="0" max="1" value="0" class="w-full accent-[var(--primary)]" />
       </label>
       <label class="flex items-center gap-1.5">
@@ -80,114 +95,161 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         <select id="speedSel" class="bg-[var(--background)] border border-[var(--border)] rounded px-1.5 py-1 text-xs">
           <option value="0.5">0.5x</option>
           <option value="1.0" selected>1x</option>
-          <option value="2.2">2x</option>
-          <option value="4.5">4x</option>
+          <option value="2.0">2x</option>
+          <option value="4.0">4x</option>
         </select>
       </label>
       <div class="flex items-center gap-3 flex-wrap">
         <label class="flex items-center gap-1 cursor-pointer"><input id="chkVeil" type="checkbox" checked class="accent-[var(--primary)]" />Unseen Future Veil</label>
-        <label class="flex items-center gap-1 cursor-pointer"><input id="chkGhost" type="checkbox" class="accent-[var(--primary)]" />Prev Best Ghost</label>
+        <label class="flex items-center gap-1 cursor-pointer"><input id="chkOvershoot" type="checkbox" checked class="accent-[var(--primary)]" />Inertial Overshoot</label>
         <label class="flex items-center gap-1 cursor-pointer"><input id="chkCubic" type="checkbox" class="accent-[var(--primary)]" />Cubic Ref</label>
       </div>
     </div>
 
+    <!-- MAIN WORKSPACE GRID -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
-      <div class="lg:col-span-7 bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2 min-w-0">
+      <!-- LEFT: CONTINUOUS MORPHING CANVAS -->
+      <div class="lg:col-span-7 bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2.5 min-w-0">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="min-w-0">
-            <div id="caseTitle" class="text-sm font-semibold"></div>
-            <div id="liveCaption" class="text-xs text-[var(--muted-foreground)]"></div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <span id="storyBadge" class="text-xs font-mono font-semibold px-2 py-0.5 rounded border story1-badge">STORY 1 · CAUSAL GROWTH</span>
+              <span id="caseTitle" class="text-sm font-semibold"></span>
+            </div>
+            <div id="liveCaption" class="text-xs text-[var(--muted-foreground)] mt-0.5"></div>
           </div>
-          <div id="liveBadge" class="text-xs font-mono tabular-nums px-2 py-0.5 rounded border border-[var(--border)]"></div>
+          <div id="liveMetricsBadge" class="text-xs font-mono tabular-nums px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--background)]"></div>
         </div>
 
         <div class="w-full overflow-hidden rounded border border-[var(--border)]">
-          <canvas id="mainCanvas" class="w-full" style="height:375px"></canvas>
+          <canvas id="mainCanvas" class="w-full" style="height:385px"></canvas>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums text-[var(--muted-foreground)] bg-[var(--background)] border border-[var(--border)] rounded px-2.5 py-1.5">
-          <span id="vecReadout">v = (0.00, 0.00) | v×r = 0.00 | steer u = 0.00</span>
-          <span id="ikReadout">Tail IK: 0.0 deg</span>
+        <!-- LIVE SYMBOLIC ODE FORMULA CARD -->
+        <div class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2.5 space-y-1">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-xs font-medium text-[var(--muted-foreground)]">Living Pure Symbolic ODE (constants stripped for Stage II)</span>
+            <span id="odeMeta" class="text-xs font-mono tabular-nums text-[var(--muted-foreground)]"></span>
+          </div>
+          <div id="odeSymbolic" class="text-sm sm:text-base font-mono font-semibold tracking-tight break-all"></div>
+          <div id="odeConcrete" class="text-xs font-mono text-[var(--muted-foreground)] break-all"></div>
         </div>
 
+        <!-- LEGEND -->
         <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--muted-foreground)]">
-          <span><span class="inline-block w-2.5 h-0.5 align-middle mr-1" style="background:#fbbf24"></span>Growing Head + 1D Line T_k</span>
-          <span><span class="inline-block w-2.5 h-0.5 align-middle mr-1" style="background:#38bdf8"></span>Grown Tail (Pinned Joints)</span>
-          <span><span class="inline-block w-2.5 h-0.5 align-middle mr-1" style="background:#22d3ee"></span>Live Heading v &amp; IK Flex</span>
-          <span><span class="inline-block w-2.5 h-2.5 rotate-45 align-middle mr-1" style="background:#f97316"></span>C0 Hinge</span>
-          <span><span class="inline-block w-2.5 h-0.5 align-middle mr-1" style="background:#ef4444"></span>Miss / Floor Death</span>
+          <span><span class="inline-block w-3 h-0.5 align-middle mr-1" style="background:#0ea5e9"></span>Story 1 Living ODE</span>
+          <span><span class="inline-block w-3 h-0.5 align-middle mr-1" style="background:#10b981"></span>Story 2 Whole-Curve Polish</span>
+          <span><span class="inline-block w-3 h-0.5 align-middle mr-1" style="background:#f59e0b"></span>1D Target Vector T_k</span>
+          <span><span class="inline-block w-3 h-0.5 align-middle mr-1 border-t border-dashed" style="border-color:#ef4444"></span>Inertial Overshoot</span>
+          <span><span class="inline-block w-2.5 h-2.5 rotate-45 align-middle mr-1" style="background:#f97316"></span>C0 Switch</span>
         </div>
       </div>
 
+      <!-- RIGHT: LIVE AST TREE + SPARKLINE + PARETO SYMBOLIC ODES -->
       <div class="lg:col-span-5 flex flex-col gap-3 min-w-0">
+        <!-- GROWING EXPRESSION TREE (AST) -->
         <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2">
-          <div class="flex items-center justify-between text-xs gap-2 flex-wrap">
-            <span class="font-semibold">His Growing NEAT Brain (1 Single Guy)</span>
-            <span id="brainStats" class="font-mono tabular-nums text-[var(--muted-foreground)]"></span>
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold">Live Symbolic Expression Tree (GP AST)</span>
+            <span id="astBadge" class="text-xs font-mono tabular-nums text-[var(--muted-foreground)]"></span>
           </div>
           <div class="w-full overflow-hidden rounded border border-[var(--border)]">
-            <canvas id="brainCanvas" class="w-full" style="height:245px"></canvas>
-          </div>
-          <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
-            <span>Purple = sprouted hidden neurons</span>
-            <span>Cyan = +w, Coral = -w</span>
+            <canvas id="astCanvas" class="w-full" style="height:175px"></canvas>
           </div>
         </div>
 
+        <!-- EVOLUTION TRAJECTORY SPARKLINE -->
         <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2">
-          <div class="flex items-center justify-between text-xs gap-2 flex-wrap">
-            <span class="font-semibold">Single-Guy Learning Curve (Dots Hit % &amp; Hidden)</span>
-            <span id="histStats" class="font-mono tabular-nums text-[var(--muted-foreground)]"></span>
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold">Continuous Evolution (Dot RMSE &amp; Complexity)</span>
+            <span id="sparkBadge" class="text-xs font-mono tabular-nums text-[var(--muted-foreground)]"></span>
           </div>
           <div class="w-full overflow-hidden rounded border border-[var(--border)]">
-            <canvas id="histCanvas" class="w-full" style="height:148px"></canvas>
+            <canvas id="sparkCanvas" class="w-full" style="height:105px"></canvas>
+          </div>
+        </div>
+
+        <!-- FINAL RANKED PARETO SYMBOLIC ODES -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2 flex-1 min-w-0">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-xs font-semibold">Ranked Symbolic ODEs (Stage II Handoff)</span>
+            <span id="benchSummary" class="text-xs font-mono tabular-nums text-[var(--muted-foreground)]"></span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs border-collapse">
+              <thead>
+                <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)] text-left">
+                  <th class="py-1 pr-2 font-medium">#</th>
+                  <th class="py-1 pr-2 font-medium">Pure Symbolic ODE</th>
+                  <th class="py-1 px-1.5 font-medium text-right">Comp</th>
+                  <th class="py-1 pl-1.5 font-medium text-right">RMSE</th>
+                </tr>
+              </thead>
+              <tbody id="paretoBody" class="font-mono tabular-nums"></tbody>
+            </table>
           </div>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- TAB 2: INTERACTIVE SANDBOX + LIVE IN-BROWSER EVOLUTION FROM GEN 0 -->
+  <!-- TAB 2: INTERACTIVE LIVE-IN-BROWSER SYMBOLIC ODE SANDBOX -->
   <section id="panel-sandbox" class="hidden space-y-3">
-    <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-      <div class="flex items-center gap-1.5 flex-wrap">
-        <span class="text-[var(--muted-foreground)] mr-1">Presets:</span>
-        <button class="sb-preset px-2.5 py-1 rounded border border-[var(--border)] cursor-pointer" data-preset="pk">PK Peak</button>
-        <button class="sb-preset px-2.5 py-1 rounded border border-[var(--border)] cursor-pointer" data-preset="cliff">Zero Cliff</button>
-        <button class="sb-preset px-2.5 py-1 rounded border border-[var(--border)] cursor-pointer" data-preset="switch">C0 Switch</button>
-        <button class="sb-preset px-2.5 py-1 rounded border border-[var(--border)] cursor-pointer" data-preset="wave">Wave</button>
-        <button class="sb-preset px-2.5 py-1 rounded border border-[var(--border)] cursor-pointer" data-preset="exp">exp(-3t)</button>
-      </div>
-      <div class="flex items-center gap-2 flex-wrap">
-        <button id="sbRunChampBtn" class="px-3 py-1.5 rounded font-medium bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">Run Evolved Guy (Dot-by-Dot)</button>
-        <button id="sbLiveEvoBtn" class="px-3 py-1.5 rounded font-medium border border-[var(--primary)] text-[var(--foreground)] cursor-pointer">Evolve New Guy Live From Gen 0</button>
-        <button id="sbUndoBtn" class="px-2.5 py-1.5 rounded border border-[var(--border)] cursor-pointer">Undo</button>
-        <button id="sbClearBtn" class="px-2.5 py-1.5 rounded border border-[var(--border)] cursor-pointer">Clear</button>
-      </div>
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 flex flex-wrap items-center gap-2 text-xs">
+      <button id="sbEvolveBtn" class="px-3 py-1.5 rounded font-medium bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">Evolve Live (Story 1 &rarr; Story 2)</button>
+      <button id="sbStopBtn" class="px-2.5 py-1.5 rounded border border-[var(--border)] cursor-pointer">Stop</button>
+      <button id="sbClearBtn" class="px-2.5 py-1.5 rounded border border-[var(--border)] cursor-pointer">Clear Dots</button>
+      <span class="text-[var(--muted-foreground)] ml-1">Presets:</span>
+      <div id="sbPresets" class="flex items-center gap-1.5 flex-wrap"></div>
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
-      <div class="lg:col-span-7 bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2 min-w-0">
-        <div class="flex items-center justify-between flex-wrap gap-2 text-xs">
-          <span class="font-semibold">Click anywhere in [0, 1] x [0, 1] to add dots — watch ONE guy drive dot-by-dot &amp; bend his tail</span>
-          <span id="sbStatus" class="font-mono tabular-nums text-[var(--muted-foreground)]"></span>
+      <div class="lg:col-span-7 bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2.5 min-w-0">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-2">
+            <span id="sbStoryBadge" class="text-xs font-mono font-semibold px-2 py-0.5 rounded border story1-badge">SANDBOX READY</span>
+            <span class="text-xs text-[var(--muted-foreground)]">Click canvas to drop dots (strictly forward in t, y &ge; 0)</span>
+          </div>
+          <span id="sbStats" class="text-xs font-mono tabular-nums text-[var(--muted-foreground)]"></span>
         </div>
         <div class="w-full overflow-hidden rounded border border-[var(--border)]">
-          <canvas id="sbCanvas" class="w-full cursor-crosshair" style="height:400px"></canvas>
+          <canvas id="sbCanvas" class="w-full cursor-crosshair" style="height:390px"></canvas>
+        </div>
+        <div class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2 space-y-1">
+          <div class="text-xs text-[var(--muted-foreground)]">Live Discovered Symbolic ODE (Browser JS Engine)</div>
+          <div id="sbOdeSym" class="text-sm font-mono font-semibold break-all">Drop at least 3 dots and click Evolve Live.</div>
+          <div id="sbOdeCon" class="text-xs font-mono text-[var(--muted-foreground)] break-all"></div>
         </div>
       </div>
 
-      <div class="lg:col-span-5 bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2 min-w-0">
-        <div class="flex items-center justify-between text-xs gap-2 flex-wrap">
-          <span class="font-semibold">Active Sandbox Brain</span>
-          <span id="sbBrainStats" class="font-mono tabular-nums text-[var(--muted-foreground)]"></span>
+      <div class="lg:col-span-5 flex flex-col gap-3 min-w-0">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold">Live Sandbox Expression Tree</span>
+            <span id="sbAstMeta" class="text-xs font-mono text-[var(--muted-foreground)]"></span>
+          </div>
+          <div class="w-full overflow-hidden rounded border border-[var(--border)]">
+            <canvas id="sbAstCanvas" class="w-full" style="height:185px"></canvas>
+          </div>
         </div>
-        <div class="w-full overflow-hidden rounded border border-[var(--border)]">
-          <canvas id="sbBrainCanvas" class="w-full" style="height:310px"></canvas>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2 flex-1">
+          <div class="text-xs font-semibold">Sandbox Ranked Symbolic ODEs</div>
+          <div id="sbLog" class="text-xs text-[var(--muted-foreground)]"></div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs border-collapse">
+              <thead>
+                <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)] text-left">
+                  <th class="py-1 pr-2 font-medium">#</th>
+                  <th class="py-1 pr-2 font-medium">Pure Symbolic ODE</th>
+                  <th class="py-1 px-1.5 font-medium text-right">Comp</th>
+                  <th class="py-1 pl-1.5 font-medium text-right">RMSE</th>
+                </tr>
+              </thead>
+              <tbody id="sbParetoBody" class="font-mono tabular-nums"></tbody>
+            </table>
+          </div>
         </div>
-        <p class="text-xs text-[var(--muted-foreground)]">
-          Click "Evolve New Guy Live From Gen 0" to spawn a brand-new 0-hidden-neuron brain and watch single-lineage NEAT mutation literally learn your custom dots live in your browser!
-        </p>
       </div>
     </div>
   </section>
@@ -195,899 +257,1246 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 </div>
 
 <script>
-const DATA = __HADRON_REPLAY_JSON__;
+const COMPACT_REPLAY = __REPLAY_JSON__;
 
 // =========================================================================
-// Exact JS Port of Hadron v3 2D Vector FK/IK Physics + NEAT Evaluation
+// THEME, MATH, AND GP SYMBOLIC ODE ENGINE (SHARED BY TAB 1 & TAB 2!)
 // =========================================================================
-const VX_MIN = 0.015;
-const THETA_MAX = Math.acos(VX_MIN);
-const KAPPA_MAX = 4.8;
-const STEER_JERK_MAX = 16.0;
-const MICRO_STEPS_BASE = 16;
-const MAX_MICRO_STEPS = 34;
-const GATE_RADIUS = 0.085;
-const FLOOR_CRASH_Y = -0.008;
-const CEIL_CRASH_Y = 1.65;
-const IK_EPS = 1e-3;
-
-function clip(x, lo, hi) { return x < lo ? lo : (x > hi ? hi : x); }
-
-function evalNeatJS(net, inputs) {
-  const vals = new Map();
-  for (let i = 0; i < net.n_in; i++) vals.set(i, inputs[i]);
-  const inc = new Map();
-  for (const nd of net.nodes) inc.set(nd.id, []);
-  for (const c of net.conns) if (c.en && inc.has(c.out)) inc.get(c.out).push(c);
-  for (const nd of net.nodes) {
-    if (nd.kind === 'input') continue;
-    let s = nd.bias;
-    for (const c of inc.get(nd.id)) s += (vals.get(c.in) || 0) * c.w;
-    vals.set(nd.id, Math.tanh(s));
-  }
-  const out = [];
-  for (let o = 0; o < net.n_out; o++) out.push(vals.get(net.n_in + o) || 0);
-  return out;
-}
-
-function bendSpanTrailJS(xs, ys, x0, x1, chordLen, th0Old, dth0, th1Old, dth1) {
-  const dx = Math.max(x1 - x0, 1e-12);
-  const amp0 = chordLen * Math.cos(clip(th0Old, -THETA_MAX, THETA_MAX)) * Math.sin(clip(dth0, -1.2, 1.2));
-  const amp1 = chordLen * Math.cos(clip(th1Old, -THETA_MAX, THETA_MAX)) * Math.sin(clip(dth1, -1.2, 1.2));
-  const ny = ys.slice();
-  let minY = Infinity;
-  for (let i = 0; i < xs.length; i++) {
-    const u = clip((xs[i] - x0) / dx, 0, 1), o = 1 - u;
-    const yv = ys[i] + amp0 * (u * o * o) + amp1 * (-u * u * o);
-    ny[i] = yv; if (yv < minY) minY = yv;
-  }
-  ny[0] = ys[0]; ny[ny.length - 1] = ys[ys.length - 1];
-  return [ny, minY];
-}
-
-function growSpineJS(taus, yDots, org, recordFrames = true) {
-  const n = taus.length;
-  const spanXs = [], spanYs = [], spanLens = [], spanT = [];
-  const thIn = new Array(n).fill(0), thOut = new Array(n).fill(0);
-  const hinged = new Array(n).fill(false);
-  const missErrors = [], spanJerks = [], spanInfls = [], frames = [];
-  let dotsReached = 0, diedReason = 'survived', deathPt = null, kappaArr = 0.0, partialProg = 0.0;
-
-  for (let k = 0; k < n - 1; k++) {
-    const px0 = taus[k], py0 = yDots[k], tx = taus[k + 1], ty = yDots[k + 1];
-    const dxK = tx - px0, dyK = ty - py0, lenK = Math.max(Math.hypot(dxK, dyK), 1e-8);
-    const Tx = dxK / lenK, Ty = dyK / lenK, phiK = Math.atan2(dyK, dxK);
-
-    let chordBend = 0, logDL = 0, zigzag = 0, vxArr = Tx, vyArr = Ty;
-    if (k >= 1) {
-      const [Tpx, Tpy] = spanT[k - 1];
-      chordBend = Tpx * Ty - Tpy * Tx;
-      logDL = clip(Math.log((lenK + 1e-4) / (spanLens[k - 1] + 1e-4)) / 3.0, -1, 1);
-      if (k >= 2) {
-        const [Tp2x, Tp2y] = spanT[k - 2];
-        zigzag = Math.tanh(8.0 * chordBend * (Tp2x * Tpy - Tp2y * Tpx));
-      }
-      const thA = clip(thIn[k], -THETA_MAX, THETA_MAX);
-      vxArr = Math.cos(thA); vyArr = Math.sin(thA);
-    } else { thIn[0] = phiK; }
-
-    const [oNeck, oIk, oHinge, oK0] = evalNeatJS(org.ik, [
-      1.0, vxArr * Tx + vyArr * Ty, vxArr * Ty - vyArr * Tx,
-      chordBend, zigzag, logDL, py0, ty, Ty, k >= 1 ? 1.0 : 0.0
-    ]);
-
-    const ikDeltas = new Array(k + 1).fill(0);
-    const oldThK = thIn[k];
-    let torque = 0, kappa = 0;
-
-    if (k === 0) {
-      thOut[0] = thIn[0] = phiK;
-      kappa = clip(1.4 * oK0, -KAPPA_MAX, KAPPA_MAX);
-    } else if (oHinge > 0.55) {
-      hinged[k] = true;
-      thOut[k] = clip(phiK, -THETA_MAX, THETA_MAX);
-      torque = 0.0;
-      kappa = clip(0.8 * oK0, -KAPPA_MAX, KAPPA_MAX);
-    } else {
-      hinged[k] = false;
-      const lTh = clip(oldThK + 0.28 * (1.0 + oNeck) * (phiK - oldThK), -THETA_MAX, THETA_MAX);
-      thIn[k] = thOut[k] = lTh;
-      torque = lTh - oldThK;
-      ikDeltas[k] = torque;
-      const lr = clip(lenK / Math.max(spanLens[k - 1], 1e-4), 0.25, 3.0);
-      kappa = clip(0.55 * kappaArr * lr + 1.4 * oK0, -KAPPA_MAX, KAPPA_MAX);
-    }
-
-    if (k >= 1 && Math.abs(torque) > IK_EPS) {
-      const cBase = 0.50 + 0.25 * oIk;
-      let curTrq = torque, j = k - 1;
-      while (j >= 0 && Math.abs(curTrq) > IK_EPS) {
-        const dthL = !hinged[j] ? -cBase * curTrq : 0.0;
-        const oldL = thOut[j], newL = clip(oldL + dthL, -THETA_MAX, THETA_MAX);
-        let actL = newL - oldL;
-        const [bYs, bMin] = bendSpanTrailJS(spanXs[j], spanYs[j], taus[j], taus[j + 1], spanLens[j], oldL, actL, thIn[j + 1] - curTrq, curTrq);
-        if (bMin < 0 && Math.min(...spanYs[j]) >= -1e-6) {
-          const [bYs2, bMin2] = bendSpanTrailJS(spanXs[j], spanYs[j], taus[j], taus[j + 1], spanLens[j], oldL, 0.35 * actL, thIn[j + 1] - curTrq, 0.35 * curTrq);
-          if (bMin2 >= -1e-4) { spanYs[j] = bYs2; actL *= 0.35; thOut[j] = oldL + actL; ikDeltas[j] = actL; }
-          break;
-        }
-        spanYs[j] = bYs; thOut[j] = newL; ikDeltas[j] = actL;
-        if (j === 0 || hinged[j]) { if (j === 0) thIn[0] = newL; break; }
-        thIn[j] = newL; curTrq = actL; j--;
-      }
-    }
-
-    let px = px0, py = py0;
-    const th0c = clip(thOut[k], -THETA_MAX, THETA_MAX);
-    let vx = Math.cos(th0c), vy = Math.sin(th0c);
-    const ds = lenK / MICRO_STEPS_BASE, dsN = 1.0 / MICRO_STEPS_BASE;
-    const trX = [px], trY = [py], kaps = [kappa];
-    const tel = [{ vx, vy, vcr: 0, u: 0, kap: kappa }];
-    let jerkSq = 0, reached = false, stepDied = '';
-
-    for (let st = 0; st < MAX_MICRO_STEPS; st++) {
-      const rx = tx - px, ry = ty - py, dist = Math.max(Math.hypot(rx, ry), 1e-8);
-      const rux = rx / dist, ruy = ry / dist;
-      const relX = px - px0, relY = py - py0;
-      const vCrossR = vx * ruy - vy * rux;
-      const u = evalNeatJS(org.steer, [
-        1.0, vx * rux + vy * ruy, vCrossR,
-        vx * Tx + vy * Ty, vx * Ty - vy * Tx,
-        clip((relX * Ty - relY * Tx) / lenK, -1, 1),
-        clip((relX * Tx + relY * Ty) / lenK, -0.2, 1.2),
-        clip(dist / lenK, 0, 2), kappa / KAPPA_MAX, clip(py, -0.2, 1.2), vy, chordBend
-      ])[0];
-      jerkSq += u * u * dsN;
-      kappa = clip(kappa + u * STEER_JERK_MAX * dsN, -KAPPA_MAX, KAPPA_MAX);
-      const newTh = clip(Math.atan2(vy, vx) + kappa * dsN, -THETA_MAX, THETA_MAX);
-      vx = Math.cos(newTh); vy = Math.sin(newTh);
-      const nx = px + ds * vx, ny = py + ds * vy;
-
-      if (nx >= tx) {
-        const fr = (tx - px) / Math.max(nx - px, 1e-12), yC = py + fr * (ny - py);
-        if (yC < FLOOR_CRASH_Y) {
-          trX.push(tx); trY.push(yC); tel.push({ vx, vy, vcr: vCrossR, u, kap: kappa });
-          stepDied = 'floor_crash'; deathPt = [tx, yC]; partialProg = clip((px - px0) / Math.max(dxK, 1e-12), 0, 0.95); break;
-        }
-        const miss = Math.abs(yC - ty);
-        if (miss <= GATE_RADIUS) {
-          trX.push(tx); trY.push(yC); tel.push({ vx, vy, vcr: vCrossR, u, kap: kappa });
-          const ml = trX.length, resY = ty - yC;
-          if (ml > 2 && Math.abs(resY) > 1e-12) for (let i = 1; i < ml; i++) trY[i] += ((i / (ml - 1)) ** 2) * resY;
-          trY[ml - 1] = ty;
-          thIn[k + 1] = thOut[k + 1] = newTh;
-          kappaArr = kappa;
-          missErrors.push(miss); spanJerks.push(jerkSq);
-          let infl = 0, ps = 0;
-          for (const kv of kaps) { const s = kv > 0.25 ? 1 : (kv < -0.25 ? -1 : 0); if (s && ps && s !== ps) infl++; if (s) ps = s; }
-          spanInfls.push(infl); reached = true; break;
-        } else {
-          trX.push(tx); trY.push(yC); tel.push({ vx, vy, vcr: vCrossR, u, kap: kappa });
-          stepDied = 'missed_gate'; deathPt = [tx, yC];
-          partialProg = clip(0.88 * Math.exp(-3.5 * Math.max(0, miss - GATE_RADIUS)), 0, 0.88); break;
-        }
-      }
-      if (ny < FLOOR_CRASH_Y) {
-        const ff = (py - FLOOR_CRASH_Y) / Math.max(py - ny, 1e-12);
-        const fx = px + ff * (nx - px);
-        trX.push(fx); trY.push(FLOOR_CRASH_Y); tel.push({ vx, vy, vcr: vCrossR, u, kap: kappa });
-        stepDied = 'floor_crash'; deathPt = [fx, FLOOR_CRASH_Y]; partialProg = clip((fx - px0) / Math.max(dxK, 1e-12), 0, 0.95); break;
-      }
-      if (ny > CEIL_CRASH_Y) {
-        trX.push(nx); trY.push(ny); tel.push({ vx, vy, vcr: vCrossR, u, kap: kappa });
-        stepDied = 'ceil_crash'; deathPt = [nx, ny]; partialProg = clip((nx - px0) / Math.max(dxK, 1e-12), 0, 0.95); break;
-      }
-      px = nx; py = ny; trX.push(px); trY.push(py); kaps.push(kappa); tel.push({ vx, vy, vcr: vCrossR, u, kap: kappa });
-    }
-    if (!reached && !stepDied) { stepDied = 'stalled'; deathPt = [px, py]; partialProg = clip((px - px0) / Math.max(dxK, 1e-12), 0, 0.9); }
-    spanXs.push(trX); spanYs.push(trY); spanLens.push(lenK); spanT.push([Tx, Ty]);
-    if (recordFrames) {
-      frames.push({
-        step_idx: k + 1, reached, died: stepDied,
-        span_xs: spanXs.map(a => a.slice()), span_ys: spanYs.map(a => a.slice()),
-        hinged: hinged.slice(0, k + 2), ik_deltas: ikDeltas.slice(), death_pt: deathPt, tel
-      });
-    }
-    if (!reached) { diedReason = stepDied; break; }
-    dotsReached++;
-  }
-
-  const fx = [], fy = [];
-  for (let i = 0; i < spanXs.length; i++) {
-    const st = i === 0 ? 0 : 1;
-    for (let j = st; j < spanXs[i].length; j++) { fx.push(spanXs[i][j]); fy.push(spanYs[i][j]); }
-  }
-  let yMin = Infinity, crashL2 = 0;
-  for (let i = 0; i < fy.length; i++) {
-    if (fy[i] < yMin) yMin = fy[i];
-    if (i > 0) { const nm = Math.max(-0.5 * (fy[i - 1] + fy[i]), 0); crashL2 += nm * nm * Math.max(fx[i] - fx[i - 1], 0); }
-  }
-  const kTot = Math.max(n - 1, 1);
-  let qSum = 0;
-  for (let i = 0; i < missErrors.length; i++) {
-    qSum += 0.52 / (1 + 0.16 * spanJerks[i] + 0.45 * spanInfls[i]) + 0.48 / (1 + 22 * missErrors[i]);
-  }
-  const nHinges = hinged.filter(Boolean).length;
-  const survived = dotsReached === kTot;
-  const score = (dotsReached + partialProg) / kTot + qSum / kTot + (survived ? 0.45 : 0) - Math.min(0.85, 0.12 * nHinges) - (yMin < -1e-4 ? 0.30 * Math.sqrt(crashL2) : 0);
-  return { xs: fx, ys: fy, dotsReached, nTargets: kTot, survived, diedReason, deathPt, hinged, score, frames };
-}
-
-// =========================================================================
-// Minimal Live In-Browser Single-Lineage NEAT Mutator (Starts at 0 Hidden!)
-// =========================================================================
-function randn() {
-  let u = 0, v = 0;
-  while (u === 0) u = Math.random();
-  while (v === 0) v = Math.random();
-  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
-}
-function cloneNetJS(net) {
+function getTheme() {
+  const st = getComputedStyle(document.documentElement);
+  const g = (v, fb) => (st.getPropertyValue(v) || "").trim() || fb;
   return {
-    n_in: net.n_in, n_out: net.n_out,
-    nodes: net.nodes.map(nd => ({ ...nd })),
-    conns: net.conns.map(c => ({ ...c })),
-  };
-}
-function cloneOrgJS(org) { return { steer: cloneNetJS(org.steer), ik: cloneNetJS(org.ik) }; }
-function countHidden(org) {
-  return org.steer.nodes.filter(n => n.kind === 'hidden').length + org.ik.nodes.filter(n => n.kind === 'hidden').length;
-}
-function countConns(org) {
-  return org.steer.conns.filter(c => c.en).length + org.ik.conns.filter(c => c.en).length;
-}
-function createMinimalNetJS(nIn, nOut, density) {
-  const nodes = [];
-  for (let i = 0; i < nIn; i++) nodes.push({ id: i, kind: 'input', bias: 0, layer: 0 });
-  for (let o = 0; o < nOut; o++) nodes.push({ id: nIn + o, kind: 'output', bias: randn() * 0.25, layer: 1 });
-  const conns = [];
-  for (let i = 0; i < nIn; i++) {
-    for (let o = 0; o < nOut; o++) {
-      if (Math.random() < density) conns.push({ in: i, out: nIn + o, w: randn() * 0.55, en: true });
-    }
-  }
-  if (!conns.length) conns.push({ in: 0, out: nIn, w: randn() * 0.5, en: true });
-  return { n_in: nIn, n_out: nOut, nodes, conns };
-}
-function createMinimalOrgJS() {
-  return { steer: createMinimalNetJS(12, 1, 0.55), ik: createMinimalNetJS(10, 4, 0.35) };
-}
-function mutateNetJS(net) {
-  for (const c of net.conns) {
-    if (Math.random() < 0.78) {
-      c.w = Math.random() < 0.12 ? clip(randn() * 1.4, -5, 5) : clip(c.w + randn() * 0.38, -5, 5);
-    }
-  }
-  for (const nd of net.nodes) {
-    if (nd.kind !== 'input' && Math.random() < 0.35) nd.bias = clip(nd.bias + randn() * 0.25, -3, 3);
-  }
-  // Add connection (feedforward respecting layer order)
-  if (Math.random() < 0.32) {
-    const existing = new Set(net.conns.map(c => c.in + ':' + c.out));
-    const cands = [];
-    for (const a of net.nodes) for (const b of net.nodes) {
-      if (b.kind !== 'input' && a.layer < b.layer && !existing.has(a.id + ':' + b.id)) cands.push([a.id, b.id]);
-    }
-    if (cands.length) {
-      const [src, dst] = cands[Math.floor(Math.random() * cands.length)];
-      net.conns.push({ in: src, out: dst, w: randn() * 0.7, en: true });
-    }
-  }
-  // Sprout a brand-new hidden neuron by splitting an enabled synapse!
-  if (Math.random() < 0.16 && net.nodes.filter(n => n.kind === 'hidden').length < 8) {
-    const enabled = net.conns.filter(c => c.en);
-    if (enabled.length) {
-      const c = enabled[Math.floor(Math.random() * enabled.length)];
-      const nMap = new Map(net.nodes.map(n => [n.id, n]));
-      const a = nMap.get(c.in), b = nMap.get(c.out);
-      if (a && b && b.layer - a.layer > 1e-3) {
-        c.en = false;
-        const newId = Math.max(...net.nodes.map(n => n.id)) + 1;
-        net.nodes.push({ id: newId, kind: 'hidden', bias: 0, layer: 0.5 * (a.layer + b.layer) });
-        net.nodes.sort((x, y) => x.layer - y.layer || x.id - y.id);
-        net.conns.push({ in: c.in, out: newId, w: 1.0, en: true });
-        net.conns.push({ in: newId, out: c.out, w: c.w, en: true });
-      }
-    }
-  }
-}
-function mutateOrgJS(parent) {
-  const ch = cloneOrgJS(parent);
-  mutateNetJS(ch.steer);
-  mutateNetJS(ch.ik);
-  return ch;
-}
-
-// =========================================================================
-// Theme & Canvas Rendering Helpers
-// =========================================================================
-function getPalette() {
-  const cs = getComputedStyle(document.documentElement);
-  const isLight = document.documentElement.classList.contains('light');
-  return {
-    fg: cs.getPropertyValue('--foreground').trim() || (isLight ? '#0f172a' : '#f1f5f9'),
-    muted: cs.getPropertyValue('--muted-foreground').trim() || '#94a3b8',
-    isLight,
-    canvasBg: isLight ? '#f8fafc' : '#090e1a',
-    gridLine: isLight ? 'rgba(15,23,42,0.09)' : 'rgba(148,163,184,0.12)',
-    floorBg: isLight ? 'rgba(239,68,68,0.09)' : 'rgba(239,68,68,0.12)',
-    floorLine: '#ef4444',
-    tail: isLight ? '#0284c7' : '#38bdf8',
-    head: isLight ? '#d97706' : '#fbbf24',
-    ikPulse: '#22d3ee',
-    hinge: '#f97316',
-    cubic: '#f43f5e',
-    ghost: isLight ? 'rgba(15,23,42,0.22)' : 'rgba(148,163,184,0.25)',
-    veil: isLight ? 'rgba(15,23,42,0.08)' : 'rgba(2,6,23,0.68)',
+    bg: g("--background", "#0b1120"),
+    card: g("--card", "#111827"),
+    fg: g("--foreground", "#f1f5f9"),
+    muted: g("--muted-foreground", "#94a3b8"),
+    border: g("--border", "#334155"),
+    primary: g("--primary", "#0ea5e9"),
   };
 }
 
-function setupCanvas(canvas) {
+function escHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function setupHiDPI(canvas) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const rect = canvas.getBoundingClientRect();
-  const w = Math.max(260, Math.round(rect.width)), h = Math.max(120, Math.round(rect.height));
-  if (canvas.width !== w * dpr || canvas.height !== h * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
-  const ctx = canvas.getContext('2d');
+  const w = Math.max(240, Math.round(rect.width));
+  const h = Math.max(80, Math.round(rect.height));
+  if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+  }
+  const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   return { ctx, w, h };
 }
 
-function makePlotBox(w, h) {
-  const padL = 44, padR = 16, padT = 16, padB = 28, pw = w - padL - padR, ph = h - padT - padB;
-  const yMin = -0.20, yMax = 1.20;
+function interpArray(xs, ys, tQuery) {
+  const n = xs.length;
+  if (n === 0) return 0;
+  if (tQuery <= xs[0]) return ys[0];
+  if (tQuery >= xs[n - 1]) return ys[n - 1];
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (xs[mid] <= tQuery) lo = mid; else hi = mid;
+  }
+  const denom = xs[hi] - xs[lo];
+  const u = denom > 1e-12 ? (tQuery - xs[lo]) / denom : 0;
+  return ys[lo] + u * (ys[hi] - ys[lo]);
+}
+
+function easeInOut(u) {
+  const c = Math.max(0, Math.min(1, u));
+  return c < 0.5 ? 2 * c * c : 1 - Math.pow(-2 * c + 2, 2) / 2;
+}
+
+function unpackAst(x) {
+  if (typeof x === "number") return { op: "const", val: x, l: null, r: null };
+  if (typeof x === "string") return { op: "var", var: x, l: null, r: null };
+  if (x.length === 2) return { op: x[0], l: unpackAst(x[1]), r: null };
+  return { op: x[0], l: unpackAst(x[1]), r: unpackAst(x[2]) };
+}
+
+function jsClone(nd) {
+  return nd ? { op: nd.op, val: nd.val, var: nd.var, l: jsClone(nd.l), r: jsClone(nd.r) } : null;
+}
+
+function jsEval(nd, t, y, dy) {
+  switch (nd.op) {
+    case "const": return nd.val;
+    case "var": return nd.var === "y" ? y : (nd.var === "dy" ? dy : t);
+    case "neg": return -jsEval(nd.l, t, y, dy);
+    case "exp": return Math.exp(Math.max(-18, Math.min(18, jsEval(nd.l, t, y, dy))));
+    case "+": return jsEval(nd.l, t, y, dy) + jsEval(nd.r, t, y, dy);
+    case "-": return jsEval(nd.l, t, y, dy) - jsEval(nd.r, t, y, dy);
+    case "*": return jsEval(nd.l, t, y, dy) * jsEval(nd.r, t, y, dy);
+    case "/": {
+      const b = jsEval(nd.r, t, y, dy);
+      return jsEval(nd.l, t, y, dy) / (Math.abs(b) < 1e-4 ? (b >= 0 ? 1e-4 : -1e-4) : b);
+    }
+    case "pow": {
+      const a = Math.max(1e-5, Math.abs(jsEval(nd.l, t, y, dy)));
+      const b = Math.max(-2.5, Math.min(3.0, jsEval(nd.r, t, y, dy)));
+      return Math.pow(a, b);
+    }
+    default: return 0;
+  }
+}
+
+function jsCollectConsts(nd, out) {
+  if (!nd) return out;
+  if (nd.op === "const") out.push(nd);
+  jsCollectConsts(nd.l, out);
+  jsCollectConsts(nd.r, out);
+  return out;
+}
+
+function jsTreeSize(nd) {
+  return nd ? 1 + jsTreeSize(nd.l) + jsTreeSize(nd.r) : 0;
+}
+
+function jsFmt(nd, symbolic, counter) {
+  if (nd.op === "const") {
+    if (symbolic) {
+      counter.k += 1;
+      return nd.val < 0 ? `-k${counter.k}` : `k${counter.k}`;
+    }
+    return Number(nd.val).toPrecision(3);
+  }
+  if (nd.op === "var") return nd.var === "dy" ? "y'" : nd.var;
+  if (nd.op === "neg") return `-${jsFmt(nd.l, symbolic, counter)}`;
+  if (nd.op === "exp") return `exp(${jsFmt(nd.l, symbolic, counter)})`;
+  if (nd.op === "pow") {
+    const ls = jsFmt(nd.l, symbolic, counter);
+    const rs = (symbolic && nd.r.op === "const" && Math.abs(nd.r.val - Math.round(nd.r.val)) < 1e-4 && Math.abs(nd.r.val) <= 4)
+      ? String(Math.round(nd.r.val))
+      : jsFmt(nd.r, symbolic, counter);
+    return `${ls}^${rs}`;
+  }
+  const ls = jsFmt(nd.l, symbolic, counter);
+  const rs = jsFmt(nd.r, symbolic, counter);
+  if (nd.op === "+") return rs.startsWith("-") ? `${ls} - ${rs.slice(1)}` : `${ls} + ${rs}`;
+  if (nd.op === "-") return `${ls} - ${rs}`;
+  if (nd.op === "*") {
+    const lWrap = (nd.l.op === "+" || nd.l.op === "-") ? `(${ls})` : ls;
+    const rWrap = (nd.r.op === "+" || nd.r.op === "-") ? `(${rs})` : rs;
+    return `${lWrap}*${rWrap}`;
+  }
+  const lWrap = (nd.l.op === "+" || nd.l.op === "-") ? `(${ls})` : ls;
+  const rWrap = (nd.r.op === "+" || nd.r.op === "-" || nd.r.op === "*" || nd.r.op === "/") ? `(${rs})` : rs;
+  return `${lWrap}/${rWrap}`;
+}
+
+function jsOrgStr(org, symbolic) {
+  if (org.regimes.length === 1) {
+    const r = org.regimes[0];
+    const c = { k: 0 };
+    return `${r.order === 2 ? "y''" : "y'"} = ${jsFmt(r.tree, symbolic, c)}`;
+  }
+  const sw = org.switch_taus[0].toFixed(2);
+  const c0 = { k: 0 }, c1 = { k: 0 };
+  const r0 = org.regimes[0], r1 = org.regimes[1];
+  return `[t <= ${sw}]: ${r0.order === 2 ? "y''" : "y'"} = ${jsFmt(r0.tree, symbolic, c0)} | [t > ${sw}]: ${r1.order === 2 ? "y''" : "y'"} = ${jsFmt(r1.tree, symbolic, c1)}`;
+}
+
+function jsCloneOrg(org) {
   return {
-    padL, padR, padT, padB, pw, ph, yMin, yMax,
-    toX: t => padL + t * pw,
-    toY: v => padT + (1 - (v - yMin) / (yMax - yMin)) * ph,
-    fromXY: (px, py) => ({ tau: clip((px - padL) / pw, 0, 1), y: clip(yMin + (1 - (py - padT) / ph) * (yMax - yMin), 0, 1) }),
+    regimes: org.regimes.map((r) => ({ order: r.order, tree: jsClone(r.tree), v0: r.v0 || 0 })),
+    switch_taus: [...org.switch_taus],
   };
 }
 
-function drawAxesAndFloor(ctx, box, pal) {
-  ctx.fillStyle = pal.canvasBg;
-  ctx.fillRect(0, 0, box.padL + box.pw + box.padR, box.padT + box.ph + box.padB);
-  const y0 = box.toY(0), yBot = box.toY(box.yMin);
-  ctx.fillStyle = pal.floorBg; ctx.fillRect(box.padL, y0, box.pw, yBot - y0);
-  ctx.strokeStyle = pal.gridLine; ctx.lineWidth = 1; ctx.beginPath();
-  for (let i = 0; i <= 4; i++) { const x = box.toX(i * 0.25); ctx.moveTo(x, box.padT); ctx.lineTo(x, yBot); }
-  for (const yv of [0.25, 0.5, 0.75, 1.0]) { const y = box.toY(yv); ctx.moveTo(box.padL, y); ctx.lineTo(box.padL + box.pw, y); }
-  ctx.stroke();
-  ctx.strokeStyle = pal.floorLine; ctx.lineWidth = 1.6; ctx.setLineDash([5, 4]);
-  ctx.beginPath(); ctx.moveTo(box.padL, y0); ctx.lineTo(box.padL + box.pw, y0); ctx.stroke(); ctx.setLineDash([]);
-  ctx.fillStyle = pal.muted; ctx.font = '12px ui-monospace, monospace'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-  for (const yv of [0, 0.5, 1.0]) ctx.fillText(yv.toFixed(1), box.padL - 6, box.toY(yv));
-  ctx.fillStyle = pal.floorLine; ctx.fillText('y<0', box.padL - 6, box.toY(-0.10));
-  ctx.fillStyle = pal.muted; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-  for (const tv of [0, 0.25, 0.5, 0.75, 1.0]) ctx.fillText(tv.toFixed(2), box.toX(tv), yBot + 5);
+function jsOrgComp(org) {
+  let c = 0;
+  for (const r of org.regimes) c += jsTreeSize(r.tree) + (r.order === 2 ? 1.5 : 0);
+  return c + 3.0 * org.switch_taus.length;
 }
 
-function strokePoly(ctx, xs, ys, box, color, lw, dash = []) {
-  if (!xs.length) return;
-  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.setLineDash(dash); ctx.beginPath();
-  for (let i = 0; i < xs.length; i++) {
-    const px = box.toX(xs[i]), py = box.toY(clip(ys[i], box.yMin, box.yMax));
-    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+function jsIntegrate(org, t0, y0, tEnd) {
+  const ts = [t0], ys = [y0];
+  let y = y0;
+  let yMin = y0, floorSq = 0;
+  const sws = org.switch_taus || [];
+  const segs = [];
+  let cur = t0;
+  for (const s of sws) {
+    if (s > cur + 1e-7 && s < tEnd - 1e-7) { segs.push([cur, s]); cur = s; }
   }
-  ctx.stroke(); ctx.restore();
-}
+  segs.push([cur, tEnd]);
 
-function drawArrow(ctx, x1, y1, x2, y2, color, lw = 2) {
-  const ang = Math.atan2(y2 - y1, x2 - x1), hl = 8;
-  ctx.save(); ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = lw;
-  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(x2, y2);
-  ctx.lineTo(x2 - hl * Math.cos(ang - 0.4), y2 - hl * Math.sin(ang - 0.4));
-  ctx.lineTo(x2 - hl * Math.cos(ang + 0.4), y2 - hl * Math.sin(ang + 0.4));
-  ctx.closePath(); ctx.fill(); ctx.restore();
-}
-
-const STEER_IN_L = ['1','v·r','v×r','v·T','v×T','lat','prg','dst','kap','y','vy','bnd'];
-const STEER_OUT_L = ['u'];
-const IK_IN_L = ['1','v·T','v×T','bnd','zig','dL','y','y+1','Ty','tl'];
-const IK_OUT_L = ['nck','ik','hng','k0'];
-
-function drawBrainOnCanvas(canvasId, statsId, brain, pal) {
-  const { ctx, w, h } = setupCanvas(document.getElementById(canvasId));
-  ctx.fillStyle = pal.canvasBg; ctx.fillRect(0, 0, w, h);
-  const nHid = countHidden(brain), nCon = countConns(brain);
-  document.getElementById(statsId).textContent = `${nHid} hidden | ${nCon} synapses`;
-  function drawSub(net, x0, x1, title, inL, outL) {
-    const pos = new Map(), groups = new Map();
-    for (const nd of net.nodes) { const k = nd.layer.toFixed(3); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(nd); }
-    const padY = 24, uH = h - padY - 10;
-    for (const [k, arr] of groups.entries()) {
-      const px = x0 + parseFloat(k) * (x1 - x0);
-      arr.forEach((nd, i) => pos.set(nd.id, [px, padY + ((i + 0.5) / arr.length) * uH, nd.kind]));
-    }
-    ctx.fillStyle = pal.muted; ctx.font = '12px ui-monospace, monospace'; ctx.textAlign = 'center';
-    ctx.fillText(title, 0.5 * (x0 + x1), 13);
-    for (const c of net.conns) {
-      if (!c.en) continue;
-      const p1 = pos.get(c.in), p2 = pos.get(c.out); if (!p1 || !p2) continue;
-      const mag = Math.min(1, Math.abs(c.w) / 2.2);
-      ctx.strokeStyle = c.w >= 0 ? `rgba(56,189,248,${0.18 + 0.72 * mag})` : `rgba(244,63,94,${0.18 + 0.72 * mag})`;
-      ctx.lineWidth = 0.6 + 2.0 * mag;
-      ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke();
-    }
-    ctx.font = '12px ui-monospace, monospace'; ctx.textBaseline = 'middle';
-    for (const [nid, [px, py, kind]] of pos.entries()) {
-      ctx.beginPath(); ctx.arc(px, py, kind === 'hidden' ? 5.4 : 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = kind === 'hidden' ? '#c084fc' : (kind === 'output' ? pal.head : pal.fg); ctx.fill();
-      if (kind === 'hidden') { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.2; ctx.stroke(); }
-      else if (kind === 'input' && inL[nid]) { ctx.fillStyle = pal.muted; ctx.textAlign = 'right'; ctx.fillText(inL[nid], px - 6, py); }
-      else if (kind === 'output' && outL[nid - net.n_in]) { ctx.fillStyle = pal.head; ctx.textAlign = 'left'; ctx.fillText(outL[nid - net.n_in], px + 6, py); }
-    }
-  }
-  ctx.strokeStyle = pal.gridLine; ctx.beginPath(); ctx.moveTo(w * 0.50, 8); ctx.lineTo(w * 0.50, h - 8); ctx.stroke();
-  drawSub(brain.steer, 36, w * 0.44, `2D Steer (${brain.steer.nodes.filter(n => n.kind === 'hidden').length}h)`, STEER_IN_L, STEER_OUT_L);
-  drawSub(brain.ik, w * 0.60, w - 34, `Neck/IK (${brain.ik.nodes.filter(n => n.kind === 'hidden').length}h)`, IK_IN_L, IK_OUT_L);
-}
-
-// =========================================================================
-// Shared Live Dot-by-Dot Organism Renderer (NEVER draws unseen global curve!)
-// =========================================================================
-function drawDotByDotFrame(ctx, box, pal, taus, yn, sp, frameIdx, subT, opts) {
-  drawAxesAndFloor(ctx, box, pal);
-  const frames = sp.frames;
-  if (!frames.length) return { vx: 0, vy: 0, vcr: 0, u: 0, kap: 0, maxIkDeg: 0 };
-
-  const fi = Math.min(frames.length - 1, frameIdx);
-  const fr = frames[fi];
-  const prevFr = fi > 0 ? frames[fi - 1] : null;
-  const headTarget = fr.step_idx;
-  const xScale = opts.xScale || 1.0, yScale = opts.yScale || 1.0;
-
-  if (opts.cubicGrid && opts.cubicY) {
-    strokePoly(ctx, opts.cubicGrid, opts.cubicY, box, pal.cubic, 1.2, [5, 4]);
-  }
-  if (opts.ghostX && opts.ghostY && opts.ghostX.length) {
-    strokePoly(ctx, opts.ghostX, opts.ghostY, box, pal.ghost, 1.5, [4, 4]);
-  }
-
-  // Unseen Future Veil: dots > headTarget do NOT exist yet!
-  if (opts.showVeil && headTarget < taus.length - 1) {
-    const vx = box.toX(taus[headTarget] * xScale) + 8;
-    ctx.fillStyle = pal.veil;
-    ctx.fillRect(vx, box.padT, box.padL + box.pw - vx, box.ph);
-    ctx.strokeStyle = pal.muted; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
-    ctx.beginPath(); ctx.moveTo(vx, box.padT); ctx.lineTo(vx, box.padT + box.ph); ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = pal.muted; ctx.font = '12px ui-monospace, monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-    ctx.fillText('UNSEEN FUTURE', Math.min(vx + 8, box.padL + box.pw - 108), box.padT + 8);
-  }
-
-  // 1D Reference Line Vector T_k = P_{k+1} - P_k (the ONLY forward hint he gets!)
-  const k = headTarget - 1;
-  drawArrow(
-    ctx,
-    box.toX(taus[k] * xScale), box.toY(yn[k] * yScale),
-    box.toX(taus[k + 1] * xScale), box.toY(yn[k + 1] * yScale),
-    'rgba(251,191,36,0.55)', 1.8
-  );
-
-  // Phase split: first 28% (when k >= 1) animates backward IK tail flex, rest drives head forward!
-  const hasBend = k >= 1 && Math.max(...fr.ik_deltas.map(Math.abs), 0) > 0.005;
-  const bendSplit = hasBend ? 0.28 : 0.0;
-  const bendT = bendSplit > 0 ? Math.min(1, subT / bendSplit) : 1.0;
-  const driveT = subT <= bendSplit ? 0.0 : Math.min(1, (subT - bendSplit) / Math.max(1 - bendSplit, 1e-6));
-
-  // Already-grown tail spans (elastically flexing backward during bendT!)
-  const nPrev = fr.span_xs.length - 1;
-  for (let j = 0; j < nPrev; j++) {
-    const sx = fr.span_xs[j].map(v => v * xScale);
-    const syNew = fr.span_ys[j];
-    const syOld = (prevFr && prevFr.span_ys[j] && prevFr.span_ys[j].length === syNew.length) ? prevFr.span_ys[j] : syNew;
-    const syCur = syNew.map((v, idx) => (syOld[idx] + bendT * (v - syOld[idx])) * yScale);
-    const ikMag = Math.min(1, Math.abs(fr.ik_deltas[j] || 0) * 3.5) * Math.sin(bendT * Math.PI);
-    strokePoly(ctx, sx, syCur, box, ikMag > 0.06 ? pal.ikPulse : pal.tail, 2.6 + 2.2 * ikMag);
-  }
-
-  // Active growing head span advancing micro-step by micro-step through open space!
-  const actX = fr.span_xs[nPrev], actY = fr.span_ys[nPrev];
-  const fIdxTip = Math.min(actX.length - 1, Math.max(0, Math.floor(driveT * (actX.length - 1))));
-  const showX = actX.slice(0, fIdxTip + 1).map(v => v * xScale);
-  const showY = actY.slice(0, fIdxTip + 1).map(v => v * yScale);
-  const isDyingNow = !fr.reached && driveT >= 0.96;
-  strokePoly(ctx, showX, showY, box, isDyingNow ? '#ef4444' : pal.head, 3.0);
-
-  // Target checkpoint gate bracket at P_{k+1}
-  const gx = box.toX(taus[headTarget] * xScale);
-  ctx.strokeStyle = 'rgba(251,191,36,0.65)'; ctx.lineWidth = 2.0;
-  ctx.beginPath();
-  ctx.moveTo(gx, box.toY(Math.min(1.18, (yn[headTarget] + GATE_RADIUS) * yScale)));
-  ctx.lineTo(gx, box.toY(Math.max(box.yMin, (yn[headTarget] - GATE_RADIUS) * yScale)));
-  ctx.stroke();
-
-  // Live growing head dot + 2D velocity vector arrow v + faint target vector r!
-  const tipX = actX[fIdxTip] * xScale, tipY = actY[fIdxTip] * yScale;
-  const tipPx = box.toX(tipX), tipPy = box.toY(clip(tipY, box.yMin, box.yMax));
-  const telPt = fr.tel[Math.min(fr.tel.length - 1, fIdxTip)] || { vx: 1, vy: 0, vcr: 0, u: 0, kap: 0 };
-
-  if (!isDyingNow) {
-    // Faint dashed vector r = P_{k+1} - p from head to target
-    ctx.save(); ctx.strokeStyle = 'rgba(251,191,36,0.35)'; ctx.lineWidth = 1.2; ctx.setLineDash([3, 3]);
-    ctx.beginPath(); ctx.moveTo(tipPx, tipPy); ctx.lineTo(gx, box.toY(yn[headTarget] * yScale)); ctx.stroke(); ctx.restore();
-    // Glowing 2D velocity vector v arrow on the head
-    const vn = Math.hypot(telPt.vx, telPt.vy) || 1;
-    drawArrow(ctx, tipPx, tipPy, tipPx + (telPt.vx / vn) * 28, tipPy - (telPt.vy / vn) * 28, pal.ikPulse, 2.4);
-    ctx.fillStyle = pal.head; ctx.strokeStyle = pal.canvasBg; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(tipPx, tipPy, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  } else {
-    // Red pulsing X death mark right where he missed the gate or hit y < 0!
-    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 3.0;
-    ctx.beginPath();
-    ctx.moveTo(tipPx - 8, tipPy - 8); ctx.lineTo(tipPx + 8, tipPy + 8);
-    ctx.moveTo(tipPx + 8, tipPy - 8); ctx.lineTo(tipPx - 8, tipPy + 8);
-    ctx.stroke();
-  }
-
-  // Backward IK ripple rings on flexing tail joints
-  if (bendT > 0 && bendT < 1) {
-    for (let j = 0; j < fr.ik_deltas.length; j++) {
-      const d = Math.abs(fr.ik_deltas[j] || 0);
-      if (d > 0.015) {
-        const pulse = Math.sin(bendT * Math.PI);
-        ctx.strokeStyle = `rgba(34,211,238,${0.85 * pulse})`; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(box.toX(taus[j] * xScale), box.toY(yn[j] * yScale), 6 + 18 * Math.min(1, d * 2.5) * pulse, 0, Math.PI * 2); ctx.stroke();
+  for (let si = 0; si < segs.length; si++) {
+    const [ta, tb] = segs[si];
+    const reg = org.regimes[Math.min(si, org.regimes.length - 1)];
+    let v = reg.order === 2 ? (reg.v0 || 0) : 0;
+    const tLoc0 = ta;
+    const nSteps = Math.max(8, Math.ceil((tb - ta) / 0.012));
+    const dt = (tb - ta) / nSteps;
+    let t = ta;
+    for (let i = 0; i < nSteps; i++) {
+      const tl = t - tLoc0;
+      const yPrev = y;
+      if (reg.order === 1) {
+        const k1 = jsEval(reg.tree, tl, y, 0);
+        const k2 = jsEval(reg.tree, tl + 0.5 * dt, y + 0.5 * dt * k1, 0);
+        const k3 = jsEval(reg.tree, tl + 0.5 * dt, y + 0.5 * dt * k2, 0);
+        const k4 = jsEval(reg.tree, tl + dt, y + dt * k3, 0);
+        const dy = (k1 + 2 * k2 + 2 * k3 + k4) / 6;
+        if (!Number.isFinite(dy) || Math.abs(dy) > 240) return null;
+        y += dt * dy;
+      } else {
+        const a1 = jsEval(reg.tree, tl, y, v);
+        const v2 = v + 0.5 * dt * a1;
+        const a2 = jsEval(reg.tree, tl + 0.5 * dt, y + 0.5 * dt * v, v2);
+        const v3 = v + 0.5 * dt * a2;
+        const a3 = jsEval(reg.tree, tl + 0.5 * dt, y + 0.5 * dt * v2, v3);
+        const v4 = v + dt * a3;
+        const a4 = jsEval(reg.tree, tl + dt, y + dt * v3, v4);
+        y += (dt / 6) * (v + 2 * v2 + 2 * v3 + v4);
+        v += (dt / 6) * (a1 + 2 * a2 + 2 * a3 + a4);
+        if (!Number.isFinite(v) || Math.abs(v) > 240) return null;
       }
+      t += dt;
+      if (!Number.isFinite(y) || y > 4.5 || y < -4.5) return null;
+      if (y < yMin) yMin = y;
+      if (y < 0 || yPrev < 0) {
+        const neg = -0.5 * (yPrev + y);
+        if (neg > 0) floorSq += neg * neg * dt;
+      }
+      ts.push(t);
+      ys.push(y);
+    }
+  }
+  return { ts, ys, yMin, floorL2: Math.sqrt(floorSq) };
+}
+
+function hydrateReplay(compact) {
+  return {
+    grid: compact.grid,
+    cases: compact.cases.map((c) => {
+      let lastOvershoot = null;
+      const frames = c.frames.map((raw) => {
+        const [gen, story, k, ev, comp, rmse, swTaus, regsRaw] = raw;
+        const org = {
+          switch_taus: swTaus || [],
+          regimes: regsRaw.map((r) => ({ order: r[0], v0: r[1], tree: unpackAst(r[2]) })),
+        };
+        const tEnd = c.tau[Math.min(k, c.tau.length - 1)];
+        const traj = jsIntegrate(org, c.tau[0], c.yn[0], tEnd) || { ts: [c.tau[0], tEnd], ys: [c.yn[0], c.yn[0]] };
+        if (ev === "overshoot") lastOvershoot = traj;
+        else if (ev === "glide_hit" || story === 2 || ev === "big_bang") lastOvershoot = null;
+
+        const sym = jsOrgStr(org, true);
+        const con = jsOrgStr(org, false);
+        const ord = Math.max(...org.regimes.map((r) => r.order));
+        const sw = org.switch_taus.length;
+        let note = "";
+        if (ev === "big_bang") note = "Big Bang at P0: minimal 1-node ODE y' = 0 senses target P1 along T0.";
+        else if (ev === "glide_hit") note = `Current ODE carries inertia straight through P${k} — zero bending needed!`;
+        else if (ev === "overshoot") note = `P${k} revealed at angle != 180 deg: current ODE overshoots -> bending ENTIRE past [P0..P${k - 1}]!`;
+        else if (ev === "switch") note = story === 1 ? `Sprouted C0 regime switch to reach P${k} without tearing past.` : `Story 2 located sharp C0 regime switch -> RMSE ${rmse.toFixed(4)}.`;
+        else if (ev === "prune") note = `Story 2 pruned redundant symbolic term -> ${sym} (RMSE ${rmse.toFixed(4)}).`;
+        else if (ev === "done") note = `Converged! Final symbolic ODE: ${sym} (ready for Stage II fitting).`;
+        else if (story === 2) note = `Story 2 refined whole-curve symbolic ODE -> RMSE ${rmse.toFixed(4)}.`;
+        else if (k === 1) note = "By induction, simplest ODE y' = k1 bends straight onto 1D trajectory T0 and hits P1!";
+        else note = `Evolved symbolic ODE & bent entire past [P0..P${k - 1}] -> RMSE ${rmse.toFixed(4)}.`;
+
+        return {
+          gen, story, k, ev, note, sym, con, ord, sw, comp, rmse,
+          sw_taus: org.switch_taus,
+          trees: org.regimes,
+          ts: traj.ts,
+          ys: traj.ys,
+          ots: lastOvershoot ? lastOvershoot.ts : [],
+          oys: lastOvershoot ? lastOvershoot.ys : [],
+        };
+      });
+      return {
+        id: c.id,
+        title: c.title,
+        tau: c.tau,
+        yn: c.yn,
+        cubic: c.cubic,
+        m: c.m,
+        s1: c.s1,
+        s2: c.s2,
+        pareto: c.pareto.map((p) => ({ symbolic: p[0], complexity: p[1], dot_rmse: p[2] })),
+        frames,
+      };
+    }),
+  };
+}
+
+const REPLAY = hydrateReplay(COMPACT_REPLAY);
+
+// =========================================================================
+// SHARED AST EXPRESSION TREE RENDERER
+// =========================================================================
+function drawAstCanvas(canvas, treeDicts, swTaus) {
+  const { ctx, w, h } = setupHiDPI(canvas);
+  const T = getTheme();
+  ctx.fillStyle = T.bg;
+  ctx.fillRect(0, 0, w, h);
+  if (!treeDicts || treeDicts.length === 0) return;
+
+  const nReg = treeDicts.length;
+  const colW = w / nReg;
+  const padTop = nReg > 1 ? 30 : 24;
+  const padBot = 16;
+
+  function treeDepth(nd) {
+    return nd ? 1 + Math.max(treeDepth(nd.l), treeDepth(nd.r)) : 0;
+  }
+
+  function layoutNode(nd, xMin, xMax, depth, maxD, outNodes, outEdges, parentPos) {
+    if (!nd) return;
+    const x = 0.5 * (xMin + xMax);
+    const y = padTop + ((h - padTop - padBot) * depth) / Math.max(1, maxD - 1);
+    if (parentPos) outEdges.push([parentPos.x, parentPos.y, x, y]);
+    outNodes.push({ nd, x, y });
+    if (nd.l && nd.r) {
+      const mid = 0.5 * (xMin + xMax);
+      layoutNode(nd.l, xMin, mid, depth + 1, maxD, outNodes, outEdges, { x, y });
+      layoutNode(nd.r, mid, xMax, depth + 1, maxD, outNodes, outEdges, { x, y });
+    } else if (nd.l) {
+      layoutNode(nd.l, xMin, xMax, depth + 1, maxD, outNodes, outEdges, { x, y });
     }
   }
 
-  // Draw dots (ONLY reached dots + single next target bright; unseen dots hidden/faint)
-  for (let i = 0; i < taus.length; i++) {
-    const seen = i <= headTarget;
-    if (!seen && opts.showVeil) continue;
-    const px = box.toX(taus[i] * xScale), py = box.toY(yn[i] * yScale);
-    if (fr.hinged[i]) {
-      ctx.save(); ctx.translate(px, py); ctx.rotate(Math.PI / 4);
-      ctx.fillStyle = pal.hinge; ctx.fillRect(-5.5, -5.5, 11, 11); ctx.restore();
-    } else {
-      ctx.fillStyle = i === headTarget ? pal.head : (seen ? pal.fg : pal.muted);
-      ctx.strokeStyle = pal.canvasBg; ctx.lineWidth = 1.8;
-      ctx.globalAlpha = seen ? 1.0 : 0.30;
-      ctx.beginPath(); ctx.arc(px, py, i === headTarget ? 5.5 : 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.globalAlpha = 1.0;
+  for (let r = 0; r < nReg; r++) {
+    const reg = treeDicts[r];
+    const x0 = r * colW + 8;
+    const x1 = (r + 1) * colW - 8;
+    if (r > 0) {
+      ctx.strokeStyle = T.border;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(r * colW, 8); ctx.lineTo(r * colW, h - 8); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    const lhs = reg.order === 2 ? "y'' =" : "y' =";
+    let hdr = lhs;
+    if (nReg > 1) {
+      const sw = (swTaus && swTaus[0] !== undefined) ? swTaus[0].toFixed(2) : "?";
+      hdr = r === 0 ? `t <= ${sw}: ${lhs}` : `t > ${sw}: ${lhs}`;
+    }
+    ctx.fillStyle = T.muted;
+    ctx.font = "600 12px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(hdr, 0.5 * (x0 + x1), 13);
+
+    const nodes = [], edges = [];
+    const dMax = Math.max(2, treeDepth(reg.tree));
+    layoutNode(reg.tree, x0, x1, 0, dMax, nodes, edges, null);
+
+    ctx.strokeStyle = T.border;
+    ctx.lineWidth = 1.6;
+    for (const [ax, ay, bx, by] of edges) {
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.bezierCurveTo(ax, 0.5 * (ay + by), bx, 0.5 * (ay + by), bx, by);
+      ctx.stroke();
+    }
+
+    let kCounter = 0;
+    for (const item of nodes) {
+      const nd = item.nd;
+      let label = nd.op;
+      let fill = "#0ea5e9";
+      if (nd.op === "const") {
+        kCounter += 1;
+        label = `k${kCounter}`;
+        fill = "#f59e0b";
+      } else if (nd.op === "var") {
+        label = nd.var === "dy" ? "y'" : nd.var;
+        fill = "#10b981";
+      } else if (nd.op === "exp" || nd.op === "pow") {
+        fill = "#8b5cf6";
+      } else if (nd.op === "neg") {
+        label = "-";
+      }
+      const rx = Math.max(14, label.length * 4.8 + 8);
+      const ry = 11;
+      ctx.beginPath();
+      ctx.roundRect(item.x - rx, item.y - ry, rx * 2, ry * 2, 6);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.fillStyle = "#090e1a";
+      ctx.font = "700 12px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, item.x, item.y + 0.5);
     }
   }
-  const maxIkDeg = Math.max(...fr.ik_deltas.map(Math.abs), 0) * 180 / Math.PI;
-  return { vx: telPt.vx, vy: telPt.vy, vcr: telPt.vcr, u: telPt.u, kap: telPt.kap, maxIkDeg };
 }
 
 // =========================================================================
-// Tab 1 State: Real-Time Dot-by-Dot Evolution Playback (Starts at Gen 0!)
+// SHARED CURVE CANVAS RENDERER (Continuous Morphing + Unseen Veil + T_k)
 // =========================================================================
-let activeTab = 'evolve';
-let caseIdx = DATA.cases.findIndex(c => c.id === 'damped_wave');
-if (caseIdx < 0) caseIdx = 0;
-let genIdx = 0;
-let evPlaying = true;
-let evFrameIdx = 0;
-let evSubT = 0;
-let evPhase = 'drive'; // 'drive' | 'hold'
-let evHoldTimer = 0;
-let evCurSpine = null;
-let bestGhost = { reached: -1, xs: [], ys: [] };
+function drawMorphCanvas(canvas, opts) {
+  const {
+    tau, yn, frameA, frameB, blend,
+    showVeil, showOvershoot, showCubic, cubicGrid, cubicY,
+    interactiveHint,
+  } = opts;
 
-const genSlider = document.getElementById('genSlider');
-genSlider.max = Math.max(0, DATA.lineage.length - 1);
-genSlider.value = 0;
+  const { ctx, w, h } = setupHiDPI(canvas);
+  const T = getTheme();
+  const pad = { l: 44, r: 16, t: 18, b: 30 };
+  const pw = w - pad.l - pad.r;
+  const ph = h - pad.t - pad.b;
 
-const lastH = DATA.history[DATA.history.length - 1];
-document.getElementById('metaBadge').textContent =
-  `1 Guy | ${lastH.gen + 1} gens | ${(lastH.val_comp * 100).toFixed(0)}% val dots | ${lastH.champ_hidden} hidden`;
+  const yMinPlot = -0.14;
+  const yMaxPlot = 1.16;
+  const toX = (t) => pad.l + t * pw;
+  const toY = (y) => pad.t + ((yMaxPlot - y) / (yMaxPlot - yMinPlot)) * ph;
 
-function startGeneration(idx, resetGhost = false) {
-  genIdx = clip(idx, 0, DATA.lineage.length - 1);
-  genSlider.value = String(genIdx);
-  if (resetGhost) bestGhost = { reached: -1, xs: [], ys: [] };
-  const cs = DATA.cases[caseIdx];
-  const entry = DATA.lineage[genIdx];
-  evCurSpine = growSpineJS(cs.tau, cs.yn, entry.brain, true);
-  evFrameIdx = 0;
-  evSubT = 0;
-  evPhase = 'drive';
-  evHoldTimer = 0;
-}
+  ctx.fillStyle = T.bg;
+  ctx.fillRect(0, 0, w, h);
 
-function drawHistoryChart(entry, pal) {
-  const { ctx, w, h } = setupCanvas(document.getElementById('histCanvas'));
-  ctx.fillStyle = pal.canvasBg; ctx.fillRect(0, 0, w, h);
-  const hist = DATA.history;
-  document.getElementById('histStats').textContent = `val ${(entry.val_comp * 100).toFixed(0)}% | alive ${(entry.val_alive * 100).toFixed(0)}%`;
-  const padL = 42, padR = 32, padT = 14, padB = 20, pw = w - padL - padR, ph = h - padT - padB;
-  const maxH = Math.max(2, ...hist.map(r => r.champ_hidden)), maxG = Math.max(1, hist[hist.length - 1].gen);
-  const gx = g => padL + (g / maxG) * pw, py = v => padT + (1 - clip(v, 0, 1)) * ph, hy = v => padT + (1 - v / maxH) * ph;
-  // Hidden neurons (purple)
-  ctx.strokeStyle = 'rgba(192,132,252,0.85)'; ctx.lineWidth = 1.6; ctx.beginPath();
-  hist.forEach((r, i) => { if (i === 0) ctx.moveTo(gx(r.gen), hy(r.champ_hidden)); else ctx.lineTo(gx(r.gen), hy(r.champ_hidden)); }); ctx.stroke();
-  // Full-track alive % (emerald)
-  ctx.strokeStyle = 'rgba(16,185,129,0.75)'; ctx.lineWidth = 1.6; ctx.beginPath();
-  hist.forEach((r, i) => { if (i === 0) ctx.moveTo(gx(r.gen), py(r.val_alive)); else ctx.lineTo(gx(r.gen), py(r.val_alive)); }); ctx.stroke();
-  // Dots reached % (cyan)
-  ctx.strokeStyle = pal.tail; ctx.lineWidth = 2.0; ctx.beginPath();
-  hist.forEach((r, i) => { if (i === 0) ctx.moveTo(gx(r.gen), py(r.val_comp)); else ctx.lineTo(gx(r.gen), py(r.val_comp)); }); ctx.stroke();
-  // Active generation cursor
-  const cx = gx(entry.gen);
-  ctx.strokeStyle = pal.head; ctx.lineWidth = 1.6; ctx.setLineDash([3, 3]);
-  ctx.beginPath(); ctx.moveTo(cx, padT); ctx.lineTo(cx, padT + ph); ctx.stroke(); ctx.setLineDash([]);
-  ctx.fillStyle = pal.muted; ctx.font = '12px ui-monospace, monospace'; ctx.textAlign = 'right';
-  ctx.fillText('100%', padL - 4, padT + 6); ctx.fillText('0%', padL - 4, padT + ph);
-  ctx.fillStyle = '#c084fc'; ctx.textAlign = 'left'; ctx.fillText(`${maxH}h`, padL + pw + 4, padT + 6);
-}
-
-function renderEvolveTab() {
-  const pal = getPalette();
-  const cs = DATA.cases[caseIdx];
-  const entry = DATA.lineage[genIdx];
-  if (!evCurSpine) startGeneration(genIdx, true);
-
-  document.getElementById('genLabel').textContent = `Gen ${entry.gen}`;
-  document.getElementById('caseTitle').textContent = `${cs.title} — Gen ${entry.gen} Single Organism`;
-
-  const fr = evCurSpine.frames[Math.min(evCurSpine.frames.length - 1, evFrameIdx)];
-  const targetIdx = fr ? fr.step_idx : 1;
-  document.getElementById('liveCaption').textContent =
-    `At P_${targetIdx - 1}: sees ONLY [P_0..P_${targetIdx - 1}] behind him + 1D line T_${targetIdx - 1} -> P_${targetIdx}.`;
-
-  const badge = document.getElementById('liveBadge');
-  if (evPhase === 'hold') {
-    if (evCurSpine.survived) {
-      badge.textContent = `SURVIVED ALL ${evCurSpine.nTargets} DOTS!`;
-      badge.style.color = '#10b981';
-    } else {
-      badge.textContent = `DIED at P${targetIdx}: ${evCurSpine.diedReason.replace('_', ' ')}`;
-      badge.style.color = '#ef4444';
-    }
-  } else {
-    badge.textContent = `Driving P${targetIdx - 1} -> P${targetIdx} (${evFrameIdx}/${evCurSpine.nTargets} hit)`;
-    badge.style.color = pal.head;
+  ctx.strokeStyle = T.border;
+  ctx.globalAlpha = 0.28;
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 5; i++) {
+    const gx = toX(i / 5);
+    ctx.beginPath(); ctx.moveTo(gx, pad.t); ctx.lineTo(gx, pad.t + ph); ctx.stroke();
+    const gy = toY(i / 5);
+    ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + pw, gy); ctx.stroke();
   }
+  ctx.globalAlpha = 1.0;
 
-  const { ctx, w, h } = setupCanvas(document.getElementById('mainCanvas'));
-  const box = makePlotBox(w, h);
-  const tel = drawDotByDotFrame(ctx, box, pal, cs.tau, cs.yn, evCurSpine, evFrameIdx, evSubT, {
-    showVeil: document.getElementById('chkVeil').checked,
-    ghostX: document.getElementById('chkGhost').checked ? bestGhost.xs : null,
-    ghostY: document.getElementById('chkGhost').checked ? bestGhost.ys : null,
-    cubicGrid: document.getElementById('chkCubic').checked ? DATA.grid : null,
-    cubicY: document.getElementById('chkCubic').checked ? cs.baselines.cubic : null,
-  });
+  const y0Px = toY(0);
+  ctx.fillStyle = "rgba(239, 68, 68, 0.11)";
+  ctx.fillRect(pad.l, y0Px, pw, pad.t + ph - y0Px);
+  ctx.strokeStyle = "rgba(239, 68, 68, 0.72)";
+  ctx.lineWidth = 1.3;
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath(); ctx.moveTo(pad.l, y0Px); ctx.lineTo(pad.l + pw, y0Px); ctx.stroke();
+  ctx.setLineDash([]);
 
-  document.getElementById('vecReadout').textContent =
-    `v=(${tel.vx.toFixed(2)}, ${tel.vy >= 0 ? '+' : ''}${tel.vy.toFixed(2)}) | v×r=${tel.vcr >= 0 ? '+' : ''}${tel.vcr.toFixed(2)} | steer u=${tel.u >= 0 ? '+' : ''}${tel.u.toFixed(2)} | κ=${tel.kap >= 0 ? '+' : ''}${tel.kap.toFixed(2)}`;
-  document.getElementById('ikReadout').textContent = `Tail IK: ${tel.maxIkDeg.toFixed(1)}°`;
+  ctx.fillStyle = T.muted;
+  ctx.font = "12px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (const v of [0, 0.25, 0.5, 0.75, 1.0]) ctx.fillText(v.toFixed(2), pad.l - 6, toY(v));
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  for (const v of [0, 0.25, 0.5, 0.75, 1.0]) ctx.fillText(v.toFixed(2), toX(v), pad.t + ph + 7);
 
-  drawBrainOnCanvas('brainCanvas', 'brainStats', entry.brain, pal);
-  drawHistoryChart(entry, pal);
-}
-
-// =========================================================================
-// Tab 2 State: Sandbox + Live In-Browser Single-Lineage NEAT Evolution!
-// =========================================================================
-const SB_PRESETS = {
-  pk: [[0,0],[0.06,0.45],[0.12,0.88],[0.26,0.92],[0.45,0.58],[0.70,0.28],[1.0,0.08]],
-  cliff: [[0,1],[0.333,0],[0.667,0],[1.0,0]],
-  switch: [[0,0],[0.08,0.52],[0.18,0.85],[0.30,0.96],[0.40,1.0],[0.46,0.62],[0.56,0.34],[0.72,0.14],[1.0,0.04]],
-  wave: [[0,0.95],[0.14,0.35],[0.26,0.06],[0.40,0.62],[0.54,0.68],[0.68,0.24],[0.84,0.48],[1.0,0.36]],
-  exp: [[0,1.0],[0.083,0.638],[0.194,0.350],[0.361,0.142],[0.611,0.037],[1.0,0.005]],
-};
-let sbDots = SB_PRESETS.pk.map(p => [...p]);
-let sbMode = 'champ'; // 'champ' | 'live_evo'
-let sbBrain = DATA.champion;
-let sbGen = 0;
-let sbSpine = null;
-let sbFrameIdx = 0;
-let sbSubT = 0;
-let sbPhase = 'drive';
-let sbHold = 0;
-let sbBestScore = -1e9;
-let sbTMax = 1.0, sbYMax = 1.0, sbTaus = [], sbYn = [];
-
-function startSandboxRun(brain, resetEvo = false) {
-  sbBrain = brain;
-  if (sbDots.length < 2) { sbSpine = null; return; }
-  sbTMax = Math.max(sbDots[sbDots.length - 1][0], 1e-6);
-  sbYMax = Math.max(...sbDots.map(d => d[1]), 1e-6);
-  sbTaus = sbDots.map(d => d[0] / sbTMax);
-  sbYn = sbDots.map(d => d[1] / sbYMax);
-  sbSpine = growSpineJS(sbTaus, sbYn, sbBrain, true);
-  if (resetEvo) sbBestScore = sbSpine.score;
-  sbFrameIdx = 0; sbSubT = 0; sbPhase = 'drive'; sbHold = 0;
-}
-
-function stepLiveBrowserEvolution() {
-  // True single-lineage (1 + 14) NEAT mutation step directly in browser!
-  let bestCand = sbBrain, bestSc = sbBestScore;
-  for (let i = 0; i < 14; i++) {
-    const cand = mutateOrgJS(sbBrain);
-    const sp = growSpineJS(sbTaus, sbYn, cand, false);
-    if (sp.score > bestSc) { bestSc = sp.score; bestCand = cand; }
-  }
-  sbGen++;
-  sbBestScore = bestSc;
-  startSandboxRun(bestCand, false);
-}
-
-function renderSandboxTab() {
-  const pal = getPalette();
-  const { ctx, w, h } = setupCanvas(document.getElementById('sbCanvas'));
-  const box = makePlotBox(w, h);
-
-  if (sbDots.length < 2 || !sbSpine) {
-    drawAxesAndFloor(ctx, box, pal);
-    for (const [tx, ty] of sbDots) {
-      ctx.fillStyle = pal.fg; ctx.strokeStyle = pal.canvasBg; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(box.toX(tx), box.toY(ty), 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  if (!frameB || tau.length < 2) {
+    for (let i = 0; i < tau.length; i++) {
+      ctx.beginPath();
+      ctx.arc(toX(tau[i]), toY(yn[i]), 5, 0, Math.PI * 2);
+      ctx.fillStyle = "#f59e0b";
+      ctx.fill();
+      ctx.strokeStyle = T.bg;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
     }
-    document.getElementById('sbStatus').textContent = 'Click to place at least 2 dots';
-    drawBrainOnCanvas('sbBrainCanvas', 'sbBrainStats', sbBrain, pal);
+    if (interactiveHint && tau.length < 3) {
+      ctx.fillStyle = T.muted;
+      ctx.font = "13px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("Click to drop dots in [0, 1]^2 (or pick a preset above)", w * 0.5, h * 0.48);
+    }
     return;
   }
 
-  drawDotByDotFrame(ctx, box, pal, sbTaus, sbYn, sbSpine, sbFrameIdx, sbSubT, {
-    showVeil: true, xScale: sbTMax, yScale: sbYMax,
+  const headK = frameB.k;
+  const isStory1 = frameB.story === 1;
+  const u = easeInOut(blend);
+
+  if (showCubic && cubicGrid && cubicY && cubicGrid.length === cubicY.length) {
+    ctx.strokeStyle = T.muted;
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    for (let i = 0; i < cubicGrid.length; i++) {
+      const px = toX(cubicGrid[i]);
+      const py = toY(Math.max(yMinPlot, Math.min(yMaxPlot, cubicY[i])));
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1.0;
+  }
+
+  if (showVeil && isStory1 && headK < tau.length - 1) {
+    const veilX = Math.min(pad.l + pw, toX(tau[headK]) + 10);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.58)";
+    ctx.fillRect(veilX, pad.t, pad.l + pw - veilX, ph);
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.45)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(veilX, pad.t); ctx.lineTo(veilX, pad.t + ph); ctx.stroke();
+    ctx.setLineDash([]);
+    if (pad.l + pw - veilX > 96) {
+      ctx.fillStyle = "#cbd5e1";
+      ctx.font = "600 12px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("UNSEEN FUTURE", 0.5 * (veilX + pad.l + pw), pad.t + 20);
+    }
+  }
+
+  if (isStory1 && headK >= 1) {
+    const ax = toX(tau[headK - 1]), ay = toY(yn[headK - 1]);
+    const bx = toX(tau[headK]), by = toY(yn[headK]);
+    ctx.strokeStyle = "rgba(245, 158, 11, 0.85)";
+    ctx.lineWidth = 2.0;
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+    const ang = Math.atan2(by - ay, bx - ax);
+    const al = 9;
+    ctx.fillStyle = "#f59e0b";
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.lineTo(bx - al * Math.cos(ang - 0.38), by - al * Math.sin(ang - 0.38));
+    ctx.lineTo(bx - al * Math.cos(ang + 0.38), by - al * Math.sin(ang + 0.38));
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  if (showOvershoot && frameB.ots && frameB.ots.length >= 2) {
+    ctx.strokeStyle = "rgba(239, 68, 68, 0.65)";
+    ctx.lineWidth = 1.9;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    for (let i = 0; i < frameB.ots.length; i++) {
+      const px = toX(frameB.ots[i]);
+      const py = toY(Math.max(yMinPlot, Math.min(yMaxPlot, frameB.oys[i])));
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  const tsB = frameB.ts || [];
+  const ysB = frameB.ys || [];
+  const tsA = (frameA && frameA.ts && frameA.ts.length >= 2) ? frameA.ts : tsB;
+  const ysA = (frameA && frameA.ys && frameA.ys.length >= 2) ? frameA.ys : ysB;
+
+  const tMaxA = tsA.length ? tsA[tsA.length - 1] : 0;
+  const tMaxB = tsB.length ? tsB[tsB.length - 1] : 0;
+  const growingForward = frameA && frameB.k > frameA.k && tMaxB > tMaxA + 1e-6;
+  const curMaxT = growingForward ? (tMaxA + u * (tMaxB - tMaxA)) : tMaxB;
+
+  const nSamples = 110;
+  const morphedT = [], morphedY = [];
+  if (tsB.length >= 2) {
+    const t0 = tsB[0];
+    for (let i = 0; i <= nSamples; i++) {
+      const tq = t0 + (curMaxT - t0) * (i / nSamples);
+      const yB = interpArray(tsB, ysB, tq);
+      let yDraw = yB;
+      if (!growingForward && frameA && frameA !== frameB) {
+        const yA = interpArray(tsA, ysA, tq);
+        yDraw = yA + u * (yB - yA);
+      }
+      morphedT.push(tq);
+      morphedY.push(yDraw);
+    }
+  }
+
+  if (morphedT.length >= 2) {
+    const curveCol = isStory1 ? "#0ea5e9" : "#10b981";
+    ctx.save();
+    ctx.strokeStyle = isStory1 ? "rgba(14, 165, 233, 0.25)" : "rgba(16, 185, 129, 0.28)";
+    ctx.lineWidth = 7.0;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    for (let i = 0; i < morphedT.length; i++) {
+      const px = toX(morphedT[i]);
+      const py = toY(Math.max(yMinPlot, Math.min(yMaxPlot, morphedY[i])));
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = curveCol;
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+    ctx.restore();
+
+    if (isStory1) {
+      const last = morphedT.length - 1;
+      const hx = toX(morphedT[last]);
+      const hy = toY(Math.max(yMinPlot, Math.min(yMaxPlot, morphedY[last])));
+      const pxPrev = toX(morphedT[Math.max(0, last - 3)]);
+      const pyPrev = toY(Math.max(yMinPlot, Math.min(yMaxPlot, morphedY[Math.max(0, last - 3)])));
+      const vx = hx - pxPrev, vy = hy - pyPrev;
+      const vn = Math.hypot(vx, vy);
+      if (vn > 1e-3) {
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2.0;
+        ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx + (vx / vn) * 24, hy + (vy / vn) * 24); ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.arc(hx, hy, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#38bdf8";
+      ctx.fill();
+      ctx.strokeStyle = T.bg;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+  }
+
+  if (frameB.sw_taus && frameB.sw_taus.length > 0 && morphedT.length >= 2) {
+    for (const swT of frameB.sw_taus) {
+      if (swT <= curMaxT + 1e-4) {
+        const sx = toX(swT), sy = toY(interpArray(morphedT, morphedY, swT));
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = "#f97316";
+        ctx.fillRect(-5.5, -5.5, 11, 11);
+        ctx.strokeStyle = T.bg;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-5.5, -5.5, 11, 11);
+        ctx.restore();
+      }
+    }
+  }
+
+  for (let i = 0; i < tau.length; i++) {
+    if (showVeil && isStory1 && i > headK) continue;
+    const dx = toX(tau[i]), dy = toY(yn[i]);
+    const isTarget = isStory1 && i === headK;
+    ctx.beginPath();
+    ctx.arc(dx, dy, isTarget ? 6.2 : 4.4, 0, Math.PI * 2);
+    ctx.fillStyle = isTarget ? "#f59e0b" : T.fg;
+    ctx.fill();
+    ctx.strokeStyle = T.bg;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    if (isTarget) {
+      ctx.beginPath();
+      ctx.arc(dx, dy, 10.5, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(245, 158, 11, 0.55)";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+  }
+}
+
+function drawSparkline(canvas, frames, activeIdx) {
+  const { ctx, w, h } = setupHiDPI(canvas);
+  const T = getTheme();
+  ctx.fillStyle = T.bg;
+  ctx.fillRect(0, 0, w, h);
+  if (!frames || frames.length < 2) return;
+
+  const pad = { l: 38, r: 10, t: 10, b: 18 };
+  const pw = w - pad.l - pad.r;
+  const ph = h - pad.t - pad.b;
+  const n = frames.length;
+
+  const rmses = frames.map((f) => Math.min(0.6, f.rmse || 0));
+  const comps = frames.map((f) => f.comp || 1);
+  const maxR = Math.max(0.08, ...rmses);
+  const maxC = Math.max(6, ...comps);
+
+  const xAt = (i) => pad.l + (i / Math.max(1, n - 1)) * pw;
+  const yR = (v) => pad.t + (1 - v / maxR) * ph;
+  const yC = (v) => pad.t + (1 - v / maxC) * ph;
+
+  const s2Idx = frames.findIndex((f) => f.story === 2);
+  if (s2Idx > 0) {
+    const dx = xAt(s2Idx);
+    ctx.fillStyle = "rgba(16, 185, 129, 0.08)";
+    ctx.fillRect(dx, pad.t, pad.l + pw - dx, ph);
+    ctx.strokeStyle = "rgba(16, 185, 129, 0.55)";
+    ctx.lineWidth = 1.1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(dx, pad.t); ctx.lineTo(dx, pad.t + ph); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#10b981";
+    ctx.font = "600 12px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.textAlign = "left";
+    ctx.fillText("S2", dx + 4, pad.t + 12);
+  }
+
+  ctx.strokeStyle = "rgba(245, 158, 11, 0.72)";
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) { const x = xAt(i), y = yC(comps[i]); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); }
+  ctx.stroke();
+
+  ctx.strokeStyle = "#0ea5e9";
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) { const x = xAt(i), y = yR(rmses[i]); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); }
+  ctx.stroke();
+
+  const cx = xAt(Math.min(n - 1, activeIdx));
+  ctx.strokeStyle = T.fg;
+  ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.moveTo(cx, pad.t); ctx.lineTo(cx, pad.t + ph); ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, yR(rmses[Math.min(n - 1, activeIdx)]), 3.8, 0, Math.PI * 2);
+  ctx.fillStyle = "#0ea5e9";
+  ctx.fill();
+
+  ctx.fillStyle = T.muted;
+  ctx.font = "12px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  ctx.fillText(maxR.toFixed(2), pad.l - 4, pad.t + 5);
+  ctx.fillText("0.00", pad.l - 4, pad.t + ph);
+}
+
+// =========================================================================
+// TAB 1 CONTROLLER
+// =========================================================================
+const state = {
+  caseIdx: Math.max(0, REPLAY.cases.findIndex((c) => c.id === "damped_wave")),
+  frameIdx: 0,
+  blend: 1.0,
+  playing: true,
+  speed: 1.0,
+  lastTs: 0,
+  holdTimer: 0,
+};
+
+function currentCase() { return REPLAY.cases[state.caseIdx] || REPLAY.cases[0]; }
+
+function renderCasePills() {
+  const bar = document.getElementById("caseBar");
+  bar.innerHTML = "";
+  REPLAY.cases.forEach((c, idx) => {
+    const btn = document.createElement("button");
+    btn.className = "pill-btn text-xs font-medium px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--card)] cursor-pointer transition";
+    btn.dataset.active = String(idx === state.caseIdx);
+    btn.textContent = c.title;
+    btn.onclick = () => selectCase(idx);
+    bar.appendChild(btn);
+  });
+}
+
+function renderParetoTable(cs) {
+  const tbody = document.getElementById("paretoBody");
+  tbody.innerHTML = "";
+  (cs.pareto || []).forEach((p, idx) => {
+    const tr = document.createElement("tr");
+    tr.className = "border-b border-[var(--border)] " + (idx === 0 ? "font-semibold" : "text-[var(--muted-foreground)]");
+    tr.innerHTML = `
+      <td class="py-1.5 pr-2">${idx === 0 ? "★" : idx + 1}</td>
+      <td class="py-1.5 pr-2 break-all">${escHtml(p.symbolic)}</td>
+      <td class="py-1.5 px-1.5 text-right">${Number(p.complexity).toFixed(1)}</td>
+      <td class="py-1.5 pl-1.5 text-right">${Number(p.dot_rmse).toFixed(4)}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+  if (cs.m && cs.m.length === 3) {
+    document.getElementById("benchSummary").textContent =
+      `hidRMSE: Had ${cs.m[0].toFixed(4)} vs Cub ${cs.m[1].toFixed(4)} · PCHIP ${cs.m[2].toFixed(4)}`;
+  }
+}
+
+function updateTab1UI() {
+  const cs = currentCase();
+  const frames = cs.frames || [];
+  const idx = Math.max(0, Math.min(frames.length - 1, state.frameIdx));
+  const frB = frames[idx];
+  const frA = frames[Math.max(0, idx - 1)];
+
+  const slider = document.getElementById("genSlider");
+  slider.max = String(Math.max(0, frames.length - 1));
+  slider.value = String(idx);
+  document.getElementById("genLabel").textContent = `Gen ${frB.gen} / ${frames[frames.length - 1].gen}`;
+
+  const sb = document.getElementById("storyBadge");
+  if (frB.story === 1) {
+    sb.textContent = `STORY 1 · DOT P${frB.k} / P${cs.tau.length - 1}`;
+    sb.className = "text-xs font-mono font-semibold px-2 py-0.5 rounded border story1-badge";
+  } else {
+    sb.textContent = frB.ev === "done" ? "STORY 2 · CONVERGED" : "STORY 2 · WHOLE-CURVE POLISH";
+    sb.className = "text-xs font-mono font-semibold px-2 py-0.5 rounded border story2-badge";
+  }
+
+  document.getElementById("caseTitle").textContent = cs.title;
+  document.getElementById("liveCaption").textContent = frB.note;
+  document.getElementById("liveMetricsBadge").textContent = `RMSE ${frB.rmse.toFixed(4)} · Comp ${frB.comp.toFixed(1)}`;
+  document.getElementById("odeSymbolic").textContent = frB.sym;
+  document.getElementById("odeConcrete").textContent = `Dimensionless shape: ${frB.con}`;
+  document.getElementById("odeMeta").textContent = `Order ${frB.ord} · Switches ${frB.sw}`;
+  document.getElementById("astBadge").textContent = `Complexity ${frB.comp.toFixed(1)}`;
+  document.getElementById("sparkBadge").textContent = `S1: ${cs.s1}g · S2: ${cs.s2}g`;
+
+  drawMorphCanvas(document.getElementById("mainCanvas"), {
+    tau: cs.tau,
+    yn: cs.yn,
+    frameA: frA,
+    frameB: frB,
+    blend: state.blend,
+    showVeil: document.getElementById("chkVeil").checked,
+    showOvershoot: document.getElementById("chkOvershoot").checked,
+    showCubic: document.getElementById("chkCubic").checked,
+    cubicGrid: REPLAY.grid,
+    cubicY: cs.cubic,
   });
 
-  const prefix = sbMode === 'live_evo' ? `LIVE Gen ${sbGen}` : 'Evolved Champion';
-  if (sbPhase === 'hold') {
-    document.getElementById('sbStatus').textContent = sbSpine.survived
-      ? `${prefix} — SURVIVED ALL ${sbSpine.nTargets} DOTS!`
-      : `${prefix} — DIED at P${sbSpine.dotsReached + 1} (${sbSpine.diedReason})`;
-  } else {
-    document.getElementById('sbStatus').textContent = `${prefix} — Driving dot ${sbFrameIdx + 1}/${sbSpine.nTargets}`;
-  }
-  drawBrainOnCanvas('sbBrainCanvas', 'sbBrainStats', sbBrain, pal);
+  drawAstCanvas(document.getElementById("astCanvas"), frB.trees, frB.sw_taus);
+  drawSparkline(document.getElementById("sparkCanvas"), frames, idx);
 }
 
-// =========================================================================
-// Main 60fps Real-Time Animation Loop
-// =========================================================================
-let lastTs = performance.now();
-function tick(ts) {
-  const dt = Math.min(0.05, (ts - lastTs) / 1000);
-  lastTs = ts;
+function selectCase(idx) {
+  state.caseIdx = idx;
+  state.frameIdx = 0;
+  state.blend = 1.0;
+  state.holdTimer = 0;
+  state.playing = true;
+  document.getElementById("playBtn").textContent = "Pause";
+  renderCasePills();
+  renderParetoTable(currentCase());
+  updateTab1UI();
+}
 
-  if (activeTab === 'evolve') {
-    const spd = parseFloat(document.getElementById('speedSel').value);
-    if (evPlaying && evCurSpine && evCurSpine.frames.length) {
-      if (evPhase === 'drive') {
-        // Real-time pace: ~0.60s per dot span at 1x so you see every turn + IK tail flex!
-        evSubT += dt * 1.65 * spd;
-        if (evSubT >= 1.0) {
-          const fr = evCurSpine.frames[evFrameIdx];
-          if (fr.reached && evFrameIdx < evCurSpine.frames.length - 1) {
-            evFrameIdx++;
-            evSubT = 0;
-          } else {
-            evSubT = 1.0;
-            evPhase = 'hold';
-            evHoldTimer = evCurSpine.survived ? (1.15 / Math.sqrt(spd)) : (0.55 / Math.sqrt(spd));
-            if (evCurSpine.dotsReached > bestGhost.reached) {
-              bestGhost = { reached: evCurSpine.dotsReached, xs: evCurSpine.xs.slice(), ys: evCurSpine.ys.slice() };
-            }
-          }
-        }
+function animLoop(ts) {
+  if (!state.lastTs) state.lastTs = ts;
+  const dt = Math.min(0.08, (ts - state.lastTs) / 1000);
+  state.lastTs = ts;
+  const panelActive = !document.getElementById("panel-evolve").classList.contains("hidden");
+  if (panelActive && state.playing) {
+    const frames = currentCase().frames || [];
+    if (frames.length > 1) {
+      if (state.blend < 1.0) {
+        state.blend = Math.min(1.0, state.blend + dt / (0.55 / state.speed));
+        updateTab1UI();
       } else {
-        evHoldTimer -= dt;
-        if (evHoldTimer <= 0) {
-          if (genIdx < DATA.lineage.length - 1) {
-            startGeneration(genIdx + 1, false);
-          } else {
-            // Reached the final evolved champion cleanly — hold completed result (user can Replay!)
-            evPlaying = false;
-            document.getElementById('playBtn').textContent = 'Replay Gen 0';
-          }
+        const isLast = state.frameIdx >= frames.length - 1;
+        const holdDur = (isLast ? 2.6 : (frames[state.frameIdx].ev === "overshoot" ? 0.55 : 0.25)) / state.speed;
+        state.holdTimer += dt;
+        if (state.holdTimer >= holdDur) {
+          state.holdTimer = 0;
+          if (isLast) { state.frameIdx = 0; state.blend = 1.0; }
+          else { state.frameIdx += 1; state.blend = 0.0; }
+          updateTab1UI();
         }
       }
     }
-    renderEvolveTab();
-  } else {
-    if (sbSpine && sbSpine.frames.length) {
-      const sbSpd = sbMode === 'live_evo' ? 2.4 : 1.55;
-      if (sbPhase === 'drive') {
-        sbSubT += dt * sbSpd;
-        if (sbSubT >= 1.0) {
-          const fr = sbSpine.frames[sbFrameIdx];
-          if (fr.reached && sbFrameIdx < sbSpine.frames.length - 1) {
-            sbFrameIdx++; sbSubT = 0;
-          } else {
-            sbSubT = 1.0; sbPhase = 'hold';
-            sbHold = sbMode === 'live_evo' ? (sbSpine.survived ? 1.0 : 0.25) : 1.5;
-          }
-        }
-      } else if (sbMode === 'live_evo') {
-        sbHold -= dt;
-        if (sbHold <= 0 && (!sbSpine.survived || sbGen < 45)) {
-          stepLiveBrowserEvolution();
-        }
-      }
-    }
-    renderSandboxTab();
   }
-  requestAnimationFrame(tick);
+  requestAnimationFrame(animLoop);
 }
 
 // =========================================================================
-// Controls & Event Wiring
+// TAB 2: INTERACTIVE PURE-JS TWO-STORY SYMBOLIC ODE SANDBOX
 // =========================================================================
-function buildCaseBar() {
-  const bar = document.getElementById('caseBar');
-  bar.innerHTML = '';
-  DATA.cases.forEach((c, idx) => {
-    const b = document.createElement('button');
-    b.className = 'pill-btn text-xs px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] whitespace-nowrap cursor-pointer transition';
-    b.textContent = c.title; b.dataset.active = idx === caseIdx ? 'true' : 'false';
-    b.onclick = () => {
-      caseIdx = idx; buildCaseBar();
-      evPlaying = true; document.getElementById('playBtn').textContent = 'Pause';
-      startGeneration(0, true);
+const SB_PRESETS = {
+  "exp(-3t)": [[0, 1.0], [0.083, 0.638], [0.194, 0.350], [0.361, 0.142], [0.611, 0.037], [1.0, 0.0045]],
+  "Zero Cliff": [[0, 1.0], [0.333, 0.0], [0.667, 0.0], [1.0, 0.0]],
+  "PK Peak": [[0, 0.0], [0.028, 0.52], [0.068, 0.96], [0.13, 0.90], [0.24, 0.56], [0.42, 0.27], [0.70, 0.08], [1.0, 0.02]],
+  "Damped Wave": [[0, 1.0], [0.05, 0.72], [0.11, 0.26], [0.18, 0.02], [0.27, 0.24], [0.38, 0.68], [0.50, 0.45], [0.62, 0.23], [0.78, 0.52], [0.90, 0.46], [1.0, 0.34]],
+  "C0 Switch": [[0, 0.0], [0.04, 0.55], [0.10, 0.85], [0.18, 0.94], [0.25, 0.98], [0.30, 0.52], [0.42, 0.22], [0.65, 0.07], [1.0, 0.01]],
+  "Logistic": [[0, 0.04], [0.15, 0.09], [0.30, 0.23], [0.45, 0.48], [0.60, 0.76], [0.75, 0.92], [0.90, 0.98], [1.0, 0.99]],
+};
+
+function jsEvalPrefix(org, taus, yn, compW, headW) {
+  const traj = jsIntegrate(org, taus[0], yn[0], taus[taus.length - 1]);
+  if (!traj) return { loss: 1e6, rmse: 1e3, headErr: 1e3, maxErr: 1e3, traj: null };
+  let sq = 0, maxE = 0, headE = 0;
+  for (let i = 0; i < taus.length; i++) {
+    const e = Math.abs(interpArray(traj.ts, traj.ys, taus[i]) - yn[i]);
+    sq += e * e;
+    if (e > maxE) maxE = e;
+    headE = e;
+  }
+  const rmse = Math.sqrt(sq / taus.length);
+  const floorPen = traj.yMin < -1e-4 ? (6 * traj.floorL2 + 3.5 * Math.max(0, -traj.yMin)) : 0;
+  const loss = rmse + headW * headE + 0.25 * maxE + floorPen + compW * jsOrgComp(org);
+  return { loss, rmse, headErr: headE, maxErr: maxE, traj };
+}
+
+function jsBend(org, taus, yn, compW, headW, nSteps = 12, stepScale = 1.0) {
+  const cand = jsCloneOrg(org);
+  const refs = [];
+  for (const r of cand.regimes) {
+    for (const c of jsCollectConsts(r.tree, [])) refs.push({ get: () => c.val, set: (v) => { c.val = v; } });
+    if (r.order === 2) refs.push({ get: () => r.v0, set: (v) => { r.v0 = v; } });
+  }
+  let best = jsEvalPrefix(cand, taus, yn, compW, headW);
+  let sigma = stepScale;
+  for (let s = 0; s < nSteps; s++) {
+    let imp = false;
+    for (const ref of refs) {
+      const orig = ref.get();
+      const delta = sigma * Math.max(0.3, Math.abs(orig) * 0.4);
+      for (const sgn of [1, -1]) {
+        ref.set(Math.max(-420, Math.min(420, orig + sgn * delta)));
+        const m = jsEvalPrefix(cand, taus, yn, compW, headW);
+        if (m.loss + 1e-6 < best.loss) { best = m; imp = true; break; }
+        ref.set(orig);
+      }
+    }
+    sigma = imp ? Math.min(12.0, sigma * 1.32) : sigma * 0.56;
+    if (sigma < 0.01) break;
+  }
+  return { org: cand, m: best };
+}
+
+function jsMutateCandidates(org, taus, yn, k, allowSwitch) {
+  const out = [];
+  const rIdx = org.regimes.length - 1;
+  const cur = org.regimes[rIdx];
+  const initSl = (yn[1] - yn[0]) / Math.max(taus[1] - taus[0], 1e-3);
+  const yMid = yn.reduce((a, b) => a + b, 0) / yn.length;
+  const terms = [
+    { op: "var", var: "y" },
+    { op: "pow", l: { op: "var", var: "y" }, r: { op: "const", val: 2 } },
+    { op: "/", l: { op: "var", var: "y" }, r: { op: "+", l: { op: "const", val: 0.2 }, r: { op: "var", var: "y" } } },
+    { op: "var", var: "t" },
+    { op: "exp", l: { op: "*", l: { op: "const", val: -2.0 }, r: { op: "var", var: "t" } } },
+  ];
+  if (jsTreeSize(cur.tree) <= 8) {
+    for (const tm of terms) {
+      const c = jsCloneOrg(org);
+      c.regimes[rIdx].tree = { op: "+", l: c.regimes[rIdx].tree, r: { op: "*", l: { op: "const", val: -0.5 }, r: jsClone(tm) } };
+      out.push({ org: c, ev: "mutate" });
+    }
+    const cExp = jsCloneOrg(org);
+    cExp.regimes[rIdx].tree = { op: "*", l: { op: "const", val: -3.0 }, r: { op: "var", var: "y" } };
+    out.push({ org: cExp, ev: "mutate" });
+    const cPow = jsCloneOrg(org);
+    cPow.regimes[rIdx].tree = { op: "*", l: { op: "const", val: -4.0 }, r: { op: "pow", l: { op: "var", var: "y" }, r: { op: "const", val: 2.0 } } };
+    out.push({ org: cPow, ev: "mutate" });
+    const cMM = jsCloneOrg(org);
+    cMM.regimes[rIdx].tree = {
+      op: "/",
+      l: { op: "*", l: { op: "const", val: -5.0 }, r: { op: "var", var: "y" } },
+      r: { op: "+", l: { op: "const", val: 0.15 }, r: { op: "var", var: "y" } },
     };
+    out.push({ org: cMM, ev: "mutate" });
+  }
+  if (taus.length >= 3) {
+    for (const wSq of [16, 85, 225]) {
+      const c2a = jsCloneOrg(org);
+      c2a.regimes[rIdx] = {
+        order: 2, v0: Math.max(-90, Math.min(90, initSl)),
+        tree: { op: "+", l: { op: "+", l: { op: "*", l: { op: "const", val: -3.5 }, r: { op: "var", var: "dy" } }, r: { op: "*", l: { op: "const", val: -wSq }, r: { op: "var", var: "y" } } }, r: { op: "const", val: wSq * yMid } },
+      };
+      out.push({ org: c2a, ev: "mutate" });
+      const c2b = jsCloneOrg(org);
+      c2b.regimes[rIdx] = {
+        order: 2, v0: Math.max(-90, Math.min(90, initSl)),
+        tree: { op: "+", l: { op: "*", l: { op: "const", val: -18.0 }, r: { op: "var", var: "dy" } }, r: { op: "*", l: { op: "const", val: -wSq }, r: { op: "var", var: "y" } } },
+      };
+      out.push({ org: c2b, ev: "mutate" });
+    }
+  }
+  if (allowSwitch && org.switch_taus.length === 0 && k >= 2) {
+    const sw = jsCloneOrg(org);
+    const segSl = Math.max(-100, Math.min(100, (yn[k + 1] - yn[k]) / Math.max(taus[k + 1] - taus[k], 1e-3)));
+    sw.switch_taus.push(taus[k]);
+    sw.regimes.push({ order: 1, tree: { op: "*", l: { op: "const", val: segSl }, r: { op: "var", var: "y" } }, v0: 0 });
+    out.push({ org: sw, ev: "switch" });
+  }
+  return out;
+}
+
+const sbState = {
+  dots: SB_PRESETS["PK Peak"].map((p) => [p[0], p[1]]),
+  running: false, timer: null, framePrev: null, frameCur: null,
+};
+
+function sbDraw() {
+  const sorted = [...sbState.dots].sort((a, b) => a[0] - b[0]);
+  drawMorphCanvas(document.getElementById("sbCanvas"), {
+    tau: sorted.map((p) => p[0]), yn: sorted.map((p) => p[1]),
+    frameA: sbState.framePrev, frameB: sbState.frameCur, blend: 1.0,
+    showVeil: sbState.frameCur ? sbState.frameCur.story === 1 : false,
+    showOvershoot: true, showCubic: false, interactiveHint: true,
+  });
+  if (sbState.frameCur) drawAstCanvas(document.getElementById("sbAstCanvas"), sbState.frameCur.trees, sbState.frameCur.sw_taus);
+  else { const { ctx, w, h } = setupHiDPI(document.getElementById("sbAstCanvas")); ctx.fillStyle = getTheme().bg; ctx.fillRect(0, 0, w, h); }
+}
+
+function sbStop() { sbState.running = false; if (sbState.timer) { clearTimeout(sbState.timer); sbState.timer = null; } }
+
+function sbStartEvolution() {
+  sbStop();
+  if (sbState.dots.length < 3) { document.getElementById("sbLog").textContent = "Please place at least 3 dots first."; return; }
+  const sorted = [...sbState.dots].sort((a, b) => a[0] - b[0]);
+  const tMin = sorted[0][0], tMax = sorted[sorted.length - 1][0];
+  const yMax = Math.max(1e-4, ...sorted.map((p) => p[1]));
+  const tau = sorted.map((p) => (p[0] - tMin) / Math.max(1e-4, tMax - tMin));
+  const yn = sorted.map((p) => Math.max(0, p[1] / yMax));
+  sbState.dots = tau.map((t, i) => [t, yn[i]]);
+
+  let living = { regimes: [{ order: 1, tree: { op: "const", val: 0.0 }, v0: 0 }], switch_taus: [] };
+  let gen = 0, stepK = 0, s2Step = 0;
+  const archive = new Map();
+
+  function recordArchive(org, m) {
+    if (!m.traj) return;
+    const sym = jsOrgStr(org, true);
+    const prev = archive.get(sym);
+    if (!prev || m.loss < prev.loss) archive.set(sym, { sym, comp: jsOrgComp(org), rmse: m.rmse, loss: m.loss });
+  }
+
+  function pushSbFrame(story, k, ev, note, org, m, overshootTraj) {
+    sbState.framePrev = sbState.frameCur;
+    sbState.frameCur = {
+      gen, story, k, ev, note,
+      ts: m.traj ? m.traj.ts : [], ys: m.traj ? m.traj.ys : [],
+      ots: overshootTraj ? overshootTraj.ts : [], oys: overshootTraj ? overshootTraj.ys : [],
+      sw_taus: [...org.switch_taus], trees: org.regimes,
+    };
+    const badge = document.getElementById("sbStoryBadge");
+    badge.textContent = story === 1 ? `STORY 1 · DOT P${k}/${tau.length - 1} · GEN ${gen}` : `STORY 2 · POLISH · GEN ${gen}`;
+    badge.className = "text-xs font-mono font-semibold px-2 py-0.5 rounded border " + (story === 1 ? "story1-badge" : "story2-badge");
+    document.getElementById("sbStats").textContent = `RMSE ${m.rmse.toFixed(4)} · Comp ${jsOrgComp(org).toFixed(1)}`;
+    document.getElementById("sbOdeSym").textContent = jsOrgStr(org, true);
+    document.getElementById("sbOdeCon").textContent = `Dimensionless: ${jsOrgStr(org, false)}`;
+    document.getElementById("sbAstMeta").textContent = `Complexity ${jsOrgComp(org).toFixed(1)}`;
+    document.getElementById("sbLog").textContent = note;
+    const ranked = [...archive.values()].sort((a, b) => a.loss - b.loss).slice(0, 5);
+    document.getElementById("sbParetoBody").innerHTML = ranked.map((p, idx) => `
+      <tr class="border-b border-[var(--border)] ${idx === 0 ? "font-semibold" : "text-[var(--muted-foreground)]"}">
+        <td class="py-1 pr-2">${idx === 0 ? "★" : idx + 1}</td>
+        <td class="py-1 pr-2 break-all">${escHtml(p.sym)}</td>
+        <td class="py-1 px-1.5 text-right">${p.comp.toFixed(1)}</td>
+        <td class="py-1 pl-1.5 text-right">${p.rmse.toFixed(4)}</td>
+      </tr>
+    `).join("");
+    sbDraw();
+  }
+
+  sbState.running = true;
+  function tick() {
+    if (!sbState.running) return;
+    if (stepK === 0) {
+      const m0 = jsEvalPrefix(living, tau.slice(0, 2), yn.slice(0, 2), 0.003, 0.8);
+      pushSbFrame(1, 1, "big_bang", "Big Bang at P0: y'=0 senses T0 -> P1.", living, m0, null);
+      const b1 = jsBend(living, tau.slice(0, 2), yn.slice(0, 2), 0.003, 0.8, 16, 1.5);
+      living = b1.org; gen += 1; stepK = 1;
+      sbState.timer = setTimeout(() => {
+        pushSbFrame(1, 1, "bend", "By induction, y' = k1 aligns directly onto 1D vector T0!", living, b1.m, null);
+        sbState.timer = setTimeout(tick, 420);
+      }, 360);
+      return;
+    }
+    if (stepK < tau.length - 1) {
+      const targetIdx = stepK + 1;
+      const tSub = tau.slice(0, targetIdx + 1), ySub = yn.slice(0, targetIdx + 1);
+      const mRoll = jsEvalPrefix(living, tSub, ySub, 0.003, 0.5);
+      if (mRoll.traj && mRoll.headErr <= 0.028 && mRoll.maxErr <= 0.042) {
+        gen += 1;
+        pushSbFrame(1, targetIdx, "glide_hit", `Inertia glides straight through P${targetIdx}!`, living, mRoll, null);
+        stepK += 1;
+        sbState.timer = setTimeout(tick, 320);
+        return;
+      }
+      gen += 1;
+      pushSbFrame(1, targetIdx, "overshoot", `P${targetIdx} revealed: overshoots by ${mRoll.headErr.toFixed(3)} -> bending entire past!`, living, mRoll, mRoll.traj);
+      let best = jsBend(living, tSub, ySub, 0.003, 0.5, 14, 0.9);
+      if (best.m.headErr > 0.028 || best.m.maxErr > 0.045) {
+        for (const item of jsMutateCandidates(best.org, tSub, ySub, stepK, best.m.maxErr > 0.065)) {
+          const res = jsBend(item.org, tSub, ySub, 0.003, 0.5, 12, 0.9);
+          if (res.m.loss + 1e-4 < best.m.loss) best = res;
+        }
+      }
+      living = best.org; gen += 1; stepK += 1;
+      sbState.timer = setTimeout(() => {
+        pushSbFrame(1, targetIdx, "bend", `Bent living symbolic ODE across [P0..P${targetIdx}] -> RMSE ${best.m.rmse.toFixed(4)}`, living, best.m, mRoll.traj);
+        sbState.timer = setTimeout(tick, 380);
+      }, 360);
+      return;
+    }
+    if (s2Step < 6) {
+      const mFull = jsEvalPrefix(living, tau, yn, 0.0045, 0.15);
+      recordArchive(living, mFull);
+      let best = jsBend(living, tau, yn, 0.0045, 0.15, 18, 0.5);
+      recordArchive(best.org, best.m);
+      if (s2Step < 3) {
+        for (const item of jsMutateCandidates(best.org, tau, yn, Math.floor(tau.length / 2), best.m.rmse > 0.05)) {
+          const res = jsBend(item.org, tau, yn, 0.0045, 0.15, 14, 0.7);
+          recordArchive(res.org, res.m);
+          if (res.m.loss + 1e-4 < best.m.loss) best = res;
+        }
+      }
+      living = best.org; gen += 1; s2Step += 1;
+      pushSbFrame(2, tau.length - 1, s2Step === 6 ? "done" : "polish",
+        s2Step === 6 ? `Converged! Final pure symbolic ODE: ${jsOrgStr(living, true)}` : `Story 2 whole-curve symbolic polish (${s2Step}/6) -> RMSE ${best.m.rmse.toFixed(4)}`,
+        living, best.m, null);
+      sbState.timer = setTimeout(tick, 420);
+      return;
+    }
+    sbState.running = false;
+  }
+  tick();
+}
+
+function initSandbox() {
+  const bar = document.getElementById("sbPresets");
+  bar.innerHTML = "";
+  Object.entries(SB_PRESETS).forEach(([name, pts]) => {
+    const b = document.createElement("button");
+    b.className = "px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] cursor-pointer hover:border-[var(--primary)]";
+    b.textContent = name;
+    b.onclick = () => { sbStop(); sbState.dots = pts.map((p) => [p[0], p[1]]); sbState.framePrev = null; sbState.frameCur = null; sbStartEvolution(); };
     bar.appendChild(b);
   });
+  const canvas = document.getElementById("sbCanvas");
+  canvas.addEventListener("pointerdown", (ev) => {
+    sbStop();
+    const rect = canvas.getBoundingClientRect();
+    const pad = { l: 44, r: 16, t: 18, b: 30 };
+    const t = Math.max(0, Math.min(1, (ev.clientX - rect.left - pad.l) / (rect.width - pad.l - pad.r)));
+    const y = Math.max(0, Math.min(1.05, 1.16 - ((ev.clientY - rect.top - pad.t) / (rect.height - pad.t - pad.b)) * 1.30));
+    sbState.dots.push([t, y]); sbState.framePrev = null; sbState.frameCur = null; sbDraw();
+  });
+  document.getElementById("sbEvolveBtn").onclick = sbStartEvolution;
+  document.getElementById("sbStopBtn").onclick = sbStop;
+  document.getElementById("sbClearBtn").onclick = () => {
+    sbStop(); sbState.dots = []; sbState.framePrev = null; sbState.frameCur = null;
+    document.getElementById("sbOdeSym").textContent = "Drop at least 3 dots and click Evolve Live.";
+    document.getElementById("sbOdeCon").textContent = ""; document.getElementById("sbParetoBody").innerHTML = "";
+    sbDraw();
+  };
 }
 
-document.querySelectorAll('.tab-btn').forEach(btn => {
+// WIRING CONTROLS
+document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.onclick = () => {
-    activeTab = btn.dataset.tab;
-    document.querySelectorAll('.tab-btn').forEach(b => b.dataset.active = b === btn ? 'true' : 'false');
-    document.getElementById('panel-evolve').classList.toggle('hidden', activeTab !== 'evolve');
-    document.getElementById('panel-sandbox').classList.toggle('hidden', activeTab !== 'sandbox');
-    if (activeTab === 'sandbox' && !sbSpine) { sbMode = 'champ'; startSandboxRun(DATA.champion, false); }
+    const target = btn.dataset.tab;
+    document.querySelectorAll(".tab-btn").forEach((b) => { b.dataset.active = String(b === btn); });
+    document.getElementById("panel-evolve").classList.toggle("hidden", target !== "evolve");
+    document.getElementById("panel-sandbox").classList.toggle("hidden", target !== "sandbox");
+    if (target === "evolve") updateTab1UI(); else sbDraw();
   };
 });
-
-document.getElementById('playBtn').onclick = () => {
-  if (!evPlaying && genIdx >= DATA.lineage.length - 1 && evPhase === 'hold') {
-    evPlaying = true; document.getElementById('playBtn').textContent = 'Pause';
-    startGeneration(0, true); return;
-  }
-  evPlaying = !evPlaying;
-  document.getElementById('playBtn').textContent = evPlaying ? 'Pause' : 'Play';
+document.getElementById("playBtn").onclick = () => {
+  state.playing = !state.playing;
+  document.getElementById("playBtn").textContent = state.playing ? "Pause" : "Play";
 };
-document.getElementById('restartBtn').onclick = () => {
-  evPlaying = true; document.getElementById('playBtn').textContent = 'Pause';
-  startGeneration(0, true);
+document.getElementById("restartBtn").onclick = () => {
+  state.frameIdx = 0; state.blend = 1.0; state.holdTimer = 0; state.playing = true;
+  document.getElementById("playBtn").textContent = "Pause"; updateTab1UI();
 };
-document.getElementById('prevGenBtn').onclick = () => { startGeneration(Math.max(0, genIdx - 1), false); };
-document.getElementById('nextGenBtn').onclick = () => { startGeneration(Math.min(DATA.lineage.length - 1, genIdx + 1), false); };
-genSlider.oninput = () => { startGeneration(parseInt(genSlider.value, 10), false); };
-
-document.querySelectorAll('.sb-preset').forEach(btn => btn.onclick = () => {
-  sbDots = SB_PRESETS[btn.dataset.preset].map(p => [...p]);
-  sbMode = 'champ'; startSandboxRun(DATA.champion, false);
-});
-document.getElementById('sbRunChampBtn').onclick = () => { sbMode = 'champ'; startSandboxRun(DATA.champion, false); };
-document.getElementById('sbLiveEvoBtn').onclick = () => {
-  sbMode = 'live_evo'; sbGen = 0; startSandboxRun(createMinimalOrgJS(), true);
+document.getElementById("prevGenBtn").onclick = () => {
+  state.playing = false; document.getElementById("playBtn").textContent = "Play";
+  state.frameIdx = Math.max(0, state.frameIdx - 1); state.blend = 1.0; updateTab1UI();
 };
-document.getElementById('sbUndoBtn').onclick = () => { if (sbDots.length) sbDots.pop(); startSandboxRun(sbBrain, sbMode === 'live_evo'); };
-document.getElementById('sbClearBtn').onclick = () => { sbDots = []; sbSpine = null; };
-document.getElementById('sbCanvas').addEventListener('pointerdown', ev => {
-  const rect = ev.target.getBoundingClientRect();
-  const pt = makePlotBox(rect.width, rect.height).fromXY(ev.clientX - rect.left, ev.clientY - rect.top);
-  if (sbDots.some(d => Math.abs(d[0] - pt.tau) < 0.015)) return;
-  sbDots.push([pt.tau, pt.y]); sbDots.sort((a, b) => a[0] - b[0]);
-  sbMode = 'champ'; startSandboxRun(DATA.champion, false);
-});
+document.getElementById("nextGenBtn").onclick = () => {
+  state.playing = false; document.getElementById("playBtn").textContent = "Play";
+  state.frameIdx = Math.min(currentCase().frames.length - 1, state.frameIdx + 1); state.blend = 1.0; updateTab1UI();
+};
+document.getElementById("genSlider").oninput = (ev) => {
+  state.playing = false; document.getElementById("playBtn").textContent = "Play";
+  state.frameIdx = Number(ev.target.value); state.blend = 1.0; updateTab1UI();
+};
+document.getElementById("speedSel").onchange = (ev) => { state.speed = Number(ev.target.value); };
+["chkVeil", "chkOvershoot", "chkCubic"].forEach((id) => { document.getElementById(id).onchange = () => updateTab1UI(); });
+window.addEventListener("resize", () => { updateTab1UI(); sbDraw(); });
+window.addEventListener("themechange", () => { updateTab1UI(); sbDraw(); });
 
-buildCaseBar();
-startGeneration(0, true);
-requestAnimationFrame(tick);
-window.addEventListener('themechange', () => { if (activeTab === 'evolve') renderEvolveTab(); else renderSandboxTab(); });
+initSandbox();
+selectCase(state.caseIdx);
+requestAnimationFrame(animLoop);
 </script>
 </body>
 </html>
 """
 
 
+def _pack_ast_node(nd: dict[str, Any]) -> Any:
+    if nd["op"] == "const":
+        return round(float(nd["val"]), 4)
+    if nd["op"] == "var":
+        return nd["var"]
+    if nd.get("r") is None:
+        return [nd["op"], _pack_ast_node(nd["l"])]
+    return [nd["op"], _pack_ast_node(nd["l"]), _pack_ast_node(nd["r"])]
+
+
+def pack_replay_compact(replay: dict[str, Any]) -> dict[str, Any]:
+    """Pack full ``morph_replay.json`` into compact live-integrating AST S-expressions."""
+    compact_cases: list[dict[str, Any]] = []
+    for c in replay["cases"]:
+        kept: list[list[Any]] = []
+        prev_k = -1
+        prev_sym: str | None = None
+        frames = c["frames"]
+        for idx, fr in enumerate(frames):
+            is_edge = idx == 0 or idx == len(frames) - 1
+            is_story_flip = idx > 0 and fr["story"] != frames[idx - 1]["story"]
+            is_dot_ev = fr["k"] != prev_k or fr["ev"] in (
+                "big_bang",
+                "overshoot",
+                "glide_hit",
+                "switch",
+                "prune",
+                "done",
+            )
+            is_sym_chg = fr["sym"] != prev_sym
+            is_last_of_k = idx + 1 < len(frames) and frames[idx + 1]["k"] != fr["k"]
+            if is_edge or is_story_flip or is_dot_ev or is_sym_chg or is_last_of_k:
+                regs_packed = [
+                    [r["order"], round(float(r.get("v0", 0.0)), 4), _pack_ast_node(r["tree"])]
+                    for r in fr["trees"]
+                ]
+                kept.append(
+                    [
+                        fr["gen"],
+                        fr["story"],
+                        fr["k"],
+                        fr["ev"],
+                        round(float(fr["comp"]), 1),
+                        round(float(fr["rmse"]), 4),
+                        fr.get("sw_taus", []),
+                        regs_packed,
+                    ]
+                )
+                prev_k = fr["k"]
+                prev_sym = fr["sym"]
+
+        met = c.get("metrics", {})
+        m_triple = (
+            [
+                round(float(met["hadron"]["hidden_rmse"]), 4),
+                round(float(met["cubic"]["hidden_rmse"]), 4),
+                round(float(met["pchip"]["hidden_rmse"]), 4),
+            ]
+            if "hadron" in met and "cubic" in met and "pchip" in met
+            else []
+        )
+        cub_arr = c.get("baselines", {}).get("cubic", [])
+        compact_cases.append(
+            {
+                "id": c["id"],
+                "title": c["title"],
+                "tau": [round(float(x), 4) for x in c["tau"]],
+                "yn": [round(float(x), 4) for x in c["yn"]],
+                "cubic": [round(float(x), 3) for x in cub_arr[::2]],
+                "m": m_triple,
+                "s1": c.get("story1_gens", 0),
+                "s2": c.get("story2_gens", 0),
+                "pareto": [
+                    [p["symbolic"], round(float(p["complexity"]), 1), round(float(p["dot_rmse"]), 4)]
+                    for p in c.get("pareto", [])[:5]
+                ],
+                "frames": kept,
+            }
+        )
+    return {
+        "grid": [round(float(x), 3) for x in replay.get("grid", [])[::2]],
+        "cases": compact_cases,
+    }
+
+
 def build_evolution_studio_html(replay: dict[str, Any]) -> str:
-    """Embed recorded single-organism v3 lineage JSON into standalone live HTML5 Studio."""
-    payload = json.dumps(replay, separators=(",", ":"))
-    return _HTML_TEMPLATE.replace("__HADRON_REPLAY_JSON__", payload)
+    """Build standalone HTML5 Hadron Two-Story Symbolic ODE Evolution Studio."""
+    compact = pack_replay_compact(replay)
+    payload = json.dumps(compact, separators=(",", ":")).replace("</", "<\\/")
+    return _HTML_TEMPLATE.replace("__REPLAY_JSON__", payload)
 
 
 def render_evolution_studio(replay_path: Path, out_html: Path) -> Path:
-    replay = json.loads(replay_path.read_text(encoding="utf-8"))
-    html = build_evolution_studio_html(replay)
+    """Read ``morph_replay.json`` and write standalone Evolution Studio HTML."""
+    data = json.loads(replay_path.read_text(encoding="utf-8"))
+    html = build_evolution_studio_html(data)
     out_html.parent.mkdir(parents=True, exist_ok=True)
     out_html.write_text(html, encoding="utf-8")
     return out_html

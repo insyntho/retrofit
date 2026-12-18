@@ -1,29 +1,22 @@
 # Retrofit · `hadron`
 
-**Strictly-ML Single-Organism 2D Vector Causal FK/IK & Zero-Curve-Fitting NEAT Neuroevolution.**
+**Pure Evolutionary Two-Story Symbolic ODE Morphogenesis (Zero Neural Nets, Zero Splines).**
 
-`hadron` lives on its own dedicated branch (leaving `helium` and `neon` untouched). There is **zero swarm / ensemble voting**, **zero Bezier endpoint teleportation**, **zero whole-curve `y_true` fitting**, **zero pixel grids**, and **zero ODE template memorization**.
-
----
-
-## Core Physics (`hadron/spine.py`)
-
-In canonical positive-quadrant dimensionless space $(x, y) \in [0, 1]^2$ (`hadron/gauge.py`):
-
-1. **Strict Dot-by-Dot Causality:** Starting at $P_0$, ONE single organism at joint $P_k$ sees **only** its already-grown body $[P_0, P_k]$ behind it and the **single next dot** $P_{k+1}$ via the 1D reference vector $\vec{T}_k = P_{k+1} - P_k$ (unit direction $\hat{T}_k$, length $L_k$). Dots $P_{k+2} \dots P_{N-1}$ do not exist until $P_{k+1}$ is reached alive.
-2. **Real 2D Vector Open-Space Steering (FK):** The growing tip moves forward in continuous arc-length micro-steps $\Delta s$ with a real unit velocity vector $\hat{\mathbf{v}} = (v_x, v_y)$ ($v_x \ge 0.015 > 0$, strict forward time) and turning inertia (curvature $\kappa$). At every step, its NEAT Steering Brain senses pure 2D vector projections ($\hat{\mathbf{v}}\cdot\hat{\mathbf{r}}$, $\hat{\mathbf{v}}\times\hat{\mathbf{r}}$, $\hat{\mathbf{v}}\cdot\hat{T}_k$, $\hat{\mathbf{v}}\times\hat{T}_k$, lateral offset off $\vec{T}_k$, progress along $\vec{T}_k$, height $y$, vertical velocity $v_y$, past chord bend $\hat{T}_{k-1}\times\hat{T}_k$) and outputs finite steering-wheel jerk $u = d\kappa/ds$. Roundness emerges physically from inertia.
-3. **Real Misses & Floor Deaths:** If the growing head slams into $y < 0$, flies off into space, or crosses $x = \tau_{k+1}$ outside the checkpoint gate around $P_{k+1}$, **it dies right there** and never unlocks $P_{k+2}$.
-4. **Pinned-Joint Backward Tail-Bending IK:** Each time $P_{k+1}$ unlocks at joint $P_k$, the NEAT Neck/IK Brain rotates its launch vector $\hat{\mathbf{v}}_k$ toward $\hat{T}_k$ (or triggers a discrete $C^0$ hinge break). Any smooth neck twist propagates a damped elastic bending wave **backward down all already-grown trails** $j = k-1 \to \dots \to 0$, flexing earlier paths while keeping every reached joint $P_0 \dots P_k$ pinned in place.
+`hadron` lives on its own dedicated branch (leaving `helium` and `neon` untouched). There are **no neural networks**, **no swarms**, **no spline hacks**, and **no redrawing from scratch**.
 
 ---
 
-## Single-Organism Dot-by-Dot Survival NEAT (`hadron/neat.py`, `hadron/evolve.py`)
+## How It Works (`hadron/ode_tree.py`, `hadron/morph.py`)
 
-- Every organism starts in **Generation 0 with 0 hidden neurons** across two co-evolving NEAT DAG circuits:
-  - **2D Vector Steering Brain** (`12 vector sensors -> 1 jerk u`)
-  - **Neck & Tail IK Reflex** (`10 vector sensors -> 4 actions`)
-- **Zero `y_true` Curve Fitting:** Fitness is strictly dot-by-dot survival (checkpoints reached alive + bullseye gate precision + smooth low-jerk/zero-fishtail steering + worst-case CVaR & full-track completion without crashing into $y < 0$).
-- **One Single Champion (Zero Swarm):** A single evolved NEAT brain (`models/hadron_champion.json`) drives dot-by-dot across every curve — including smooth decays, zero cliffs, unseen peaks, noisy lines, damped waves, and sharp $C^0$ switches.
+An organism IS a **living symbolic differential equation** built from open-ended GP expression trees (`+, -, *, /, exp, pow, y, y', t`) in dimensionless positive-quadrant space $(\tau, y) \in [0, 1]^2$ (`hadron/gauge.py`):
+
+1. **Big Bang Induction ($P_0 \to P_1$):** Starts as the simplest complexity-1 ODE `y' = c` (starting at `0`) and bends directly onto the 1D target vector $\vec{T}_0 = P_1 - P_0$ by induction — not hardcoded.
+2. **Story 1 — Causal Dot-by-Dot Growth & Whole-Past Bending:**
+   - Reveals one dot $P_{k+1}$ at a time. Rolls the current symbolic ODE forward: if inertia already carries it through $P_{k+1}$, it glides right on with zero bending.
+   - If the angle changes ($\neq 180^\circ$) and the current ODE overshoots $P_{k+1}$, the organism **never restarts from zero and never redraws $P_0 \dots P_k$** — it continuously mutates/bends its living symbolic ODE across the **entire past $[P_0, \dots, P_k]$** (sprouting homotopy terms, promoting 1st-order $\to$ 2nd-order momentum $y''$ when a turnaround/peak/wave demands it, or opening a $C^0$ regime switch only on hard cliffs/switches) with strict zero-ringing and $y \ge 0$ positivity penalties until $P_{k+1}$ is caught. Repeats until $P_{N-1}$.
+3. **Story 2 — Whole-Curve Symbolic Optimization:**
+   - Once $P_{N-1}$ is reached, the organism now sees the whole trajectory and enters a separate optimization phase: continuously polishing, simplifying, and pruning redundant symbolic terms until convergence.
+   - Strips all internal dimensionless numbers and emits the **final symbolic ODE + Pareto-ranked list of best symbolic ODEs** (`k1, k2, ...`) ready for independent Stage II raw-unit fitting and scoring.
 
 ---
 
@@ -34,9 +27,12 @@ uv sync
 uv run ruff check hadron test
 uv run pytest -v
 
-# Evolve ONE single NEAT champion on CPU + benchmark zero-shot + render live dot-by-dot Studio
-uv run python -m hadron.cli --pop 160 --gens 160 --tracks 24 --workers 4 --out-dir artifacts/hadron_v3
+# Run Two-Story Symbolic ODE Morphogenesis across the 6-test Gauntlet + live Studio HTML
+uv run python -m hadron.cli --out-dir artifacts/hadron_v4
 
-# Optional: export real-time dot-by-dot evolution GIF
-uv run python -m hadron.render_video artifacts/hadron_v3/evolution_replay.json --out artifacts/hadron_v3/evolution.gif
+# Or run on any custom CSV (t, y)
+uv run python -m hadron.cli --csv data/examples/03_biexp_pk.csv
+
+# Optional: export continuous Two-Story GIF
+uv run python -m hadron.render_video artifacts/hadron_v4/morph_replay.json --case damped_wave
 ```

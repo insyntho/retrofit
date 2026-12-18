@@ -1,4 +1,4 @@
-"""GIF exporter rendering Hadron's single-organism dot-by-dot evolution lineage."""
+"""GIF exporter rendering Hadron's continuous Two-Story Symbolic ODE morphogenesis."""
 
 from __future__ import annotations
 
@@ -8,66 +8,42 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import matplotlib
-import numpy as np
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation, PillowWriter
-
-from hadron.neat import OrganismGenome
-from hadron.spine import grow_spine
 
 
 def render_evolution_gif(
     replay_path: Path,
     out_gif: Path,
     *,
-    case_id: str = "unseen_peak",
-    fps: int = 12,
+    case_id: str = "damped_wave",
+    fps: int = 5,
     dpi: int = 110,
 ) -> Path:
-    """Render a real-time dot-by-dot GIF of ONE single organism evolving across generations."""
+    """Render a dark-mode GIF of ONE continuous symbolic ODE morphing through Story 1 & Story 2."""
     data = json.loads(replay_path.read_text(encoding="utf-8"))
     cases = {c["id"]: c for c in data["cases"]}
     cs = cases.get(case_id, data["cases"][0])
-    tau = np.asarray(cs["tau"], dtype=np.float64)
-    yn = np.asarray(cs["yn"], dtype=np.float64)
+    tau = cs["tau"]
+    yn = cs["yn"]
+    frames = cs["frames"]
 
-    # Pick up to 8 key milestone generations showing progression from early death to survival
-    lineage = data["lineage"]
-    if len(lineage) > 8:
-        idxs = np.unique(np.round(np.linspace(0, len(lineage) - 1, 8)).astype(int))
-        chosen = [lineage[int(i)] for i in idxs]
-    else:
-        chosen = lineage
+    # Hold final converged frame slightly longer
+    seq = list(frames) + ([frames[-1]] * 6 if frames else [])
 
-    # Build step-by-step dot-by-dot animation frames (one frame per dot step + pause on death/win)
-    anim_frames: list[dict] = []
-    for entry in chosen:
-        org = OrganismGenome.from_dict(entry["brain"])
-        s_fn, i_fn = org.compile()
-        sp = grow_spine(tau, yn, s_fn, i_fn, record_frames=True)
-        for fr in sp.frames:
-            anim_frames.append({"entry": entry, "frame": fr, "sp": sp})
-        # Hold final state of this generation for 4 frames so viewer sees death or finish
-        if sp.frames:
-            for _ in range(4):
-                anim_frames.append({"entry": entry, "frame": sp.frames[-1], "sp": sp})
-
-    fig, ax = plt.subplots(figsize=(8.0, 4.8), facecolor="#090e1a")
-    fig.subplots_adjust(left=0.09, right=0.97, top=0.84, bottom=0.12)
+    fig, ax = plt.subplots(figsize=(8.4, 5.0), facecolor="#090e1a")
+    fig.subplots_adjust(left=0.09, right=0.97, top=0.82, bottom=0.12)
 
     def draw_frame(idx: int) -> None:
-        item = anim_frames[idx]
-        entry = item["entry"]
-        fr = item["frame"]
-        head_t = fr.step_idx
-
+        fr = seq[idx]
+        head_k = fr["k"]
         ax.clear()
         ax.set_facecolor("#0d1424")
         ax.set_xlim(-0.02, 1.02)
-        ax.set_ylim(-0.20, 1.20)
-        ax.axhspan(-0.25, 0.0, color="#ef4444", alpha=0.12)
+        ax.set_ylim(-0.18, 1.20)
+        ax.axhspan(-0.22, 0.0, color="#ef4444", alpha=0.12)
         ax.axhline(0.0, color="#ef4444", ls="--", lw=1.2, alpha=0.85)
         ax.grid(color="#334155", alpha=0.25, lw=0.6)
         for sp_name in ("top", "right"):
@@ -76,66 +52,58 @@ def render_evolution_gif(
             ax.spines[sp_name].set_color("#334155")
         ax.tick_params(colors="#94a3b8", labelsize=9)
 
-        status = "REACHED" if fr.reached else f"DIED ({fr.died_reason})"
+        st_lbl = (
+            "STORY 1 (Causal Dot-by-Dot)"
+            if fr["story"] == 1
+            else "STORY 2 (Whole-Curve Polish)"
+        )
         ax.set_title(
-            f"HADRON SINGLE ORGANISM | Gen {entry['gen']:3d} ({entry['hidden']} hidden) | "
-            f"Target P{head_t}/{len(tau) - 1} — {status}",
+            f"{cs['title']} | {st_lbl} | Gen {fr['gen']} | {fr['sym']}\n"
+            f"{fr['note']}",
             color="#f1f5f9",
-            fontsize=10.5,
+            fontsize=9.5,
             fontfamily="monospace",
-            pad=10,
+            pad=8,
         )
 
-        # Unseen future veil beyond head_t
-        if head_t < len(tau) - 1:
-            ax.axvspan(float(tau[head_t]) + 0.015, 1.03, color="#020617", alpha=0.65, zorder=2)
+        # Unseen future veil during Story 1
+        if fr["story"] == 1 and head_k < len(tau) - 1:
+            ax.axvspan(float(tau[head_k]) + 0.015, 1.03, color="#020617", alpha=0.68, zorder=2)
 
-        # 1D Reference line vector T_k
-        k = head_t - 1
-        ax.annotate(
-            "",
-            xy=(tau[k + 1], yn[k + 1]),
-            xytext=(tau[k], yn[k]),
-            arrowprops={"arrowstyle": "->", "color": "#fbbf24", "lw": 1.6, "alpha": 0.6},
-            zorder=3,
-        )
-
-        # Grown tail spans (cyan) + active head span (gold or red if died)
-        for j in range(len(fr.span_xs) - 1):
-            ax.plot(fr.span_xs[j], fr.span_ys[j], color="#38bdf8", lw=2.5, zorder=4)
-        act_col = "#fbbf24" if fr.reached else "#ef4444"
-        ax.plot(fr.span_xs[-1], fr.span_ys[-1], color=act_col, lw=2.8, zorder=5)
-
-        if fr.death_pt is not None and not fr.reached:
-            ax.scatter(
-                [fr.death_pt[0]],
-                [fr.death_pt[1]],
-                marker="x",
-                s=80,
-                color="#ef4444",
-                lw=2.5,
-                zorder=7,
+        # 1D Reference Vector T_{k-1} during Story 1
+        if fr["story"] == 1 and head_k >= 1:
+            ax.annotate(
+                "",
+                xy=(tau[head_k], yn[head_k]),
+                xytext=(tau[head_k - 1], yn[head_k - 1]),
+                arrowprops={"arrowstyle": "->", "color": "#fbbf24", "lw": 1.6, "alpha": 0.65},
+                zorder=3,
             )
 
-        # Visible dots up to head_t; dimmed future dots behind veil
+        # Inertial overshoot ghost (car flying past the turn!)
+        if fr["ots"]:
+            ax.plot(fr["ots"], fr["oys"], color="#ef4444", ls="--", lw=1.6, alpha=0.55, zorder=4)
+
+        # Living continuous symbolic ODE curve
+        col = "#38bdf8" if fr["story"] == 1 else "#10b981"
+        ax.plot(fr["ts"], fr["ys"], color=col, lw=2.8, zorder=5)
+
+        # Revealed dots only
         for i in range(len(tau)):
-            seen = i <= head_t
-            is_h = i < len(fr.hinged) and fr.hinged[i]
-            marker = "D" if is_h else "o"
-            col = "#f97316" if is_h else ("#fbbf24" if i == head_t else "#f8fafc")
+            if fr["story"] == 1 and i > head_k:
+                continue
+            c_dot = "#fbbf24" if (fr["story"] == 1 and i == head_k) else "#f8fafc"
             ax.scatter(
                 [tau[i]],
                 [yn[i]],
-                s=44 if i == head_t else 28,
-                marker=marker,
-                color=col,
-                alpha=1.0 if seen else 0.22,
+                s=46 if c_dot == "#fbbf24" else 30,
+                color=c_dot,
                 edgecolors="#090e1a",
-                lw=0.8,
+                lw=0.9,
                 zorder=6,
             )
 
-    anim = FuncAnimation(fig, draw_frame, frames=len(anim_frames), repeat=True)
+    anim = FuncAnimation(fig, draw_frame, frames=len(seq), repeat=True)
     out_gif.parent.mkdir(parents=True, exist_ok=True)
     anim.save(str(out_gif), writer=PillowWriter(fps=fps), dpi=dpi)
     plt.close(fig)
@@ -144,13 +112,13 @@ def render_evolution_gif(
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("replay", type=Path, help="Path to evolution_replay.json")
-    parser.add_argument("--case", type=str, default="unseen_peak", help="Gauntlet case id.")
-    parser.add_argument("--out", type=Path, default=Path("artifacts/hadron_cpu/evolution.gif"))
-    parser.add_argument("--fps", type=int, default=8)
+    parser.add_argument("replay", type=Path, help="Path to morph_replay.json")
+    parser.add_argument("--case", type=str, default="damped_wave")
+    parser.add_argument("--out", type=Path, default=Path("artifacts/hadron_v4/evolution.gif"))
+    parser.add_argument("--fps", type=int, default=4)
     args = parser.parse_args(argv)
     path = render_evolution_gif(args.replay, args.out, case_id=args.case, fps=args.fps)
-    print(f"Rendered dot-by-dot GIF -> {path}")
+    print(f"Rendered GIF -> {path}")
     return 0
 
 

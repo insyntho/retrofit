@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "retrofit-hadron"
 version = "0.1.0"
-description = "Hadron: Single-Organism Evolutionary 2D Vector FK/IK Spine for Retrofit"
+description = "Hadron: Pure Evolutionary Two-Story Symbolic ODE Morphogenesis for Retrofit"
 requires-python = ">=3.12"
 dependencies = [
     "matplotlib>=3.9",

@@ -19,7 +19,7 @@ import numpy as np
 
 from hadron.baselines import BaselineCurve, evaluate_baselines
 from hadron.gauge import GaugeSlice, make_gauge
-from hadron.spine import SpineResult
+from hadron.ode_tree import Trajectory
 
 _REPO_ROOT: Path = Path(__file__).resolve().parents[1]
 _DATA_DIR: Path = _REPO_ROOT / "data"
@@ -280,16 +280,16 @@ def score_baselines_on_case(
     return bases, metrics
 
 
-def score_spine_on_case(
+def score_trajectory_on_case(
     case: GauntletCase,
-    spine: SpineResult,
-    method: str = "Hadron",
+    traj: Trajectory,
+    method: str = "Hadron ODE",
 ) -> CaseMetrics:
-    """Score a single ``SpineResult`` on ``case``."""
-    f_grid = spine.eval(case.grid, clamp_nonneg=False)
+    """Score a single symbolic ODE ``Trajectory`` on ``case``."""
+    f_grid = np.maximum(traj.eval(case.grid), 0.0)
     f_hid = (
-        spine.eval(case.hidden_tau, clamp_nonneg=False)
+        np.maximum(traj.eval(case.hidden_tau), 0.0)
         if case.hidden_tau.size > 0
         else np.zeros(0)
     )
-    return score_curve_on_case(case, method, f_grid, f_hid, min_raw=spine.y_min)
+    return score_curve_on_case(case, method, f_grid, f_hid, min_raw=traj.y_min)
