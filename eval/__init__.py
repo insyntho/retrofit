@@ -1,1 +1,3 @@
-"""Evaluation scripts for the neon pipeline (real data, human labels)."""
+"""Evaluation harnesses for Retrofit Helium."""
+
+from __future__ import annotations
