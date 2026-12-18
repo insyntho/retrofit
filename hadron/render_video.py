@@ -1,4 +1,4 @@
-"""Optional GIF exporter rendering Hadron's dot-by-dot vector evolution replay."""
+"""GIF exporter rendering Hadron's single-organism dot-by-dot evolution lineage."""
 
 from __future__ import annotations
 
@@ -8,109 +8,134 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import matplotlib
+import numpy as np
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation, PillowWriter
+
+from hadron.neat import OrganismGenome
+from hadron.spine import grow_spine
 
 
 def render_evolution_gif(
     replay_path: Path,
     out_gif: Path,
     *,
-    fps: int = 4,
+    case_id: str = "unseen_peak",
+    fps: int = 12,
     dpi: int = 110,
 ) -> Path:
-    """Render a 2x3 dark-mode Gauntlet evolution timelapse GIF showing real death/survival."""
+    """Render a real-time dot-by-dot GIF of ONE single organism evolving across generations."""
     data = json.loads(replay_path.read_text(encoding="utf-8"))
-    grid = data["grid"]
-    cases = data["cases"]
-    snaps = data["snapshots"]
+    cases = {c["id"]: c for c in data["cases"]}
+    cs = cases.get(case_id, data["cases"][0])
+    tau = np.asarray(cs["tau"], dtype=np.float64)
+    yn = np.asarray(cs["yn"], dtype=np.float64)
 
-    fig, axes = plt.subplots(2, 3, figsize=(13.5, 7.6), facecolor="#090e1a")
-    fig.subplots_adjust(left=0.05, right=0.98, top=0.89, bottom=0.07, wspace=0.18, hspace=0.28)
-    title_txt = fig.suptitle(
-        "", color="#f1f5f9", fontsize=12, fontweight="bold", fontfamily="monospace"
-    )
+    # Pick up to 8 key milestone generations showing progression from early death to survival
+    lineage = data["lineage"]
+    if len(lineage) > 8:
+        idxs = np.unique(np.round(np.linspace(0, len(lineage) - 1, 8)).astype(int))
+        chosen = [lineage[int(i)] for i in idxs]
+    else:
+        chosen = lineage
+
+    # Build step-by-step dot-by-dot animation frames (one frame per dot step + pause on death/win)
+    anim_frames: list[dict] = []
+    for entry in chosen:
+        org = OrganismGenome.from_dict(entry["brain"])
+        s_fn, i_fn = org.compile()
+        sp = grow_spine(tau, yn, s_fn, i_fn, record_frames=True)
+        for fr in sp.frames:
+            anim_frames.append({"entry": entry, "frame": fr, "sp": sp})
+        # Hold final state of this generation for 4 frames so viewer sees death or finish
+        if sp.frames:
+            for _ in range(4):
+                anim_frames.append({"entry": entry, "frame": sp.frames[-1], "sp": sp})
+
+    fig, ax = plt.subplots(figsize=(8.0, 4.8), facecolor="#090e1a")
+    fig.subplots_adjust(left=0.09, right=0.97, top=0.84, bottom=0.12)
 
     def draw_frame(idx: int) -> None:
-        snap = snaps[idx]
-        title_txt.set_text(
-            f"HADRON 2D VECTOR NEAT (ZERO CURVE FITTING) | Gen {snap['gen']:3d} | "
-            f"Dots Hit {snap['val_comp'] * 100:4.1f}% | Species {snap['n_species']} | "
-            f"Hidden {snap['champ_hidden']} ({snap['champ_conns']} synapses)"
-        )
-        for ax, cs in zip(axes.flat, cases, strict=True):
-            ax.clear()
-            ax.set_facecolor("#0d1424")
-            ax.set_xlim(-0.02, 1.02)
-            ax.set_ylim(-0.22, 1.20)
-            ax.axhspan(-0.25, 0.0, color="#ef4444", alpha=0.12)
-            ax.axhline(0.0, color="#ef4444", ls="--", lw=1.0, alpha=0.85)
-            ax.grid(color="#334155", alpha=0.25, lw=0.6)
-            for sp_name in ("top", "right"):
-                ax.spines[sp_name].set_visible(False)
-            for sp_name in ("left", "bottom"):
-                ax.spines[sp_name].set_color("#334155")
-            ax.tick_params(colors="#94a3b8", labelsize=8)
+        item = anim_frames[idx]
+        entry = item["entry"]
+        fr = item["frame"]
+        head_t = fr.step_idx
 
-            c_snap = snap["curves"][cs["id"]]
-            n_alive = sum(1 for o in c_snap["swarm"] if o["survived"])
-            ax.set_title(
-                f"{cs['title']} ({n_alive}/{len(c_snap['swarm'])} survived)",
-                color="#e2e8f0",
-                fontsize=9.5,
-                pad=5,
+        ax.clear()
+        ax.set_facecolor("#0d1424")
+        ax.set_xlim(-0.02, 1.02)
+        ax.set_ylim(-0.20, 1.20)
+        ax.axhspan(-0.25, 0.0, color="#ef4444", alpha=0.12)
+        ax.axhline(0.0, color="#ef4444", ls="--", lw=1.2, alpha=0.85)
+        ax.grid(color="#334155", alpha=0.25, lw=0.6)
+        for sp_name in ("top", "right"):
+            ax.spines[sp_name].set_visible(False)
+        for sp_name in ("left", "bottom"):
+            ax.spines[sp_name].set_color("#334155")
+        ax.tick_params(colors="#94a3b8", labelsize=9)
+
+        status = "REACHED" if fr.reached else f"DIED ({fr.died_reason})"
+        ax.set_title(
+            f"HADRON SINGLE ORGANISM | Gen {entry['gen']:3d} ({entry['hidden']} hidden) | "
+            f"Target P{head_t}/{len(tau) - 1} — {status}",
+            color="#f1f5f9",
+            fontsize=10.5,
+            fontfamily="monospace",
+            pad=10,
+        )
+
+        # Unseen future veil beyond head_t
+        if head_t < len(tau) - 1:
+            ax.axvspan(float(tau[head_t]) + 0.015, 1.03, color="#020617", alpha=0.65, zorder=2)
+
+        # 1D Reference line vector T_k
+        k = head_t - 1
+        ax.annotate(
+            "",
+            xy=(tau[k + 1], yn[k + 1]),
+            xytext=(tau[k], yn[k]),
+            arrowprops={"arrowstyle": "->", "color": "#fbbf24", "lw": 1.6, "alpha": 0.6},
+            zorder=3,
+        )
+
+        # Grown tail spans (cyan) + active head span (gold or red if died)
+        for j in range(len(fr.span_xs) - 1):
+            ax.plot(fr.span_xs[j], fr.span_ys[j], color="#38bdf8", lw=2.5, zorder=4)
+        act_col = "#fbbf24" if fr.reached else "#ef4444"
+        ax.plot(fr.span_xs[-1], fr.span_ys[-1], color=act_col, lw=2.8, zorder=5)
+
+        if fr.death_pt is not None and not fr.reached:
+            ax.scatter(
+                [fr.death_pt[0]],
+                [fr.death_pt[1]],
+                marker="x",
+                s=80,
+                color="#ef4444",
+                lw=2.5,
+                zorder=7,
             )
 
-            if cs["y_true"] is not None:
-                ax.plot(grid, cs["y_true"], color="#cbd5e1", ls=":", lw=1.1, alpha=0.5)
-            ax.plot(grid, cs["baselines"]["cubic"], color="#f43f5e", ls="--", lw=0.9, alpha=0.45)
-
-            if c_snap["eco_survived"] > 0:
-                ax.fill_between(
-                    grid, c_snap["lower"], c_snap["upper"], color="#38bdf8", alpha=0.18
-                )
-                ax.plot(grid, c_snap["consensus"], color="#38bdf8", lw=2.2)
-
-            # Actual open-space swarm trails (dead ones stop right where they crashed/missed!)
-            for org in c_snap["swarm"][1:]:
-                col = "#38bdf8" if org["survived"] else "#ef4444"
-                alpha = 0.25 if org["survived"] else 0.32
-                ax.plot(org["x"], org["y"], color=col, lw=0.9, alpha=alpha)
-                if org["death_pt"] is not None:
-                    ax.scatter(
-                        [org["death_pt"][0]],
-                        [org["death_pt"][1]],
-                        marker="x",
-                        s=16,
-                        color="#ef4444",
-                        alpha=0.55,
-                    )
-
-            ax.plot(c_snap["champ_x"], c_snap["champ_y"], color="#fbbf24", lw=1.8, alpha=0.95)
-
-            if cs["hidden_tau"]:
-                ax.scatter(
-                    cs["hidden_tau"],
-                    cs["hidden_y"],
-                    s=40,
-                    facecolors="none",
-                    edgecolors="#fbbf24",
-                    linewidths=1.4,
-                    zorder=5,
-                )
+        # Visible dots up to head_t; dimmed future dots behind veil
+        for i in range(len(tau)):
+            seen = i <= head_t
+            is_h = i < len(fr.hinged) and fr.hinged[i]
+            marker = "D" if is_h else "o"
+            col = "#f97316" if is_h else ("#fbbf24" if i == head_t else "#f8fafc")
             ax.scatter(
-                cs["tau"],
-                cs["yn"],
-                s=24,
-                color="#f8fafc",
+                [tau[i]],
+                [yn[i]],
+                s=44 if i == head_t else 28,
+                marker=marker,
+                color=col,
+                alpha=1.0 if seen else 0.22,
                 edgecolors="#090e1a",
                 lw=0.8,
                 zorder=6,
             )
 
-    anim = FuncAnimation(fig, draw_frame, frames=len(snaps), repeat=True)
+    anim = FuncAnimation(fig, draw_frame, frames=len(anim_frames), repeat=True)
     out_gif.parent.mkdir(parents=True, exist_ok=True)
     anim.save(str(out_gif), writer=PillowWriter(fps=fps), dpi=dpi)
     plt.close(fig)
@@ -120,11 +145,12 @@ def render_evolution_gif(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("replay", type=Path, help="Path to evolution_replay.json")
+    parser.add_argument("--case", type=str, default="unseen_peak", help="Gauntlet case id.")
     parser.add_argument("--out", type=Path, default=Path("artifacts/hadron_cpu/evolution.gif"))
-    parser.add_argument("--fps", type=int, default=4)
+    parser.add_argument("--fps", type=int, default=8)
     args = parser.parse_args(argv)
-    path = render_evolution_gif(args.replay, args.out, fps=args.fps)
-    print(f"Rendered GIF -> {path}")
+    path = render_evolution_gif(args.replay, args.out, case_id=args.case, fps=args.fps)
+    print(f"Rendered dot-by-dot GIF -> {path}")
     return 0
 
 

@@ -337,7 +337,11 @@ def _gen_c0_switch(rng: np.random.Generator, idx: int) -> ArenaTrack:
     n_pre = int(rng.integers(3, 7))
     n_post = int(rng.integers(4, 8))
     pre = np.linspace(0.0, t_sw, n_pre + 1)[:-1]
-    post = np.linspace(t_sw, 1.0, n_post + 1)
+    if rng.random() < 0.5:
+        u_post = np.linspace(0.0, 1.0, n_post + 1) ** float(rng.uniform(1.8, 3.0))
+        post = t_sw + (1.0 - t_sw) * u_post
+    else:
+        post = np.linspace(t_sw, 1.0, n_post + 1)
     tau_vis = np.unique(np.concatenate((pre, post)))
     y_vis, y_grid, _ = _normalize_track(fn(tau_vis), fn(grid), np.zeros(0))
     return ArenaTrack(

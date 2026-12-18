@@ -311,13 +311,11 @@ def grow_spine(
             torque = 0.0
             kappa = _clip(1.4 * o_k0, -KAPPA_MAX, KAPPA_MAX)
         elif o_hinge > 0.55:
-            # Discrete C0 Hinge Break: decouple head from tail (expensive — only for true corners!)
+            # Discrete C0 Hinge Break: decouple head cleanly onto new 1D line T_k (zero tail torque)
             hinged[k] = True
-            blend_h = 0.72 + 0.28 * o_neck
-            launch_th = _clip(old_th_k + blend_h * (phi_k - old_th_k), -THETA_MAX, THETA_MAX)
-            theta_out[k] = launch_th
+            theta_out[k] = _clip(phi_k, -THETA_MAX, THETA_MAX)
             torque = 0.0
-            kappa = _clip(1.2 * o_k0, -KAPPA_MAX, KAPPA_MAX)
+            kappa = _clip(0.8 * o_k0, -KAPPA_MAX, KAPPA_MAX)
         else:
             # True Inertial Elastic Joint: CANNOT snap straight to T_k!
             # Capped to <= 0.56 of turn demand so velocity inertia naturally arches round curves!

@@ -1,4 +1,4 @@
-"""Unit & invariant tests for Hadron v2 true 2D vector FK/IK physics & dot-by-dot survival."""
+"""Unit & invariant tests for Hadron v3 single-organism 2D vector FK/IK & dot-by-dot survival."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import numpy as np
 from hadron.arena import sample_arena_batch
 from hadron.evolve import (
     EvolutionConfig,
-    build_ecosystem_object,
     run_evolution,
     survival_score_spine,
 )
@@ -24,7 +23,6 @@ def test_strict_causality_no_future_leakage() -> None:
     y_b = y_a.copy()
     y_b[6:] = np.array([0.99, 0.02, 0.98])
 
-    # Clean steering reflex that tracks v_cross_r so it reaches dot 5 alive
     def steer_fn(x: list[float]) -> list[float]:
         return [float(np.tanh(2.5 * x[2] - 0.8 * x[8]))]
 
@@ -35,7 +33,6 @@ def test_strict_causality_no_future_leakage() -> None:
     sp_b = grow_spine(tau, y_b, steer_fn, ik_fn, record_frames=True)
 
     assert sp_a.dots_reached >= 5
-    # Frames 0..4 correspond to growing toward dots 1..5 (dot 6 never seen yet!)
     for f_idx in range(5):
         fa = sp_a.frames[f_idx]
         fb = sp_b.frames[f_idx]
@@ -55,7 +52,6 @@ def test_gen0_organisms_can_genuinely_miss_or_crash_and_die() -> None:
     tau = np.array([0.0, 0.25, 0.5, 0.75, 1.0])
     yn = np.array([0.5, 0.8, 0.2, 0.7, 0.1])
 
-    # Wild hard-right steering policy must crash into floor or miss dot 1!
     sp_dead = grow_spine(
         tau,
         yn,
@@ -66,7 +62,6 @@ def test_gen0_organisms_can_genuinely_miss_or_crash_and_die() -> None:
     assert sp_dead.dots_reached < sp_dead.n_targets
     assert sp_dead.died_reason in {"floor_crash", "missed_gate", "ceil_crash", "stalled"}
     assert sp_dead.death_pt is not None
-    # Trail must actually terminate where it died (not span the whole curve!)
     assert float(sp_dead.xs[-1]) < 0.99
 
 
@@ -93,7 +88,6 @@ def test_strict_forward_time_and_pinned_ik_tail_bending() -> None:
     tau = np.array([0.0, 0.25, 0.50, 0.75, 1.0])
     yn = np.array([0.95, 0.45, 0.25, 0.15, 0.10])
 
-    # Smooth tracking policy with strong IK coupling and no hinges
     sp = grow_spine(
         tau,
         yn,
@@ -103,9 +97,7 @@ def test_strict_forward_time_and_pinned_ik_tail_bending() -> None:
     )
     assert sp.survived_all
     assert np.all(np.diff(sp.xs) > 0.0)
-    # Pinned joints must stay exact after IK bending!
     assert np.allclose(sp.eval(tau), yn, atol=1e-9)
-    # Tail joint 0 must have flexed when dot 2 bent the neck at joint 1!
     assert abs(sp.frames[1].ik_deltas[0]) > 1e-3
 
 
@@ -150,8 +142,8 @@ def test_neat_structural_growth_and_zero_ground_truth_survival_ranking() -> None
     assert survival_score_spine(sp_good) > survival_score_spine(sp_bad) + 1.0
 
 
-def test_gauntlet_and_mini_evolution_smoke() -> None:
-    """End-to-end smoke test of arena, 6-test Gauntlet, zero-truth evolution, and studio HTML."""
+def test_gauntlet_and_single_champion_smoke() -> None:
+    """End-to-end smoke test of arena, 6-test Gauntlet, single-champion lineage, and studio HTML."""
     cases = build_gauntlet()
     assert len(cases) == 6
     tracks = sample_arena_batch(np.random.default_rng(1), n_tracks=16)
@@ -162,16 +154,15 @@ def test_gauntlet_and_mini_evolution_smoke() -> None:
     )
     res = run_evolution(cfg, verbose=False)
     assert len(res["gauntlet_report"]) == 6
-    assert len(res["replay"]["snapshots"]) >= 2
+    assert len(res["replay"]["lineage"]) >= 2
 
-    eco = [OrganismGenome.from_dict(o) for o in res["checkpoint"]["ecosystem"]]
-    obj = build_ecosystem_object(cases[0].gauge, eco, cases[0].grid, record_champion_frames=True)
-    assert np.all(obj.f >= 0.0)
-    assert np.all(obj.lower <= obj.upper + 1e-9)
-    assert len(obj.champion_spine.frames) >= 1
+    champ = OrganismGenome.from_dict(res["checkpoint"]["champion"])
+    s_fn, i_fn = champ.compile()
+    sp = grow_from_gauge(cases[0].gauge, s_fn, i_fn, record_frames=True)
+    assert len(sp.frames) >= 1
 
     from hadron.visualize import build_evolution_studio_html
 
     html = build_evolution_studio_html(res["replay"])
     assert "__HADRON_REPLAY_JSON__" not in html
-    assert "Hadron Evolution Studio" in html
+    assert "Hadron Live Evolution" in html

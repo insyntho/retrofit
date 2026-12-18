@@ -1,14 +1,17 @@
-"""Hadron Pure Dot-by-Dot Survival NEAT Evolution, Slime-Mold Ecosystem, & Replay Recorder.
+"""Hadron Single-Organism Pure Dot-by-Dot Survival NEAT Evolution & Replay Recorder.
 
-ZERO ground-truth curve fitting: evolution NEVER sees ``y_true`` or hidden dots.
-Organisms evolve strictly by surviving dot-to-dot across open space using 2D
-vector steering + backward tail-bending IK:
-- Reach each dot P_{k+1} alive inside its gate without slamming into y < 0
+ZERO ground-truth curve fitting. ZERO swarm/ensemble voting at test time.
+
+One single NEAT organism starts at 0 hidden neurons and evolves strictly by
+driving dot-to-dot across open space using 2D vector steering + pinned-joint
+backward tail-bending IK:
+- Reach every dot P_{k+1} alive inside its gate without slamming into y < 0
 - Smooth low-jerk, low-fishtail steering so roundness emerges purely from inertia
-- Protect the tail via backward IK flexing or C0 hinge breaks on sharp turns
+- Bend the already-grown tail elastically behind reached joints, or pop a C0
+  hinge on genuine zero cliffs / regime switches
 
-The 6-test Gauntlet (hidden peaks, exp(-3t), zero-cliff, wave, Remifentanil) is
-evaluated strictly ZERO-SHOT after evolution.
+Worst-case (CVaR) + full-track completion pressure ensures ONE single brain
+must learn to survive ALL 8 regimes by itself — no 16-species voting crutch.
 """
 
 from __future__ import annotations
@@ -25,9 +28,7 @@ import numpy as np
 
 from hadron.arena import ArenaTrack, sample_arena_batch
 from hadron.baselines import evaluate_baselines
-from hadron.gauge import GaugeSlice
 from hadron.gauntlet import (
-    GauntletCase,
     build_gauntlet,
     score_baselines_on_case,
     score_curve_on_case,
@@ -72,9 +73,9 @@ def survival_score_spine(sp: SpineResult) -> float:
         qual_sum += smooth_q + bull_q
     mean_qual = qual_sum / k_total
 
-    finish_bonus = 0.40 if sp.survived_all else 0.0
-    hinge_cost = 0.24 * (sp.n_hinges / k_total)
-    crash_cost = 0.25 * math.sqrt(max(sp.crash_l2, 0.0)) if sp.y_min < -1e-4 else 0.0
+    finish_bonus = 0.45 if sp.survived_all else 0.0
+    hinge_cost = min(0.85, 0.12 * sp.n_hinges)
+    crash_cost = 0.30 * math.sqrt(max(sp.crash_l2, 0.0)) if sp.y_min < -1e-4 else 0.0
 
     return progress + mean_qual + finish_bonus - hinge_cost - crash_cost
 
@@ -84,14 +85,18 @@ def evaluate_organism_on_tracks(
     tracks: list[ArenaTrack],
     *,
     gate_radius: float = GATE_RADIUS,
-) -> tuple[float, float]:
-    """Evaluate organism strictly on dot-by-dot survival (ZERO ground-truth curve!).
+) -> tuple[float, float, float]:
+    """Evaluate ONE single organism strictly on dot-by-dot survival (ZERO y_true!).
 
-    Returns ``(fitness, mean_completion_fraction)``.
+    Uses mean + bottom-25% CVaR + worst-track score + full-track survival rate so
+    a single brain CANNOT cheat by ignoring cliffs/switches.
+
+    Returns ``(fitness, mean_dots_hit_frac, tracks_all_alive_frac)``.
     """
     steer_fn, ik_fn = org.compile()
-    score_sum = 0.0
+    scores: list[float] = []
     comp_sum = 0.0
+    alive_cnt = 0
 
     for tr in tracks:
         sp = grow_spine(
@@ -103,262 +108,44 @@ def evaluate_organism_on_tracks(
             gate_radius=gate_radius,
             record_frames=False,
         )
-        score_sum += survival_score_spine(sp)
+        scores.append(survival_score_spine(sp))
         comp_sum += sp.dots_reached / max(sp.n_targets, 1)
+        if sp.survived_all:
+            alive_cnt += 1
 
     n_tr = max(len(tracks), 1)
-    mean_score = score_sum / n_tr
+    mean_score = sum(scores) / n_tr
+    scores_sorted = sorted(scores)
+    k_bot = max(1, n_tr // 4)
+    cvar_score = sum(scores_sorted[:k_bot]) / k_bot
+    worst_score = scores_sorted[0]
     mean_comp = comp_sum / n_tr
+    all_alive_frac = alive_cnt / n_tr
+
+    fitness = (
+        0.50 * mean_score
+        + 0.25 * cvar_score
+        + 0.15 * worst_score
+        + 0.55 * all_alive_frac
+    )
     # Tiny parsimony pressure so sprouted hidden neurons earn their keep.
-    mean_score -= 0.00015 * org.n_hidden + 0.00001 * org.n_enabled_conns
-    return mean_score, mean_comp
+    fitness -= 0.00015 * org.n_hidden + 0.00001 * org.n_enabled_conns
+    return fitness, mean_comp, all_alive_frac
 
 
 def _eval_worker_chunk(
     args: tuple[list[OrganismGenome], list[ArenaTrack], float],
-) -> list[tuple[int, float, float]]:
+) -> list[tuple[int, float, float, float]]:
     orgs, tracks, gate_radius = args
-    out: list[tuple[int, float, float]] = []
+    out: list[tuple[int, float, float, float]] = []
     for org in orgs:
-        fit, comp = evaluate_organism_on_tracks(org, tracks, gate_radius=gate_radius)
-        out.append((org.genome_id, fit, comp))
+        fit, comp, alive = evaluate_organism_on_tracks(org, tracks, gate_radius=gate_radius)
+        out.append((org.genome_id, fit, comp, alive))
     return out
 
 
-def unsupervised_slime_energy(sp: SpineResult) -> float:
-    """Purely geometric self-energy used for live slime-mold pruning at inference time."""
-    unreached = 1.0 - (sp.dots_reached / max(sp.n_targets, 1))
-    crash = 10.0 * math.sqrt(max(sp.crash_l2, 0.0)) + 4.0 * max(0.0, -sp.y_min)
-    mean_miss = float(np.mean(sp.miss_errors)) if sp.miss_errors else 0.25
-    mean_jerk = float(np.mean(sp.span_jerks)) if sp.span_jerks else 5.0
-    return (
-        6.0 * unreached
-        + crash
-        + 4.5 * mean_miss
-        + 0.06 * mean_jerk
-        + 0.12 * sp.total_inflections
-        + 0.22 * sp.n_hinges
-    )
-
-
-@dataclass
-class EcosystemObject:
-    """Hadron Analog Object + non-Gaussian Valley built from surviving vector species."""
-
-    grid: np.ndarray
-    f: np.ndarray
-    lower: np.ndarray
-    upper: np.ndarray
-    sigma: np.ndarray
-    species_spines: list[SpineResult]
-    species_weights: np.ndarray
-    species_energies: np.ndarray
-    champion_spine: SpineResult
-
-
-def _weighted_quantile(values: np.ndarray, weights: np.ndarray, q: float) -> np.ndarray:
-    nz = weights > 1e-9
-    vals = values[nz] if bool(np.any(nz)) else values
-    wts = weights[nz] if bool(np.any(nz)) else np.ones(values.shape[0], dtype=np.float64)
-    g_cnt = vals.shape[1]
-    out = np.empty(g_cnt, dtype=np.float64)
-    for g in range(g_cnt):
-        col = vals[:, g]
-        order = np.argsort(col)
-        sc = col[order]
-        sw = wts[order]
-        cdf = np.cumsum(sw)
-        cdf = (cdf - 0.5 * sw) / max(float(cdf[-1]), 1e-12)
-        out[g] = float(np.interp(q, cdf, sc))
-    return out
-
-
-def build_ecosystem_object(
-    gauge: GaugeSlice,
-    ecosystem: list[OrganismGenome],
-    grid: np.ndarray,
-    *,
-    beta: float = 6.0,
-    gate_radius: float = GATE_RADIUS,
-    record_champion_frames: bool = False,
-) -> EcosystemObject:
-    """Grow all surviving NEAT species dot-by-dot on ``gauge``, prune dead/ringing shoots, fuse."""
-    spines: list[SpineResult] = []
-    energies: list[float] = []
-    curves_raw: list[np.ndarray] = []
-
-    for org in ecosystem:
-        steer_fn, ik_fn = org.compile()
-        sp = grow_from_gauge(
-            gauge, steer_fn, ik_fn, gate_radius=gate_radius, record_frames=False
-        )
-        spines.append(sp)
-        energies.append(unsupervised_slime_energy(sp))
-        curves_raw.append(sp.eval(grid, clamp_nonneg=True))
-
-    e_arr = np.asarray(energies, dtype=np.float64)
-    alive_mask = np.array([sp.survived_all for sp in spines], dtype=bool)
-    if bool(np.any(alive_mask)):
-        # Dead organisms that crashed/missed mid-graph are strictly pruned from the Valley!
-        e_min = float(np.min(e_arr[alive_mask]))
-        logits = np.clip(-beta * (e_arr - e_min), -40.0, 0.0)
-        w = np.where(alive_mask, np.exp(logits), 0.0)
-    else:
-        e_min = float(np.min(e_arr))
-        logits = np.clip(-beta * (e_arr - e_min), -40.0, 0.0)
-        w = np.exp(logits)
-    w_sum = float(np.sum(w))
-    w = w / w_sum if w_sum > 1e-12 else np.full(len(ecosystem), 1.0 / len(ecosystem))
-
-    best_idx = int(np.argmax(w))
-    champ = spines[best_idx]
-    if record_champion_frames:
-        s_fn, i_fn = ecosystem[best_idx].compile()
-        champ = grow_from_gauge(
-            gauge, s_fn, i_fn, gate_radius=gate_radius, record_frames=True
-        )
-        spines[best_idx] = champ
-
-    mat = np.stack(curves_raw, axis=0)
-    f_cons = np.sum(w[:, None] * mat, axis=0)
-    var = np.sum(w[:, None] * ((mat - f_cons[None, :]) ** 2), axis=0)
-    sigma = np.sqrt(np.maximum(var, 0.0))
-    lower = np.maximum(_weighted_quantile(mat, w, 0.05), 0.0)
-    upper = np.maximum(_weighted_quantile(mat, w, 0.95), f_cons)
-
-    return EcosystemObject(
-        grid=grid,
-        f=np.maximum(f_cons, 0.0),
-        lower=lower,
-        upper=upper,
-        sigma=sigma,
-        species_spines=spines,
-        species_weights=w,
-        species_energies=e_arr,
-        champion_spine=champ,
-    )
-
-
-def select_ecosystem(
-    population: list[OrganismGenome],
-    species_list: list[Species],
-    *,
-    max_members: int = 16,
-) -> list[OrganismGenome]:
-    chosen: list[OrganismGenome] = []
-    seen: set[int] = set()
-    active_species = [sp for sp in species_list if sp.members]
-    active_species.sort(key=lambda s: max(m.fitness for m in s.members), reverse=True)
-    for sp in active_species:
-        best_m = max(sp.members, key=lambda m: m.fitness)
-        if best_m.genome_id not in seen:
-            chosen.append(best_m)
-            seen.add(best_m.genome_id)
-        if len(chosen) >= max_members:
-            return chosen
-    for org in sorted(population, key=lambda m: m.fitness, reverse=True):
-        if org.genome_id not in seen:
-            chosen.append(org)
-            seen.add(org.genome_id)
-        if len(chosen) >= max_members:
-            break
-    return chosen
-
-
-def _subsample_trail(
-    xs: np.ndarray, ys: np.ndarray, max_pts: int = 44
-) -> tuple[list[float], list[float]]:
-    if xs.size <= max_pts:
-        return [round(float(v), 4) for v in xs], [round(float(v), 4) for v in ys]
-    idx = np.unique(np.round(np.linspace(0, xs.size - 1, max_pts)).astype(np.int64))
-    return [round(float(xs[i]), 4) for i in idx], [round(float(ys[i]), 4) for i in idx]
-
-
-def _record_generation_snapshot(
-    gen: int,
-    val_fit: float,
-    val_comp: float,
-    population: list[OrganismGenome],
-    species_list: list[Species],
-    gauntlet: list[GauntletCase],
-    *,
-    max_swarm_render: int = 32,
-    grid_render: np.ndarray,
-) -> dict[str, Any]:
-    """Record actual grown trails (stopping where dead organisms died!) across the Gauntlet."""
-    ranked = sorted(population, key=lambda o: o.fitness, reverse=True)
-    champ = ranked[0]
-    ecosystem = select_ecosystem(population, species_list, max_members=14)
-
-    if len(ranked) <= max_swarm_render:
-        swarm_orgs = ranked
-    else:
-        idxs = np.unique(
-            np.round(np.linspace(0, len(ranked) - 1, max_swarm_render)).astype(np.int64)
-        )
-        swarm_orgs = [ranked[int(i)] for i in idxs]
-
-    curves_snap: dict[str, Any] = {}
-    for case in gauntlet:
-        swarm_paths: list[dict[str, Any]] = []
-        for org in swarm_orgs:
-            s_fn, i_fn = org.compile()
-            sp = grow_from_gauge(case.gauge, s_fn, i_fn, record_frames=False)
-            tx, ty = _subsample_trail(sp.xs, sp.ys, max_pts=48)
-            swarm_paths.append(
-                {
-                    "id": org.genome_id,
-                    "sp": org.species_id,
-                    "fit": round(org.fitness, 4),
-                    "x": tx,
-                    "y": ty,
-                    "reached": sp.dots_reached,
-                    "total": sp.n_targets,
-                    "survived": sp.survived_all,
-                    "died": sp.died_reason,
-                    "death_pt": (
-                        [round(sp.death_pt[0], 4), round(sp.death_pt[1], 4)]
-                        if sp.death_pt is not None
-                        else None
-                    ),
-                    "hinges": [int(j) for j, h in enumerate(sp.hinged) if h],
-                }
-            )
-
-        eco_obj = build_ecosystem_object(
-            case.gauge, ecosystem, grid_render, record_champion_frames=False
-        )
-        n_alive_eco = sum(1 for sp in eco_obj.species_spines if sp.survived_all)
-        curves_snap[case.id] = {
-            "swarm": swarm_paths,
-            "consensus": [round(float(v), 4) for v in eco_obj.f],
-            "lower": [round(float(v), 4) for v in eco_obj.lower],
-            "upper": [round(float(v), 4) for v in eco_obj.upper],
-            "eco_survived": n_alive_eco,
-            "eco_total": len(eco_obj.species_spines),
-            "champ_x": swarm_paths[0]["x"],
-            "champ_y": swarm_paths[0]["y"],
-            "champ_survived": swarm_paths[0]["survived"],
-            "champ_reached": swarm_paths[0]["reached"],
-            "champ_hinges": swarm_paths[0]["hinges"],
-        }
-
-    return {
-        "gen": gen,
-        "best_fit": round(float(val_fit), 5),
-        "val_comp": round(float(val_comp), 4),
-        "med_fit": round(float(np.median([o.fitness for o in ranked])), 5),
-        "n_species": len([s for s in species_list if s.members]),
-        "champ_hidden": champ.n_hidden,
-        "champ_conns": champ.n_enabled_conns,
-        "mean_hidden": round(float(np.mean([o.n_hidden for o in population])), 2),
-        "champion_brain": champ.to_dict(),
-        "curves": curves_snap,
-    }
-
-
-def _snapshot_schedule(n_gens: int) -> set[int]:
-    pts = {0, 1, 2, 3, 5, 8, 12, 18, 25, 35, 50, 70, 95, 120, 150, n_gens - 1}
+def _lineage_schedule(n_gens: int) -> set[int]:
+    pts = {0, 1, 2, 3, 5, 8, 12, 18, 25, 35, 50, 70, 95, 120, 145, n_gens - 1}
     step = max(15, n_gens // 14)
     for g in range(0, n_gens, step):
         pts.add(g)
@@ -367,7 +154,7 @@ def _snapshot_schedule(n_gens: int) -> set[int]:
 
 @dataclass
 class EvolutionConfig:
-    """Hyperparameters for Hadron Dot-by-Dot Survival NEAT Evolution."""
+    """Hyperparameters for Hadron Single-Organism Dot-by-Dot Survival NEAT."""
 
     pop_size: int = 160
     n_gens: int = 160
@@ -390,7 +177,7 @@ def run_evolution(
     replay_out: Path | None = None,
     verbose: bool = True,
 ) -> dict[str, Any]:
-    """Run pure dot-by-dot survival NEAT evolution from 0 hidden neurons."""
+    """Evolve ONE single NEAT organism from 0 hidden neurons via dot-by-dot survival."""
     t0 = time.perf_counter()
     rng = np.random.default_rng(cfg.seed)
     tracker = InnovationTracker(start_innov=1)
@@ -407,22 +194,23 @@ def run_evolution(
 
     gauntlet = build_gauntlet()
     grid_render = np.linspace(0.0, 1.0, 96, dtype=np.float64)
-    snap_gens = _snapshot_schedule(cfg.n_gens)
+    snap_gens = _lineage_schedule(cfg.n_gens)
 
     val_rng = np.random.default_rng(cfg.seed + 9999)
     val_arena = sample_arena_batch(val_rng, n_tracks=cfg.val_tracks)
 
     core_rng = np.random.default_rng(cfg.seed + 500)
     n_core = max(8, (cfg.tracks_per_gen * 3) // 4)
-    n_rot = max(4, cfg.tracks_per_gen - n_core)
+    n_rot = max(8, cfg.tracks_per_gen - n_core)
     core_tracks = sample_arena_batch(core_rng, n_tracks=n_core)
     rot_tracks = sample_arena_batch(np.random.default_rng(cfg.seed + 1000), n_tracks=n_rot)
 
     history: list[dict[str, Any]] = []
-    snapshots: list[dict[str, Any]] = []
+    lineage: list[dict[str, Any]] = []
     best_ever: OrganismGenome | None = None
     best_ever_val_fit: float = -1e9
-    best_ever_ecosystem: list[OrganismGenome] = []
+    best_ever_val_comp: float = 0.0
+    best_ever_val_alive: float = 0.0
 
     use_pool = cfg.n_workers > 1
     pool = ProcessPoolExecutor(max_workers=cfg.n_workers) if use_pool else None
@@ -444,7 +232,7 @@ def run_evolution(
                 fit_map: dict[int, float] = {}
                 comp_map: dict[int, float] = {}
                 for chunk_res in pool.map(_eval_worker_chunk, chunks):
-                    for gid, fit, comp in chunk_res:
+                    for gid, fit, comp, _alive in chunk_res:
                         fit_map[gid] = fit
                         comp_map[gid] = comp
                 for org in population:
@@ -452,11 +240,11 @@ def run_evolution(
             else:
                 comp_map = {}
                 for org in population:
-                    org.fitness, comp_map[org.genome_id] = evaluate_organism_on_tracks(
+                    org.fitness, comp_map[org.genome_id], _ = evaluate_organism_on_tracks(
                         org, eval_tracks, gate_radius=GATE_RADIUS
                     )
 
-            # --- Speciation ---
+            # --- Internal NEAT Speciation (protects structural mutations during training) ---
             for sp in species_list:
                 sp.members.clear()
             for org in population:
@@ -496,49 +284,55 @@ def run_evolution(
 
             population.sort(key=lambda o: o.fitness, reverse=True)
             gen_champ = population[0]
-            val_fit, val_comp = evaluate_organism_on_tracks(gen_champ, val_arena)
-            if best_ever is None or val_fit > best_ever_val_fit:
+            val_fit, val_comp, val_alive = evaluate_organism_on_tracks(gen_champ, val_arena)
+
+            improved = best_ever is None or val_fit > best_ever_val_fit
+            if improved:
                 best_ever = gen_champ.clone(gen_champ.genome_id)
                 best_ever_val_fit = val_fit
-                best_ever_ecosystem = [
-                    o.clone(o.genome_id)
-                    for o in select_ecosystem(population, species_list, max_members=16)
-                ]
+                best_ever_val_comp = val_comp
+                best_ever_val_alive = val_alive
 
             h_row = {
                 "gen": gen,
                 "best_fit": round(float(val_fit), 5),
                 "val_comp": round(float(val_comp), 4),
+                "val_alive": round(float(val_alive), 4),
                 "train_fit": round(float(gen_champ.fitness), 5),
                 "med_comp": round(float(np.median(list(comp_map.values()))), 4),
-                "n_species": len(species_list),
                 "champ_hidden": gen_champ.n_hidden,
                 "champ_conns": gen_champ.n_enabled_conns,
-                "mean_hidden": round(float(np.mean([o.n_hidden for o in population])), 2),
             }
             history.append(h_row)
 
-            if gen in snap_gens:
-                snapshots.append(
-                    _record_generation_snapshot(
-                        gen,
-                        val_fit,
-                        val_comp,
-                        population,
-                        species_list,
-                        gauntlet,
-                        grid_render=grid_render,
-                    )
+            # Record real single-champion breakthroughs (Gen 0 -> monotonic best_ever -> final)
+            last_rec_fit = lineage[-1]["val_fit"] if lineage else -1e9
+            should_rec = (
+                gen == 0
+                or gen == cfg.n_gens - 1
+                or (improved and (val_fit - last_rec_fit >= 0.05 or len(lineage) < 5))
+                or (gen in snap_gens and improved)
+            )
+            if should_rec and best_ever is not None:
+                lineage.append(
+                    {
+                        "gen": gen,
+                        "val_fit": round(float(best_ever_val_fit), 5),
+                        "val_comp": round(float(best_ever_val_comp), 4),
+                        "val_alive": round(float(best_ever_val_alive), 4),
+                        "hidden": best_ever.n_hidden,
+                        "conns": best_ever.n_enabled_conns,
+                        "brain": best_ever.to_dict(),
+                    }
                 )
 
             if verbose and (gen == 0 or (gen + 1) % 10 == 0 or gen == cfg.n_gens - 1):
                 dt = time.perf_counter() - t0
                 print(
                     f"[Gen {gen:3d}/{cfg.n_gens - 1}] "
-                    f"val={val_fit:+.4f} dots_hit={val_comp * 100:5.1f}% "
-                    f"(med={h_row['med_comp'] * 100:4.1f}%) "
-                    f"sp={len(species_list):2d} "
-                    f"hid={gen_champ.n_hidden}/{h_row['mean_hidden']:.1f} "
+                    f"val={val_fit:+.4f} dots={val_comp * 100:5.1f}% "
+                    f"full_alive={val_alive * 100:5.1f}% "
+                    f"hid={gen_champ.n_hidden:2d} "
                     f"conns={gen_champ.n_enabled_conns:3d} ({dt:.1f}s)",
                     flush=True,
                 )
@@ -566,9 +360,12 @@ def run_evolution(
 
             next_pop: list[OrganismGenome] = [gen_champ.clone(next_genome_id)]
             next_genome_id += 1
+            if best_ever is not None:
+                next_pop.append(best_ever.clone(next_genome_id))
+                next_genome_id += 1
 
             for sp, sc in zip(surviving_species, sp_scores, strict=True):
-                quota = max(1, int(round((sc / score_sum) * (cfg.pop_size - 1))))
+                quota = max(1, int(round((sc / score_sum) * (cfg.pop_size - 2))))
                 n_keep = max(1, int(math.ceil(len(sp.members) * cfg.survival_frac)))
                 parents = sp.members[:n_keep]
                 n_elite = min(cfg.elitism_per_species, len(parents), quota)
@@ -603,75 +400,57 @@ def run_evolution(
         if pool is not None:
             pool.shutdown(wait=True)
 
+    # Pick the single best champion across the final population and best_ever
     for org in population:
-        org.fitness, _ = evaluate_organism_on_tracks(org, val_arena)
+        org.fitness, _, _ = evaluate_organism_on_tracks(org, val_arena)
     population.sort(key=lambda o: o.fitness, reverse=True)
-    final_ecosystem = select_ecosystem(population, species_list, max_members=16)
-    if best_ever is not None and best_ever_ecosystem and best_ever_val_fit > population[0].fitness:
-        final_ecosystem = best_ever_ecosystem
+    champion = population[0]
+    if best_ever is not None and best_ever_val_fit > champion.fitness:
+        champion = best_ever
 
-    # --- ZERO-SHOT 6-Test Gauntlet Evaluation ---
+    # Make sure the final lineage entry matches the exact final champion
+    c_val_fit, c_val_comp, c_val_alive = evaluate_organism_on_tracks(champion, val_arena)
+    if lineage:
+        lineage[-1] = {
+            "gen": cfg.n_gens - 1,
+            "val_fit": round(float(c_val_fit), 5),
+            "val_comp": round(float(c_val_comp), 4),
+            "val_alive": round(float(c_val_alive), 4),
+            "hidden": champion.n_hidden,
+            "conns": champion.n_enabled_conns,
+            "brain": champion.to_dict(),
+        }
+
+    # --- ZERO-SHOT 6-Test Gauntlet Evaluation (STRICTLY ONE SINGLE ORGANISM!) ---
     gauntlet_report: list[dict[str, Any]] = []
     gauntlet_replay_meta: list[dict[str, Any]] = []
+    s_fn, i_fn = champion.compile()
 
     for case in gauntlet:
         _, base_metrics = score_baselines_on_case(case)
         bases_render = evaluate_baselines(case.gauge, grid_render)
-        eco_full = build_ecosystem_object(
-            case.gauge, final_ecosystem, case.grid, record_champion_frames=True
-        )
-        if case.hidden_tau.size > 0:
-            hid_mat = np.stack(
-                [sp.eval(case.hidden_tau, clamp_nonneg=True) for sp in eco_full.species_spines],
-                axis=0,
-            )
-            f_hid_eco = np.sum(eco_full.species_weights[:, None] * hid_mat, axis=0)
-        else:
-            f_hid_eco = np.zeros(0)
+        sp = grow_from_gauge(case.gauge, s_fn, i_fn, record_frames=True)
 
-        min_raw_eco = float(
-            np.sum(
-                eco_full.species_weights
-                * np.array([sp.y_min for sp in eco_full.species_spines], dtype=np.float64)
-            )
+        f_grid = sp.eval(case.grid, clamp_nonneg=True)
+        f_hid = (
+            sp.eval(case.hidden_tau, clamp_nonneg=True)
+            if case.hidden_tau.size > 0
+            else np.zeros(0)
         )
-        m_hadron = score_curve_on_case(
-            case, "Hadron Ecosystem", eco_full.f, f_hid_eco, min_raw=min_raw_eco
-        )
-
-        champ_sp = eco_full.champion_spine
-        n_full_surv = sum(1 for sp in eco_full.species_spines if sp.survived_all)
+        m_hadron = score_curve_on_case(case, "Hadron (Single)", f_grid, f_hid, min_raw=sp.y_min)
 
         gauntlet_report.append(
             {
                 "id": case.id,
                 "title": case.title,
-                "hadron_eco": m_hadron.__dict__,
+                "hadron": m_hadron.__dict__,
                 "baselines": {k: v.__dict__ for k, v in base_metrics.items()},
-                "champ_survived": champ_sp.survived_all,
-                "champ_reached": f"{champ_sp.dots_reached}/{champ_sp.n_targets}",
-                "champ_hinges": [int(j) for j, h in enumerate(champ_sp.hinged) if h],
-                "eco_survived": f"{n_full_surv}/{len(eco_full.species_spines)}",
+                "survived": sp.survived_all,
+                "reached": f"{sp.dots_reached}/{sp.n_targets}",
+                "died_reason": sp.died_reason,
+                "hinges": [int(j) for j, h in enumerate(sp.hinged) if h],
             }
         )
-
-        frames_json = [
-            {
-                "step_idx": fr.step_idx,
-                "reached": fr.reached,
-                "died": fr.died_reason,
-                "span_xs": [[round(x, 4) for x in sx] for sx in fr.span_xs],
-                "span_ys": [[round(y, 4) for y in sy] for sy in fr.span_ys],
-                "hinged": fr.hinged,
-                "ik_deltas": [round(d, 4) for d in fr.ik_deltas],
-                "death_pt": (
-                    [round(fr.death_pt[0], 4), round(fr.death_pt[1], 4)]
-                    if fr.death_pt is not None
-                    else None
-                ),
-            }
-            for fr in champ_sp.frames
-        ]
 
         gauntlet_replay_meta.append(
             {
@@ -680,8 +459,6 @@ def run_evolution(
                 "subtitle": case.subtitle,
                 "tau": [round(float(x), 5) for x in case.gauge.tau],
                 "yn": [round(float(x), 5) for x in case.gauge.yn],
-                "hidden_tau": [round(float(x), 5) for x in case.hidden_tau],
-                "hidden_y": [round(float(x), 5) for x in case.hidden_y],
                 "y_true": (
                     [round(float(x), 4) for x in np.interp(grid_render, case.grid, case.y_true)]
                     if case.y_true is not None
@@ -691,36 +468,36 @@ def run_evolution(
                     k: [round(float(v), 4) for v in bc.f] for k, bc in bases_render.items()
                 },
                 "metrics": {
-                    "hadron_eco": m_hadron.__dict__,
+                    "hadron": m_hadron.__dict__,
                     "cubic": base_metrics["cubic"].__dict__,
                     "pchip": base_metrics["pchip"].__dict__,
                     "helium": base_metrics["helium"].__dict__,
                 },
-                "champ_reached": f"{champ_sp.dots_reached}/{champ_sp.n_targets}",
-                "eco_survived": f"{n_full_surv}/{len(eco_full.species_spines)}",
-                "growth_frames": frames_json,
+                "reached": f"{sp.dots_reached}/{sp.n_targets}",
+                "survived": sp.survived_all,
+                "hinges": [int(j) for j, h in enumerate(sp.hinged) if h],
             }
         )
 
     checkpoint_payload = {
-        "version": "hadron-vector-neat-v2",
+        "version": "hadron-single-vector-neat-v3",
         "config": cfg.__dict__,
         "steer_inputs": list(STEER_INPUT_NAMES),
         "steer_outputs": list(STEER_OUTPUT_NAMES),
         "ik_inputs": list(IK_INPUT_NAMES),
         "ik_outputs": list(IK_OUTPUT_NAMES),
-        "ecosystem": [o.to_dict() for o in final_ecosystem],
+        "champion": champion.to_dict(),
         "gauntlet_report": gauntlet_report,
         "history": history,
     }
 
     replay_payload = {
-        "version": "hadron-vector-replay-v2",
+        "version": "hadron-single-replay-v3",
         "grid": [round(float(x), 5) for x in grid_render],
         "history": history,
         "cases": gauntlet_replay_meta,
-        "snapshots": snapshots,
-        "ecosystem": [o.to_dict() for o in final_ecosystem],
+        "lineage": lineage,
+        "champion": champion.to_dict(),
     }
 
     if checkpoint_out is not None:
@@ -739,44 +516,46 @@ def run_evolution(
     }
 
 
-def load_ecosystem(checkpoint_path: Path) -> list[OrganismGenome]:
+def load_champion(checkpoint_path: Path) -> OrganismGenome:
+    """Load the single evolved Hadron NEAT champion organism."""
     raw = json.loads(checkpoint_path.read_text(encoding="utf-8"))
-    return [OrganismGenome.from_dict(o) for o in raw["ecosystem"]]
+    return OrganismGenome.from_dict(raw["champion"])
 
 
 def format_gauntlet_table(report: list[dict[str, Any]]) -> str:
-    """Format a head-to-head zero-shot Gauntlet benchmark table."""
+    """Format a head-to-head zero-shot Gauntlet benchmark table (single organism vs baselines)."""
     lines = [
         (
-            f"{'Case':14s} | {'Alive':7s} | {'Metric':8s} | {'Hadron':>8s} | "
+            f"{'Case':14s} | {'Alive':7s} | {'Hinges':8s} | {'Metric':8s} | {'Hadron':>8s} | "
             f"{'Cubic':>8s} | {'PCHIP':>8s} | {'Helium':>8s}"
         ),
-        "-" * 79,
+        "-" * 90,
     ]
     for row in report:
-        h = row["hadron_eco"]
+        h = row["hadron"]
         b = row["baselines"]
         cid = str(row["id"])
-        alive = str(row["champ_reached"])
+        alive = str(row["reached"])
+        h_str = ",".join(str(x) for x in row["hinges"]) if row["hinges"] else "-"
         lines.append(
-            f"{cid:14s} | {alive:>7s} | {'hidRMSE':8s} | {h['hidden_rmse']:8.4f} | "
+            f"{cid:14s} | {alive:>7s} | {h_str:>8s} | {'hidRMSE':8s} | {h['hidden_rmse']:8.4f} | "
             f"{b['cubic']['hidden_rmse']:8.4f} | {b['pchip']['hidden_rmse']:8.4f} | "
             f"{b['helium']['hidden_rmse']:8.4f}"
         )
         if h["true_rmse"] is not None:
             lines.append(
-                f"{'':14s} | {'':7s} | {'trueRMSE':8s} | {h['true_rmse']:8.4f} | "
+                f"{'':14s} | {'':7s} | {'':8s} | {'trueRMSE':8s} | {h['true_rmse']:8.4f} | "
                 f"{b['cubic']['true_rmse']:8.4f} | {b['pchip']['true_rmse']:8.4f} | "
                 f"{b['helium']['true_rmse']:8.4f}"
             )
         lines.append(
-            f"{'':14s} | {'':7s} | {'minY':8s} | {h['min_val']:+8.4f} | "
+            f"{'':14s} | {'':7s} | {'':8s} | {'minY':8s} | {h['min_val']:+8.4f} | "
             f"{b['cubic']['min_val']:+8.4f} | {b['pchip']['min_val']:+8.4f} | "
             f"{b['helium']['min_val']:+8.4f}"
         )
         if b["cubic"]["zero_ring"] > 1e-4 or h["zero_ring"] > 1e-4:
             lines.append(
-                f"{'':14s} | {'':7s} | {'zeroRing':8s} | {h['zero_ring']:8.4f} | "
+                f"{'':14s} | {'':7s} | {'':8s} | {'zeroRing':8s} | {h['zero_ring']:8.4f} | "
                 f"{b['cubic']['zero_ring']:8.4f} | {b['pchip']['zero_ring']:8.4f} | "
                 f"{b['helium']['zero_ring']:8.4f}"
             )
