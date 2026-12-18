@@ -43,7 +43,7 @@ def test_symbolic_ode_tree_simplify_and_parameter_free_export() -> None:
     assert "3.2" not in sym
 
     # Round-trip JSON serialization
-    org = SymbolicOrganism(regimes=[ODERegime(order=1, tree=simp)])
+    org = SymbolicOrganism(regime=ODERegime(order=1, tree=simp))
     reloaded = SymbolicOrganism.from_dict(org.to_dict())
     assert reloaded.to_symbolic_str() == org.to_symbolic_str()
 
@@ -52,7 +52,7 @@ def test_rk4_exact_exponential_and_order2_oscillator() -> None:
     """Safe RK4 integrator solves Order-1 exponential and Order-2 damped oscillator accurately."""
     # y' = -3 * y, y(0) = 1 => y(t) = exp(-3t)
     tree_exp = ExprNode("*", left=ExprNode("const", val=-3.0), right=ExprNode("var", var="y"))
-    org_exp = SymbolicOrganism(regimes=[ODERegime(order=1, tree=tree_exp)])
+    org_exp = SymbolicOrganism(regime=ODERegime(order=1, tree=tree_exp))
     traj = integrate_organism(org_exp, 0.0, 1.0, 1.0)
     assert not traj.exploded
     assert abs(float(traj.eval(1.0)) - math.exp(-3.0)) < 1e-4
@@ -65,7 +65,7 @@ def test_rk4_exact_exponential_and_order2_oscillator() -> None:
         right=ExprNode("-", left=ExprNode("var", var="y"), right=ExprNode("const", val=0.5)),
     )
     org_osc = SymbolicOrganism(
-        regimes=[ODERegime(order=2, tree=ExprNode("+", left=t1, right=t2), v0=0.0)]
+        regime=ODERegime(order=2, tree=ExprNode("+", left=t1, right=t2), v0=0.0)
     )
     traj2 = integrate_organism(org_osc, 0.0, 0.9, 1.0)
     assert not traj2.exploded
@@ -81,7 +81,7 @@ def test_big_bang_induction_follows_T0() -> None:
     assert res.frames[0].ode_concrete.startswith("y' = 0")
     # By Gen 1, y'=c bends straight onto T0 and hits P1!
     assert abs(float(res.winner_traj.eval(1.0)) - 0.85) < 0.02
-    assert res.winner.regimes[0].tree.size() == 1
+    assert res.winner.regime.tree.size() == 1
 
 
 def test_strict_causality_story1_prefix() -> None:
@@ -128,6 +128,19 @@ def test_two_story_exp_discovery_and_pareto_export() -> None:
     assert any(f.story == 2 for f in res.frames)
     assert len(res.pareto_odes) >= 1
     assert res.winner_traj.y_min >= -0.02
+    # Strictly single continuous ODEs (never piecewise [t <= ...] switches) & score-ordered
+    for c in res.pareto_odes:
+        assert "[t <=" not in c.symbolic_ode
+    scores = [c.score for c in res.pareto_odes]
+    assert scores == sorted(scores)
+
+    # Reciprocal-power algebraic identity: (-5.0) / (y^-1) -> -5.0 * y
+    recip = ExprNode(
+        "/",
+        left=ExprNode("const", val=-5.0),
+        right=ExprNode("pow", left=ExprNode("var", var="y"), right=ExprNode("const", val=-1.0)),
+    )
+    assert simplify_expr(recip).to_symbolic_str() == "-k1*y"
 
     true_rmse = float(
         np.sqrt(np.mean((res.winner_traj.eval(exp_case.grid) - exp_case.y_true) ** 2))

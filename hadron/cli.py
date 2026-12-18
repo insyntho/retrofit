@@ -49,7 +49,6 @@ def _serialize_morph_case(
                 "symbolic": c.symbolic_ode,
                 "concrete": c.concrete_ode,
                 "order": c.order,
-                "n_switches": c.n_switches,
                 "complexity": c.complexity,
                 "dot_rmse": c.dot_rmse,
                 "y_min": c.y_min,
@@ -67,7 +66,6 @@ def _serialize_morph_case(
                 "sym": fr.ode_symbolic,
                 "con": fr.ode_concrete,
                 "ord": fr.order,
-                "sw": fr.n_switches,
                 "comp": fr.complexity,
                 "rmse": fr.dot_rmse,
                 "loss": fr.loss,
@@ -75,8 +73,7 @@ def _serialize_morph_case(
                 "ys": fr.ys,
                 "ots": fr.overshoot_ts,
                 "oys": fr.overshoot_ys,
-                "sw_taus": fr.sw_taus,
-                "trees": fr.tree_dicts,
+                "tree": fr.tree_dict,
             }
             for fr in res.frames
         ],

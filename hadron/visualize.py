@@ -1,22 +1,21 @@
-"""Hadron Two-Story Symbolic ODE Evolution Studio (v4).
+"""Hadron Two-Story Symbolic ODE Evolution Studio (v5 — Single Continuous ODE).
 
-Single continuous living symbolic ODE morphing live in place — NEVER restarting
-from zero, ZERO swarm, ZERO unexplained holdout dots, ZERO neural networks:
+Strictly ONE continuous living symbolic ODE morphing live in place — ZERO C0
+piecewise switches, ZERO hardcoded ODE templates, ZERO swarm, ZERO neural nets:
 
 1. Watch Symbolic ODE Morph Live:
    - Embeds the exact Python-evolved symbolic GP ODE ASTs (compact S-expressions)
      and integrates every generation LIVE via exact RK4 in the browser!
-   - Auto-plays ONE continuous living symbolic ODE curve across Story 1 (causal
-     dot-by-dot growth with Unseen Future Veil, golden 1D reference vector T_k,
-     dashed red inertial overshoot ghost, and smooth continuous whole-past
-     bending of [P_0 .. P_k]) -> Story 2 (whole-curve optimization & Occam
-     symbolic pruning until convergence).
-   - Live Symbolic ODE equation card, live growing GP Expression Tree (AST)
-     canvas, loss/complexity sparkline, and final Pareto-ranked pure symbolic
-     ODE list ready for Stage II fitting.
-2. Interactive Sandbox (Evolve Live in Browser):
-   - Drop your own dots or pick a preset and run a faithful pure-JS Two-Story
-     Symbolic ODE Morphogenesis engine right in the browser!
+   - Story 1: reveals dots causally one by one behind the Unseen Future Veil.
+     When the living ODE's inertia ALREADY predicts the newly revealed dot, it
+     explicitly calls out an "INERTIAL PREDICT HIT (never saw P_k!)"; when it
+     misses, it shows the honest dashed-red inertial overshoot and bends the
+     entire past [P_0 .. P_k].
+   - Story 2: whole-curve symbolic polish & Occam pruning -> strictly score-ranked
+     pure symbolic ODE list ready for Stage II fitting.
+2. Interactive Sandbox (Live Pure-JS Single-ODE Morphogenesis):
+   - Drop your own dots or pick a preset and watch a single continuous symbolic
+     ODE evolve live in the browser!
 """
 
 from __future__ import annotations
@@ -54,6 +53,11 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     border-color: color-mix(in srgb, #10b981 60%, var(--border));
     color: var(--foreground);
   }
+  .glide-badge {
+    background: color-mix(in srgb, #8b5cf6 20%, transparent);
+    border-color: color-mix(in srgb, #8b5cf6 60%, var(--border));
+    color: var(--foreground);
+  }
 </style>
 </head>
 <body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-3 sm:p-4">
@@ -64,10 +68,10 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     <div class="min-w-0">
       <div class="flex items-center gap-2 flex-wrap">
         <h1 class="text-base sm:text-lg font-semibold tracking-tight">Hadron — Two-Story Symbolic ODE Morphogenesis</h1>
-        <span class="text-xs font-mono px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)]">Pure Symbolic Evolution · 0 Neural Nets · 0 Swarm</span>
+        <span class="text-xs font-mono px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)]">Single Continuous ODE · 0 Templates · 0 Switches · 0 Neural Nets</span>
       </div>
       <p class="text-xs text-[var(--muted-foreground)] mt-0.5">
-        Story 1 grows dot-by-dot from P0 along T_k, bending the entire past [P0..Pk] continuously without redrawing &rarr; Story 2 optimizes &amp; prunes the full symbolic ODE for Stage II fitting.
+        Story 1 grows causally dot-by-dot from P0 along T_k, bending the entire past [P0..Pk] continuously &rarr; Story 2 optimizes &amp; prunes one clean symbolic ODE for Stage II fitting.
       </p>
     </div>
     <div class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap max-w-full">
@@ -141,11 +145,10 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
           <span><span class="inline-block w-3 h-0.5 align-middle mr-1" style="background:#10b981"></span>Story 2 Whole-Curve Polish</span>
           <span><span class="inline-block w-3 h-0.5 align-middle mr-1" style="background:#f59e0b"></span>1D Target Vector T_k</span>
           <span><span class="inline-block w-3 h-0.5 align-middle mr-1 border-t border-dashed" style="border-color:#ef4444"></span>Inertial Overshoot</span>
-          <span><span class="inline-block w-2.5 h-2.5 rotate-45 align-middle mr-1" style="background:#f97316"></span>C0 Switch</span>
         </div>
       </div>
 
-      <!-- RIGHT: LIVE AST TREE + SPARKLINE + PARETO SYMBOLIC ODES -->
+      <!-- RIGHT: LIVE AST TREE + SPARKLINE + RANKED SYMBOLIC ODES -->
       <div class="lg:col-span-5 flex flex-col gap-3 min-w-0">
         <!-- GROWING EXPRESSION TREE (AST) -->
         <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2">
@@ -169,10 +172,10 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
           </div>
         </div>
 
-        <!-- FINAL RANKED PARETO SYMBOLIC ODES -->
+        <!-- FINAL SCORE-RANKED SYMBOLIC ODES -->
         <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2 flex-1 min-w-0">
           <div class="flex items-center justify-between gap-2 flex-wrap">
-            <span class="text-xs font-semibold">Ranked Symbolic ODEs (Stage II Handoff)</span>
+            <span class="text-xs font-semibold">Best Symbolic ODEs (Score-Ranked for Stage II)</span>
             <span id="benchSummary" class="text-xs font-mono tabular-nums text-[var(--muted-foreground)]"></span>
           </div>
           <div class="overflow-x-auto">
@@ -193,7 +196,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     </div>
   </section>
 
-  <!-- TAB 2: INTERACTIVE LIVE-IN-BROWSER SYMBOLIC ODE SANDBOX -->
+  <!-- TAB 2: INTERACTIVE LIVE-IN-BROWSER SINGLE-ODE SANDBOX -->
   <section id="panel-sandbox" class="hidden space-y-3">
     <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 flex flex-wrap items-center gap-2 text-xs">
       <button id="sbEvolveBtn" class="px-3 py-1.5 rounded font-medium bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">Evolve Live (Story 1 &rarr; Story 2)</button>
@@ -216,7 +219,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
           <canvas id="sbCanvas" class="w-full cursor-crosshair" style="height:390px"></canvas>
         </div>
         <div class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2 space-y-1">
-          <div class="text-xs text-[var(--muted-foreground)]">Live Discovered Symbolic ODE (Browser JS Engine)</div>
+          <div class="text-xs text-[var(--muted-foreground)]">Live Discovered Single Symbolic ODE (Browser JS Engine)</div>
           <div id="sbOdeSym" class="text-sm font-mono font-semibold break-all">Drop at least 3 dots and click Evolve Live.</div>
           <div id="sbOdeCon" class="text-xs font-mono text-[var(--muted-foreground)] break-all"></div>
         </div>
@@ -260,7 +263,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 const COMPACT_REPLAY = __REPLAY_JSON__;
 
 // =========================================================================
-// THEME, MATH, AND GP SYMBOLIC ODE ENGINE (SHARED BY TAB 1 & TAB 2!)
+// THEME, MATH, AND SINGLE-ODE GP ENGINE (SHARED BY TAB 1 & TAB 2!)
 // =========================================================================
 function getTheme() {
   const st = getComputedStyle(document.documentElement);
@@ -329,18 +332,22 @@ function jsEval(nd, t, y, dy) {
     case "const": return nd.val;
     case "var": return nd.var === "y" ? y : (nd.var === "dy" ? dy : t);
     case "neg": return -jsEval(nd.l, t, y, dy);
-    case "exp": return Math.exp(Math.max(-18, Math.min(18, jsEval(nd.l, t, y, dy))));
+    case "exp": return Math.exp(Math.max(-12, Math.min(12, jsEval(nd.l, t, y, dy))));
     case "+": return jsEval(nd.l, t, y, dy) + jsEval(nd.r, t, y, dy);
     case "-": return jsEval(nd.l, t, y, dy) - jsEval(nd.r, t, y, dy);
     case "*": return jsEval(nd.l, t, y, dy) * jsEval(nd.r, t, y, dy);
     case "/": {
       const b = jsEval(nd.r, t, y, dy);
-      return jsEval(nd.l, t, y, dy) / (Math.abs(b) < 1e-4 ? (b >= 0 ? 1e-4 : -1e-4) : b);
+      return jsEval(nd.l, t, y, dy) / (Math.abs(b) < 1e-3 ? (b >= 0 ? 1e-3 : -1e-3) : b);
     }
     case "pow": {
-      const a = Math.max(1e-5, Math.abs(jsEval(nd.l, t, y, dy)));
-      const b = Math.max(-2.5, Math.min(3.0, jsEval(nd.r, t, y, dy)));
-      return Math.pow(a, b);
+      const a = jsEval(nd.l, t, y, dy);
+      const b = Math.max(-2.0, Math.min(3.0, jsEval(nd.r, t, y, dy)));
+      const aa = Math.abs(a);
+      if (aa < 1e-7) return b > 0 ? 0 : (b === 0 ? 1 : 1e4);
+      let res = Math.pow(aa, b);
+      if (a < 0 && Math.abs(b - Math.round(b)) < 1e-6 && (Math.round(b) & 1) === 1) res = -res;
+      return Math.min(1e4, res);
     }
     default: return 0;
   }
@@ -371,7 +378,7 @@ function jsFmt(nd, symbolic, counter) {
   if (nd.op === "exp") return `exp(${jsFmt(nd.l, symbolic, counter)})`;
   if (nd.op === "pow") {
     const ls = jsFmt(nd.l, symbolic, counter);
-    const rs = (symbolic && nd.r.op === "const" && Math.abs(nd.r.val - Math.round(nd.r.val)) < 1e-4 && Math.abs(nd.r.val) <= 4)
+    const rs = (symbolic && nd.r.op === "const" && Math.abs(nd.r.val - Math.round(nd.r.val)) < 0.08)
       ? String(Math.round(nd.r.val))
       : jsFmt(nd.r, symbolic, counter);
     return `${ls}^${rs}`;
@@ -390,86 +397,68 @@ function jsFmt(nd, symbolic, counter) {
   return `${lWrap}/${rWrap}`;
 }
 
-function jsOrgStr(org, symbolic) {
-  if (org.regimes.length === 1) {
-    const r = org.regimes[0];
-    const c = { k: 0 };
-    return `${r.order === 2 ? "y''" : "y'"} = ${jsFmt(r.tree, symbolic, c)}`;
-  }
-  const sw = org.switch_taus[0].toFixed(2);
-  const c0 = { k: 0 }, c1 = { k: 0 };
-  const r0 = org.regimes[0], r1 = org.regimes[1];
-  return `[t <= ${sw}]: ${r0.order === 2 ? "y''" : "y'"} = ${jsFmt(r0.tree, symbolic, c0)} | [t > ${sw}]: ${r1.order === 2 ? "y''" : "y'"} = ${jsFmt(r1.tree, symbolic, c1)}`;
+function jsOdeStr(reg, symbolic) {
+  const c = { k: 0 };
+  const lhs = reg.order === 2 ? "y''" : "y'";
+  const rhs = jsFmt(reg.tree, symbolic, c);
+  if (!symbolic && reg.order === 2) return `${lhs} = ${rhs}  [y'(0)=${Number(reg.v0).toPrecision(3)}]`;
+  return `${lhs} = ${rhs}`;
 }
 
-function jsCloneOrg(org) {
-  return {
-    regimes: org.regimes.map((r) => ({ order: r.order, tree: jsClone(r.tree), v0: r.v0 || 0 })),
-    switch_taus: [...org.switch_taus],
-  };
+function jsCloneReg(reg) {
+  return { order: reg.order, tree: jsClone(reg.tree), v0: reg.v0 || 0 };
 }
 
-function jsOrgComp(org) {
-  let c = 0;
-  for (const r of org.regimes) c += jsTreeSize(r.tree) + (r.order === 2 ? 1.5 : 0);
-  return c + 3.0 * org.switch_taus.length;
+function jsRegComp(reg) {
+  return jsTreeSize(reg.tree) + (reg.order === 2 ? 1.5 : 0);
 }
 
-function jsIntegrate(org, t0, y0, tEnd) {
-  const ts = [t0], ys = [y0];
+function jsIntegrate(reg, t0, y0, tEnd) {
+  const ts = [t0], ys = [y0], dys = [];
   let y = y0;
+  let v = reg.order === 2 ? (reg.v0 || 0) : jsEval(reg.tree, 0, y0, 0);
+  if (!Number.isFinite(v) || Math.abs(v) > 240) return null;
+  dys.push(v);
   let yMin = y0, floorSq = 0;
-  const sws = org.switch_taus || [];
-  const segs = [];
-  let cur = t0;
-  for (const s of sws) {
-    if (s > cur + 1e-7 && s < tEnd - 1e-7) { segs.push([cur, s]); cur = s; }
-  }
-  segs.push([cur, tEnd]);
-
-  for (let si = 0; si < segs.length; si++) {
-    const [ta, tb] = segs[si];
-    const reg = org.regimes[Math.min(si, org.regimes.length - 1)];
-    let v = reg.order === 2 ? (reg.v0 || 0) : 0;
-    const tLoc0 = ta;
-    const nSteps = Math.max(8, Math.ceil((tb - ta) / 0.012));
-    const dt = (tb - ta) / nSteps;
-    let t = ta;
-    for (let i = 0; i < nSteps; i++) {
-      const tl = t - tLoc0;
-      const yPrev = y;
-      if (reg.order === 1) {
-        const k1 = jsEval(reg.tree, tl, y, 0);
-        const k2 = jsEval(reg.tree, tl + 0.5 * dt, y + 0.5 * dt * k1, 0);
-        const k3 = jsEval(reg.tree, tl + 0.5 * dt, y + 0.5 * dt * k2, 0);
-        const k4 = jsEval(reg.tree, tl + dt, y + dt * k3, 0);
-        const dy = (k1 + 2 * k2 + 2 * k3 + k4) / 6;
-        if (!Number.isFinite(dy) || Math.abs(dy) > 240) return null;
-        y += dt * dy;
-      } else {
-        const a1 = jsEval(reg.tree, tl, y, v);
-        const v2 = v + 0.5 * dt * a1;
-        const a2 = jsEval(reg.tree, tl + 0.5 * dt, y + 0.5 * dt * v, v2);
-        const v3 = v + 0.5 * dt * a2;
-        const a3 = jsEval(reg.tree, tl + 0.5 * dt, y + 0.5 * dt * v2, v3);
-        const v4 = v + dt * a3;
-        const a4 = jsEval(reg.tree, tl + dt, y + dt * v3, v4);
-        y += (dt / 6) * (v + 2 * v2 + 2 * v3 + v4);
-        v += (dt / 6) * (a1 + 2 * a2 + 2 * a3 + a4);
-        if (!Number.isFinite(v) || Math.abs(v) > 240) return null;
-      }
-      t += dt;
-      if (!Number.isFinite(y) || y > 4.5 || y < -4.5) return null;
-      if (y < yMin) yMin = y;
-      if (y < 0 || yPrev < 0) {
-        const neg = -0.5 * (yPrev + y);
-        if (neg > 0) floorSq += neg * neg * dt;
-      }
-      ts.push(t);
-      ys.push(y);
+  const nSteps = Math.max(8, Math.ceil((tEnd - t0) / 0.012));
+  const dt = (tEnd - t0) / nSteps;
+  let t = t0;
+  for (let i = 0; i < nSteps; i++) {
+    const tl = t - t0;
+    const yPrev = y;
+    if (reg.order === 1) {
+      const k1 = jsEval(reg.tree, tl, y, 0);
+      const k2 = jsEval(reg.tree, tl + 0.5 * dt, y + 0.5 * dt * k1, 0);
+      const k3 = jsEval(reg.tree, tl + 0.5 * dt, y + 0.5 * dt * k2, 0);
+      const k4 = jsEval(reg.tree, tl + dt, y + dt * k3, 0);
+      const dy = (k1 + 2 * k2 + 2 * k3 + k4) / 6;
+      if (!Number.isFinite(dy) || Math.abs(dy) > 240) return null;
+      y += dt * dy;
+      dys.push(dy);
+    } else {
+      const a1 = jsEval(reg.tree, tl, y, v);
+      const v2 = v + 0.5 * dt * a1;
+      const a2 = jsEval(reg.tree, tl + 0.5 * dt, y + 0.5 * dt * v, v2);
+      const v3 = v + 0.5 * dt * a2;
+      const a3 = jsEval(reg.tree, tl + 0.5 * dt, y + 0.5 * dt * v2, v3);
+      const v4 = v + dt * a3;
+      const a4 = jsEval(reg.tree, tl + dt, y + dt * v3, v4);
+      y += (dt / 6) * (v + 2 * v2 + 2 * v3 + v4);
+      v += (dt / 6) * (a1 + 2 * a2 + 2 * a3 + a4);
+      if (!Number.isFinite(v) || Math.abs(v) > 240) return null;
+      dys.push(v);
     }
+    t += dt;
+    if (!Number.isFinite(y) || y > 4.5 || y < -4.5) return null;
+    if (y < yMin) yMin = y;
+    if (y < 0 || yPrev < 0) {
+      const neg = -0.5 * (yPrev + y);
+      if (neg > 0) floorSq += neg * neg * dt;
+    }
+    ts.push(t);
+    ys.push(y);
   }
-  return { ts, ys, yMin, floorL2: Math.sqrt(floorSq) };
+  return { ts, ys, dys, yMin, floorL2: Math.sqrt(floorSq) };
 }
 
 function hydrateReplay(compact) {
@@ -478,35 +467,29 @@ function hydrateReplay(compact) {
     cases: compact.cases.map((c) => {
       let lastOvershoot = null;
       const frames = c.frames.map((raw) => {
-        const [gen, story, k, ev, comp, rmse, swTaus, regsRaw] = raw;
-        const org = {
-          switch_taus: swTaus || [],
-          regimes: regsRaw.map((r) => ({ order: r[0], v0: r[1], tree: unpackAst(r[2]) })),
-        };
+        const [gen, story, k, ev, comp, rmse, regRaw] = raw;
+        const reg = { order: regRaw[0], v0: regRaw[1], tree: unpackAst(regRaw[2]) };
         const tEnd = c.tau[Math.min(k, c.tau.length - 1)];
-        const traj = jsIntegrate(org, c.tau[0], c.yn[0], tEnd) || { ts: [c.tau[0], tEnd], ys: [c.yn[0], c.yn[0]] };
+        const traj = jsIntegrate(reg, c.tau[0], c.yn[0], tEnd) || { ts: [c.tau[0], tEnd], ys: [c.yn[0], c.yn[0]] };
         if (ev === "overshoot") lastOvershoot = traj;
         else if (ev === "glide_hit" || story === 2 || ev === "big_bang") lastOvershoot = null;
 
-        const sym = jsOrgStr(org, true);
-        const con = jsOrgStr(org, false);
-        const ord = Math.max(...org.regimes.map((r) => r.order));
-        const sw = org.switch_taus.length;
+        const sym = jsOdeStr(reg, true);
+        const con = jsOdeStr(reg, false);
         let note = "";
         if (ev === "big_bang") note = "Big Bang at P0: minimal 1-node ODE y' = 0 senses target P1 along T0.";
-        else if (ev === "glide_hit") note = `Current ODE carries inertia straight through P${k} — zero bending needed!`;
-        else if (ev === "overshoot") note = `P${k} revealed at angle != 180 deg: current ODE overshoots -> bending ENTIRE past [P0..P${k - 1}]!`;
-        else if (ev === "switch") note = story === 1 ? `Sprouted C0 regime switch to reach P${k} without tearing past.` : `Story 2 located sharp C0 regime switch -> RMSE ${rmse.toFixed(4)}.`;
+        else if (ev === "glide_hit") note = `INERTIAL PREDICT HIT! ODE evolved from [P0..P${k - 1}] already curves straight through unseen P${k} without bending!`;
+        else if (ev === "overshoot") note = `P${k} revealed: current ODE overshoots -> bending ENTIRE past [P0..P${k - 1}]!`;
         else if (ev === "prune") note = `Story 2 pruned redundant symbolic term -> ${sym} (RMSE ${rmse.toFixed(4)}).`;
-        else if (ev === "done") note = `Converged! Final symbolic ODE: ${sym} (ready for Stage II fitting).`;
+        else if (ev === "done") note = `Converged! Final pure symbolic ODE: ${sym} (ready for Stage II fitting).`;
         else if (story === 2) note = `Story 2 refined whole-curve symbolic ODE -> RMSE ${rmse.toFixed(4)}.`;
         else if (k === 1) note = "By induction, simplest ODE y' = k1 bends straight onto 1D trajectory T0 and hits P1!";
-        else note = `Evolved symbolic ODE & bent entire past [P0..P${k - 1}] -> RMSE ${rmse.toFixed(4)}.`;
+        else if (ev === "bend") note = `Bent existing ODE parameters across entire past [P0..P${k - 1}] -> RMSE ${rmse.toFixed(4)}.`;
+        else note = `Mutated living symbolic ODE & bent entire past [P0..P${k - 1}] -> RMSE ${rmse.toFixed(4)}.`;
 
         return {
-          gen, story, k, ev, note, sym, con, ord, sw, comp, rmse,
-          sw_taus: org.switch_taus,
-          trees: org.regimes,
+          gen, story, k, ev, note, sym, con, ord: reg.order, comp, rmse,
+          reg,
           ts: traj.ts,
           ys: traj.ys,
           ots: lastOvershoot ? lastOvershoot.ts : [],
@@ -532,18 +515,16 @@ function hydrateReplay(compact) {
 const REPLAY = hydrateReplay(COMPACT_REPLAY);
 
 // =========================================================================
-// SHARED AST EXPRESSION TREE RENDERER
+// SHARED AST EXPRESSION TREE RENDERER (SINGLE CONTINUOUS ODE)
 // =========================================================================
-function drawAstCanvas(canvas, treeDicts, swTaus) {
+function drawAstCanvas(canvas, reg) {
   const { ctx, w, h } = setupHiDPI(canvas);
   const T = getTheme();
   ctx.fillStyle = T.bg;
   ctx.fillRect(0, 0, w, h);
-  if (!treeDicts || treeDicts.length === 0) return;
+  if (!reg || !reg.tree) return;
 
-  const nReg = treeDicts.length;
-  const colW = w / nReg;
-  const padTop = nReg > 1 ? 30 : 24;
+  const padTop = 26;
   const padBot = 16;
 
   function treeDepth(nd) {
@@ -565,76 +546,58 @@ function drawAstCanvas(canvas, treeDicts, swTaus) {
     }
   }
 
-  for (let r = 0; r < nReg; r++) {
-    const reg = treeDicts[r];
-    const x0 = r * colW + 8;
-    const x1 = (r + 1) * colW - 8;
-    if (r > 0) {
-      ctx.strokeStyle = T.border;
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath(); ctx.moveTo(r * colW, 8); ctx.lineTo(r * colW, h - 8); ctx.stroke();
-      ctx.setLineDash([]);
+  ctx.fillStyle = T.muted;
+  ctx.font = "600 12px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(reg.order === 2 ? "y'' =" : "y' =", w * 0.5, 13);
+
+  const nodes = [], edges = [];
+  const dMax = Math.max(2, treeDepth(reg.tree));
+  layoutNode(reg.tree, 10, w - 10, 0, dMax, nodes, edges, null);
+
+  ctx.strokeStyle = T.border;
+  ctx.lineWidth = 1.6;
+  for (const [ax, ay, bx, by] of edges) {
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.bezierCurveTo(ax, 0.5 * (ay + by), bx, 0.5 * (ay + by), bx, by);
+    ctx.stroke();
+  }
+
+  let kCounter = 0;
+  for (const item of nodes) {
+    const nd = item.nd;
+    let label = nd.op;
+    let fill = "#0ea5e9";
+    if (nd.op === "const") {
+      kCounter += 1;
+      label = `k${kCounter}`;
+      fill = "#f59e0b";
+    } else if (nd.op === "var") {
+      label = nd.var === "dy" ? "y'" : nd.var;
+      fill = "#10b981";
+    } else if (nd.op === "exp" || nd.op === "pow") {
+      fill = "#8b5cf6";
+    } else if (nd.op === "neg") {
+      label = "-";
     }
-    const lhs = reg.order === 2 ? "y'' =" : "y' =";
-    let hdr = lhs;
-    if (nReg > 1) {
-      const sw = (swTaus && swTaus[0] !== undefined) ? swTaus[0].toFixed(2) : "?";
-      hdr = r === 0 ? `t <= ${sw}: ${lhs}` : `t > ${sw}: ${lhs}`;
-    }
-    ctx.fillStyle = T.muted;
-    ctx.font = "600 12px ui-monospace, SFMono-Regular, Menlo, monospace";
+    const rx = Math.max(14, label.length * 4.8 + 8);
+    const ry = 11;
+    ctx.beginPath();
+    ctx.roundRect(item.x - rx, item.y - ry, rx * 2, ry * 2, 6);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.fillStyle = "#090e1a";
+    ctx.font = "700 12px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(hdr, 0.5 * (x0 + x1), 13);
-
-    const nodes = [], edges = [];
-    const dMax = Math.max(2, treeDepth(reg.tree));
-    layoutNode(reg.tree, x0, x1, 0, dMax, nodes, edges, null);
-
-    ctx.strokeStyle = T.border;
-    ctx.lineWidth = 1.6;
-    for (const [ax, ay, bx, by] of edges) {
-      ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.bezierCurveTo(ax, 0.5 * (ay + by), bx, 0.5 * (ay + by), bx, by);
-      ctx.stroke();
-    }
-
-    let kCounter = 0;
-    for (const item of nodes) {
-      const nd = item.nd;
-      let label = nd.op;
-      let fill = "#0ea5e9";
-      if (nd.op === "const") {
-        kCounter += 1;
-        label = `k${kCounter}`;
-        fill = "#f59e0b";
-      } else if (nd.op === "var") {
-        label = nd.var === "dy" ? "y'" : nd.var;
-        fill = "#10b981";
-      } else if (nd.op === "exp" || nd.op === "pow") {
-        fill = "#8b5cf6";
-      } else if (nd.op === "neg") {
-        label = "-";
-      }
-      const rx = Math.max(14, label.length * 4.8 + 8);
-      const ry = 11;
-      ctx.beginPath();
-      ctx.roundRect(item.x - rx, item.y - ry, rx * 2, ry * 2, 6);
-      ctx.fillStyle = fill;
-      ctx.fill();
-      ctx.fillStyle = "#090e1a";
-      ctx.font = "700 12px ui-monospace, SFMono-Regular, Menlo, monospace";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(label, item.x, item.y + 0.5);
-    }
+    ctx.fillText(label, item.x, item.y + 0.5);
   }
 }
 
 // =========================================================================
-// SHARED CURVE CANVAS RENDERER (Continuous Morphing + Unseen Veil + T_k)
+// SHARED CURVE CANVAS RENDERER (Honest Inertial Rollout + Whole-Past Bending)
 // =========================================================================
 function drawMorphCanvas(canvas, opts) {
   const {
@@ -781,6 +744,7 @@ function drawMorphCanvas(canvas, opts) {
 
   const tMaxA = tsA.length ? tsA[tsA.length - 1] : 0;
   const tMaxB = tsB.length ? tsB[tsB.length - 1] : 0;
+  // When k advances, frameB IS frameA's exact ODE rolled forward (inertial rollout!)
   const growingForward = frameA && frameB.k > frameA.k && tMaxB > tMaxA + 1e-6;
   const curMaxT = growingForward ? (tMaxA + u * (tMaxB - tMaxA)) : tMaxB;
 
@@ -802,7 +766,7 @@ function drawMorphCanvas(canvas, opts) {
   }
 
   if (morphedT.length >= 2) {
-    const curveCol = isStory1 ? "#0ea5e9" : "#10b981";
+    const curveCol = isStory1 ? (frameB.ev === "glide_hit" ? "#8b5cf6" : "#0ea5e9") : "#10b981";
     ctx.save();
     ctx.strokeStyle = isStory1 ? "rgba(14, 165, 233, 0.25)" : "rgba(16, 185, 129, 0.28)";
     ctx.lineWidth = 7.0;
@@ -829,34 +793,17 @@ function drawMorphCanvas(canvas, opts) {
       const vx = hx - pxPrev, vy = hy - pyPrev;
       const vn = Math.hypot(vx, vy);
       if (vn > 1e-3) {
-        ctx.strokeStyle = "#38bdf8";
+        ctx.strokeStyle = curveCol;
         ctx.lineWidth = 2.0;
         ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx + (vx / vn) * 24, hy + (vy / vn) * 24); ctx.stroke();
       }
       ctx.beginPath();
       ctx.arc(hx, hy, 4.5, 0, Math.PI * 2);
-      ctx.fillStyle = "#38bdf8";
+      ctx.fillStyle = curveCol;
       ctx.fill();
       ctx.strokeStyle = T.bg;
       ctx.lineWidth = 1.5;
       ctx.stroke();
-    }
-  }
-
-  if (frameB.sw_taus && frameB.sw_taus.length > 0 && morphedT.length >= 2) {
-    for (const swT of frameB.sw_taus) {
-      if (swT <= curMaxT + 1e-4) {
-        const sx = toX(swT), sy = toY(interpArray(morphedT, morphedY, swT));
-        ctx.save();
-        ctx.translate(sx, sy);
-        ctx.rotate(Math.PI / 4);
-        ctx.fillStyle = "#f97316";
-        ctx.fillRect(-5.5, -5.5, 11, 11);
-        ctx.strokeStyle = T.bg;
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(-5.5, -5.5, 11, 11);
-        ctx.restore();
-      }
     }
   }
 
@@ -1008,7 +955,10 @@ function updateTab1UI() {
   document.getElementById("genLabel").textContent = `Gen ${frB.gen} / ${frames[frames.length - 1].gen}`;
 
   const sb = document.getElementById("storyBadge");
-  if (frB.story === 1) {
+  if (frB.story === 1 && frB.ev === "glide_hit") {
+    sb.textContent = `STORY 1 · INERTIAL HIT P${frB.k}/${cs.tau.length - 1}`;
+    sb.className = "text-xs font-mono font-semibold px-2 py-0.5 rounded border glide-badge";
+  } else if (frB.story === 1) {
     sb.textContent = `STORY 1 · DOT P${frB.k} / P${cs.tau.length - 1}`;
     sb.className = "text-xs font-mono font-semibold px-2 py-0.5 rounded border story1-badge";
   } else {
@@ -1021,7 +971,7 @@ function updateTab1UI() {
   document.getElementById("liveMetricsBadge").textContent = `RMSE ${frB.rmse.toFixed(4)} · Comp ${frB.comp.toFixed(1)}`;
   document.getElementById("odeSymbolic").textContent = frB.sym;
   document.getElementById("odeConcrete").textContent = `Dimensionless shape: ${frB.con}`;
-  document.getElementById("odeMeta").textContent = `Order ${frB.ord} · Switches ${frB.sw}`;
+  document.getElementById("odeMeta").textContent = `Order ${frB.ord} · Single Continuous ODE`;
   document.getElementById("astBadge").textContent = `Complexity ${frB.comp.toFixed(1)}`;
   document.getElementById("sparkBadge").textContent = `S1: ${cs.s1}g · S2: ${cs.s2}g`;
 
@@ -1038,7 +988,7 @@ function updateTab1UI() {
     cubicY: cs.cubic,
   });
 
-  drawAstCanvas(document.getElementById("astCanvas"), frB.trees, frB.sw_taus);
+  drawAstCanvas(document.getElementById("astCanvas"), frB.reg);
   drawSparkline(document.getElementById("sparkCanvas"), frames, idx);
 }
 
@@ -1082,19 +1032,18 @@ function animLoop(ts) {
 }
 
 // =========================================================================
-// TAB 2: INTERACTIVE PURE-JS TWO-STORY SYMBOLIC ODE SANDBOX
+// TAB 2: INTERACTIVE PURE-JS SINGLE-ODE TWO-STORY SANDBOX (0 SWITCHES!)
 // =========================================================================
 const SB_PRESETS = {
   "exp(-3t)": [[0, 1.0], [0.083, 0.638], [0.194, 0.350], [0.361, 0.142], [0.611, 0.037], [1.0, 0.0045]],
   "Zero Cliff": [[0, 1.0], [0.333, 0.0], [0.667, 0.0], [1.0, 0.0]],
   "PK Peak": [[0, 0.0], [0.028, 0.52], [0.068, 0.96], [0.13, 0.90], [0.24, 0.56], [0.42, 0.27], [0.70, 0.08], [1.0, 0.02]],
   "Damped Wave": [[0, 1.0], [0.05, 0.72], [0.11, 0.26], [0.18, 0.02], [0.27, 0.24], [0.38, 0.68], [0.50, 0.45], [0.62, 0.23], [0.78, 0.52], [0.90, 0.46], [1.0, 0.34]],
-  "C0 Switch": [[0, 0.0], [0.04, 0.55], [0.10, 0.85], [0.18, 0.94], [0.25, 0.98], [0.30, 0.52], [0.42, 0.22], [0.65, 0.07], [1.0, 0.01]],
   "Logistic": [[0, 0.04], [0.15, 0.09], [0.30, 0.23], [0.45, 0.48], [0.60, 0.76], [0.75, 0.92], [0.90, 0.98], [1.0, 0.99]],
 };
 
-function jsEvalPrefix(org, taus, yn, compW, headW) {
-  const traj = jsIntegrate(org, taus[0], yn[0], taus[taus.length - 1]);
+function jsEvalPrefix(reg, taus, yn, compW, headW) {
+  const traj = jsIntegrate(reg, taus[0], yn[0], taus[taus.length - 1]);
   if (!traj) return { loss: 1e6, rmse: 1e3, headErr: 1e3, maxErr: 1e3, traj: null };
   let sq = 0, maxE = 0, headE = 0;
   for (let i = 0; i < taus.length; i++) {
@@ -1105,18 +1054,46 @@ function jsEvalPrefix(org, taus, yn, compW, headW) {
   }
   const rmse = Math.sqrt(sq / taus.length);
   const floorPen = traj.yMin < -1e-4 ? (6 * traj.floorL2 + 3.5 * Math.max(0, -traj.yMin)) : 0;
-  const loss = rmse + headW * headE + 0.25 * maxE + floorPen + compW * jsOrgComp(org);
+  // Least-action check on max speed vs chord speed
+  let actPen = 0;
+  for (let j = 0; j < taus.length - 1; j++) {
+    const cs = Math.abs((yn[j + 1] - yn[j]) / Math.max(taus[j + 1] - taus[j], 1e-4));
+    const ps = j > 0 ? Math.abs((yn[j] - yn[j - 1]) / Math.max(taus[j] - taus[j - 1], 1e-4)) : cs;
+    const ns = j + 2 < taus.length ? Math.abs((yn[j + 2] - yn[j + 1]) / Math.max(taus[j + 2] - taus[j + 1], 1e-4)) : cs;
+    const ref = Math.max(cs, 0.6 * Math.max(ps, ns), 0.5);
+    let maxV = 0;
+    for (let s = 0; s < traj.ts.length; s++) {
+      if (traj.ts[s] >= taus[j] - 1e-6 && traj.ts[s] <= taus[j + 1] + 1e-6) {
+        const av = Math.abs(traj.dys[s] || 0);
+        if (av > maxV) maxV = av;
+      }
+    }
+    if (maxV > 1.5 * ref) actPen += 0.015 * (maxV / ref - 1.5);
+  }
+  const loss = rmse + headW * headE + 0.25 * maxE + floorPen + actPen + compW * jsRegComp(reg);
   return { loss, rmse, headErr: headE, maxErr: maxE, traj };
 }
 
-function jsBend(org, taus, yn, compW, headW, nSteps = 12, stepScale = 1.0) {
-  const cand = jsCloneOrg(org);
+function jsBend(reg, taus, yn, compW, headW, nSteps = 12, stepScale = 1.0, probe = false) {
+  const cand = jsCloneReg(reg);
   const refs = [];
-  for (const r of cand.regimes) {
-    for (const c of jsCollectConsts(r.tree, [])) refs.push({ get: () => c.val, set: (v) => { c.val = v; } });
-    if (r.order === 2) refs.push({ get: () => r.v0, set: (v) => { r.v0 = v; } });
-  }
+  const cs = jsCollectConsts(cand.tree, []);
+  for (const c of cs) refs.push({ get: () => c.val, set: (v) => { c.val = v; } });
+  const pLen = refs.length;
+  if (cand.order === 2) refs.push({ get: () => cand.v0, set: (v) => { cand.v0 = v; } });
+
   let best = jsEvalPrefix(cand, taus, yn, compW, headW);
+  if (probe && pLen <= 4) {
+    for (let j = 0; j < pLen; j++) {
+      let orig = refs[j].get();
+      for (const pv of [-200, -50, -10, -1.5, 1.5, 18, 90]) {
+        refs[j].set(pv);
+        const m = jsEvalPrefix(cand, taus, yn, compW, headW);
+        if (m.loss + 1e-6 < best.loss) { best = m; orig = pv; }
+        else refs[j].set(orig);
+      }
+    }
+  }
   let sigma = stepScale;
   for (let s = 0; s < nSteps; s++) {
     let imp = false;
@@ -1133,64 +1110,42 @@ function jsBend(org, taus, yn, compW, headW, nSteps = 12, stepScale = 1.0) {
     sigma = imp ? Math.min(12.0, sigma * 1.32) : sigma * 0.56;
     if (sigma < 0.01) break;
   }
-  return { org: cand, m: best };
+  return { reg: cand, m: best };
 }
 
-function jsMutateCandidates(org, taus, yn, k, allowSwitch) {
+function jsMutateCandidates(reg, taus, yn) {
   const out = [];
-  const rIdx = org.regimes.length - 1;
-  const cur = org.regimes[rIdx];
   const initSl = (yn[1] - yn[0]) / Math.max(taus[1] - taus[0], 1e-3);
-  const yMid = yn.reduce((a, b) => a + b, 0) / yn.length;
-  const terms = [
-    { op: "var", var: "y" },
-    { op: "pow", l: { op: "var", var: "y" }, r: { op: "const", val: 2 } },
-    { op: "/", l: { op: "var", var: "y" }, r: { op: "+", l: { op: "const", val: 0.2 }, r: { op: "var", var: "y" } } },
-    { op: "var", var: "t" },
-    { op: "exp", l: { op: "*", l: { op: "const", val: -2.0 }, r: { op: "var", var: "t" } } },
-  ];
-  if (jsTreeSize(cur.tree) <= 8) {
+  const terms = reg.order === 2
+    ? [{ op: "var", var: "y" }, { op: "var", var: "dy" }, { op: "const", val: 1.0 }, { op: "var", var: "t" }]
+    : [
+        { op: "var", var: "y" },
+        { op: "*", l: { op: "var", var: "t" }, r: { op: "var", var: "y" } },
+        { op: "pow", l: { op: "var", var: "y" }, r: { op: "const", val: 2 } },
+        { op: "/", l: { op: "var", var: "y" }, r: { op: "+", l: { op: "const", val: 0.1 }, r: { op: "var", var: "y" } } },
+        { op: "var", var: "t" },
+      ];
+
+  // Homotopy additive sprout directly off living ODE (zero hardcoded full templates!)
+  if (jsTreeSize(reg.tree) <= 9) {
     for (const tm of terms) {
-      const c = jsCloneOrg(org);
-      c.regimes[rIdx].tree = { op: "+", l: c.regimes[rIdx].tree, r: { op: "*", l: { op: "const", val: -0.5 }, r: jsClone(tm) } };
-      out.push({ org: c, ev: "mutate" });
-    }
-    const cExp = jsCloneOrg(org);
-    cExp.regimes[rIdx].tree = { op: "*", l: { op: "const", val: -3.0 }, r: { op: "var", var: "y" } };
-    out.push({ org: cExp, ev: "mutate" });
-    const cPow = jsCloneOrg(org);
-    cPow.regimes[rIdx].tree = { op: "*", l: { op: "const", val: -4.0 }, r: { op: "pow", l: { op: "var", var: "y" }, r: { op: "const", val: 2.0 } } };
-    out.push({ org: cPow, ev: "mutate" });
-    const cMM = jsCloneOrg(org);
-    cMM.regimes[rIdx].tree = {
-      op: "/",
-      l: { op: "*", l: { op: "const", val: -5.0 }, r: { op: "var", var: "y" } },
-      r: { op: "+", l: { op: "const", val: 0.15 }, r: { op: "var", var: "y" } },
-    };
-    out.push({ org: cMM, ev: "mutate" });
-  }
-  if (taus.length >= 3) {
-    for (const wSq of [16, 85, 225]) {
-      const c2a = jsCloneOrg(org);
-      c2a.regimes[rIdx] = {
-        order: 2, v0: Math.max(-90, Math.min(90, initSl)),
-        tree: { op: "+", l: { op: "+", l: { op: "*", l: { op: "const", val: -3.5 }, r: { op: "var", var: "dy" } }, r: { op: "*", l: { op: "const", val: -wSq }, r: { op: "var", var: "y" } } }, r: { op: "const", val: wSq * yMid } },
-      };
-      out.push({ org: c2a, ev: "mutate" });
-      const c2b = jsCloneOrg(org);
-      c2b.regimes[rIdx] = {
-        order: 2, v0: Math.max(-90, Math.min(90, initSl)),
-        tree: { op: "+", l: { op: "*", l: { op: "const", val: -18.0 }, r: { op: "var", var: "dy" } }, r: { op: "*", l: { op: "const", val: -wSq }, r: { op: "var", var: "y" } } },
-      };
-      out.push({ org: c2b, ev: "mutate" });
+      const c = jsCloneReg(reg);
+      c.tree = { op: "+", l: c.tree, r: { op: "*", l: { op: "const", val: -1.0 }, r: jsClone(tm) } };
+      out.push(c);
     }
   }
-  if (allowSwitch && org.switch_taus.length === 0 && k >= 2) {
-    const sw = jsCloneOrg(org);
-    const segSl = Math.max(-100, Math.min(100, (yn[k + 1] - yn[k]) / Math.max(taus[k + 1] - taus[k], 1e-3)));
-    sw.switch_taus.push(taus[k]);
-    sw.regimes.push({ order: 1, tree: { op: "*", l: { op: "const", val: segSl }, r: { op: "var", var: "y" } }, v0: 0 });
-    out.push({ org: sw, ev: "switch" });
+  // Minimal 1-term replacements when still tiny
+  if (reg.order === 1 && jsTreeSize(reg.tree) <= 5) {
+    out.push({ order: 1, v0: 0, tree: { op: "*", l: { op: "const", val: -3.0 }, r: { op: "var", var: "y" } } });
+    out.push({ order: 1, v0: 0, tree: { op: "*", l: { op: "const", val: -5.0 }, r: { op: "*", l: { op: "var", var: "t" }, r: { op: "var", var: "y" } } } });
+    out.push({ order: 1, v0: 0, tree: { op: "*", l: { op: "const", val: -4.0 }, r: { op: "pow", l: { op: "var", var: "y" }, r: { op: "const", val: 2.0 } } } });
+  }
+  // Minimal 1-node homotopy Order-2 lift: y'' = c or y'' = c*y or y'' = c*dy (ZERO templates!)
+  if (reg.order === 1 && taus.length >= 3) {
+    const v0 = Math.max(-90, Math.min(90, initSl));
+    out.push({ order: 2, v0, tree: { op: "const", val: 0.0 } });
+    out.push({ order: 2, v0, tree: { op: "*", l: { op: "const", val: -10.0 }, r: { op: "var", var: "dy" } } });
+    out.push({ order: 2, v0, tree: { op: "*", l: { op: "const", val: -20.0 }, r: { op: "var", var: "y" } } });
   }
   return out;
 }
@@ -1208,7 +1163,7 @@ function sbDraw() {
     showVeil: sbState.frameCur ? sbState.frameCur.story === 1 : false,
     showOvershoot: true, showCubic: false, interactiveHint: true,
   });
-  if (sbState.frameCur) drawAstCanvas(document.getElementById("sbAstCanvas"), sbState.frameCur.trees, sbState.frameCur.sw_taus);
+  if (sbState.frameCur) drawAstCanvas(document.getElementById("sbAstCanvas"), sbState.frameCur.reg);
   else { const { ctx, w, h } = setupHiDPI(document.getElementById("sbAstCanvas")); ctx.fillStyle = getTheme().bg; ctx.fillRect(0, 0, w, h); }
 }
 
@@ -1224,32 +1179,32 @@ function sbStartEvolution() {
   const yn = sorted.map((p) => Math.max(0, p[1] / yMax));
   sbState.dots = tau.map((t, i) => [t, yn[i]]);
 
-  let living = { regimes: [{ order: 1, tree: { op: "const", val: 0.0 }, v0: 0 }], switch_taus: [] };
+  let living = { order: 1, tree: { op: "const", val: 0.0 }, v0: 0 };
   let gen = 0, stepK = 0, s2Step = 0;
   const archive = new Map();
 
-  function recordArchive(org, m) {
+  function recordArchive(reg, m) {
     if (!m.traj) return;
-    const sym = jsOrgStr(org, true);
+    const sym = jsOdeStr(reg, true);
     const prev = archive.get(sym);
-    if (!prev || m.loss < prev.loss) archive.set(sym, { sym, comp: jsOrgComp(org), rmse: m.rmse, loss: m.loss });
+    if (!prev || m.loss < prev.loss) archive.set(sym, { sym, comp: jsRegComp(reg), rmse: m.rmse, loss: m.loss });
   }
 
-  function pushSbFrame(story, k, ev, note, org, m, overshootTraj) {
+  function pushSbFrame(story, k, ev, note, reg, m, overshootTraj) {
     sbState.framePrev = sbState.frameCur;
     sbState.frameCur = {
       gen, story, k, ev, note,
       ts: m.traj ? m.traj.ts : [], ys: m.traj ? m.traj.ys : [],
       ots: overshootTraj ? overshootTraj.ts : [], oys: overshootTraj ? overshootTraj.ys : [],
-      sw_taus: [...org.switch_taus], trees: org.regimes,
+      reg: jsCloneReg(reg),
     };
     const badge = document.getElementById("sbStoryBadge");
     badge.textContent = story === 1 ? `STORY 1 · DOT P${k}/${tau.length - 1} · GEN ${gen}` : `STORY 2 · POLISH · GEN ${gen}`;
     badge.className = "text-xs font-mono font-semibold px-2 py-0.5 rounded border " + (story === 1 ? "story1-badge" : "story2-badge");
-    document.getElementById("sbStats").textContent = `RMSE ${m.rmse.toFixed(4)} · Comp ${jsOrgComp(org).toFixed(1)}`;
-    document.getElementById("sbOdeSym").textContent = jsOrgStr(org, true);
-    document.getElementById("sbOdeCon").textContent = `Dimensionless: ${jsOrgStr(org, false)}`;
-    document.getElementById("sbAstMeta").textContent = `Complexity ${jsOrgComp(org).toFixed(1)}`;
+    document.getElementById("sbStats").textContent = `RMSE ${m.rmse.toFixed(4)} · Comp ${jsRegComp(reg).toFixed(1)}`;
+    document.getElementById("sbOdeSym").textContent = jsOdeStr(reg, true);
+    document.getElementById("sbOdeCon").textContent = `Dimensionless: ${jsOdeStr(reg, false)}`;
+    document.getElementById("sbAstMeta").textContent = `Complexity ${jsRegComp(reg).toFixed(1)}`;
     document.getElementById("sbLog").textContent = note;
     const ranked = [...archive.values()].sort((a, b) => a.loss - b.loss).slice(0, 5);
     document.getElementById("sbParetoBody").innerHTML = ranked.map((p, idx) => `
@@ -1269,58 +1224,58 @@ function sbStartEvolution() {
     if (stepK === 0) {
       const m0 = jsEvalPrefix(living, tau.slice(0, 2), yn.slice(0, 2), 0.003, 0.8);
       pushSbFrame(1, 1, "big_bang", "Big Bang at P0: y'=0 senses T0 -> P1.", living, m0, null);
-      const b1 = jsBend(living, tau.slice(0, 2), yn.slice(0, 2), 0.003, 0.8, 16, 1.5);
-      living = b1.org; gen += 1; stepK = 1;
+      const b1 = jsBend(living, tau.slice(0, 2), yn.slice(0, 2), 0.003, 0.8, 16, 1.5, false);
+      living = b1.reg; gen += 1; stepK = 1;
       sbState.timer = setTimeout(() => {
         pushSbFrame(1, 1, "bend", "By induction, y' = k1 aligns directly onto 1D vector T0!", living, b1.m, null);
-        sbState.timer = setTimeout(tick, 420);
-      }, 360);
+        sbState.timer = setTimeout(tick, 400);
+      }, 340);
       return;
     }
     if (stepK < tau.length - 1) {
       const targetIdx = stepK + 1;
       const tSub = tau.slice(0, targetIdx + 1), ySub = yn.slice(0, targetIdx + 1);
       const mRoll = jsEvalPrefix(living, tSub, ySub, 0.003, 0.5);
-      if (mRoll.traj && mRoll.headErr <= 0.028 && mRoll.maxErr <= 0.042) {
+      if (mRoll.traj && mRoll.headErr <= 0.028 && mRoll.maxErr <= 0.045) {
         gen += 1;
-        pushSbFrame(1, targetIdx, "glide_hit", `Inertia glides straight through P${targetIdx}!`, living, mRoll, null);
+        pushSbFrame(1, targetIdx, "glide_hit", `INERTIAL PREDICT HIT! Living ODE already hits unseen P${targetIdx}!`, living, mRoll, null);
         stepK += 1;
         sbState.timer = setTimeout(tick, 320);
         return;
       }
       gen += 1;
       pushSbFrame(1, targetIdx, "overshoot", `P${targetIdx} revealed: overshoots by ${mRoll.headErr.toFixed(3)} -> bending entire past!`, living, mRoll, mRoll.traj);
-      let best = jsBend(living, tSub, ySub, 0.003, 0.5, 14, 0.9);
+      let best = jsBend(living, tSub, ySub, 0.003, 0.5, 14, 0.9, false);
       if (best.m.headErr > 0.028 || best.m.maxErr > 0.045) {
-        for (const item of jsMutateCandidates(best.org, tSub, ySub, stepK, best.m.maxErr > 0.065)) {
-          const res = jsBend(item.org, tSub, ySub, 0.003, 0.5, 12, 0.9);
+        for (const cand of jsMutateCandidates(best.reg, tSub, ySub)) {
+          const res = jsBend(cand, tSub, ySub, 0.003, 0.5, 12, 0.9, true);
           if (res.m.loss + 1e-4 < best.m.loss) best = res;
         }
       }
-      living = best.org; gen += 1; stepK += 1;
+      living = best.reg; gen += 1; stepK += 1;
       sbState.timer = setTimeout(() => {
         pushSbFrame(1, targetIdx, "bend", `Bent living symbolic ODE across [P0..P${targetIdx}] -> RMSE ${best.m.rmse.toFixed(4)}`, living, best.m, mRoll.traj);
         sbState.timer = setTimeout(tick, 380);
-      }, 360);
+      }, 340);
       return;
     }
     if (s2Step < 6) {
-      const mFull = jsEvalPrefix(living, tau, yn, 0.0045, 0.15);
+      const mFull = jsEvalPrefix(living, tau, yn, 0.004, 0.15);
       recordArchive(living, mFull);
-      let best = jsBend(living, tau, yn, 0.0045, 0.15, 18, 0.5);
-      recordArchive(best.org, best.m);
-      if (s2Step < 3) {
-        for (const item of jsMutateCandidates(best.org, tau, yn, Math.floor(tau.length / 2), best.m.rmse > 0.05)) {
-          const res = jsBend(item.org, tau, yn, 0.0045, 0.15, 14, 0.7);
-          recordArchive(res.org, res.m);
+      let best = jsBend(living, tau, yn, 0.004, 0.15, 18, 0.5, s2Step === 0);
+      recordArchive(best.reg, best.m);
+      if (s2Step < 4) {
+        for (const cand of jsMutateCandidates(best.reg, tau, yn)) {
+          const res = jsBend(cand, tau, yn, 0.004, 0.15, 14, 0.7, true);
+          recordArchive(res.reg, res.m);
           if (res.m.loss + 1e-4 < best.m.loss) best = res;
         }
       }
-      living = best.org; gen += 1; s2Step += 1;
+      living = best.reg; gen += 1; s2Step += 1;
       pushSbFrame(2, tau.length - 1, s2Step === 6 ? "done" : "polish",
-        s2Step === 6 ? `Converged! Final pure symbolic ODE: ${jsOrgStr(living, true)}` : `Story 2 whole-curve symbolic polish (${s2Step}/6) -> RMSE ${best.m.rmse.toFixed(4)}`,
+        s2Step === 6 ? `Converged! Final pure symbolic ODE: ${jsOdeStr(living, true)}` : `Story 2 whole-curve symbolic polish (${s2Step}/6) -> RMSE ${best.m.rmse.toFixed(4)}`,
         living, best.m, null);
-      sbState.timer = setTimeout(tick, 420);
+      sbState.timer = setTimeout(tick, 400);
       return;
     }
     sbState.running = false;
@@ -1412,45 +1367,24 @@ def _pack_ast_node(nd: dict[str, Any]) -> Any:
 
 
 def pack_replay_compact(replay: dict[str, Any]) -> dict[str, Any]:
-    """Pack full ``morph_replay.json`` into compact live-integrating AST S-expressions."""
+    """Pack full ``morph_replay.json`` into compact single-ODE AST S-expressions (zero skipped frames!)."""
     compact_cases: list[dict[str, Any]] = []
     for c in replay["cases"]:
         kept: list[list[Any]] = []
-        prev_k = -1
-        prev_sym: str | None = None
-        frames = c["frames"]
-        for idx, fr in enumerate(frames):
-            is_edge = idx == 0 or idx == len(frames) - 1
-            is_story_flip = idx > 0 and fr["story"] != frames[idx - 1]["story"]
-            is_dot_ev = fr["k"] != prev_k or fr["ev"] in (
-                "big_bang",
-                "overshoot",
-                "glide_hit",
-                "switch",
-                "prune",
-                "done",
-            )
-            is_sym_chg = fr["sym"] != prev_sym
-            is_last_of_k = idx + 1 < len(frames) and frames[idx + 1]["k"] != fr["k"]
-            if is_edge or is_story_flip or is_dot_ev or is_sym_chg or is_last_of_k:
-                regs_packed = [
-                    [r["order"], round(float(r.get("v0", 0.0)), 4), _pack_ast_node(r["tree"])]
-                    for r in fr["trees"]
+        for fr in c["frames"]:
+            reg = fr["tree"] if "tree" in fr else fr["trees"][0]
+            reg_packed = [reg["order"], round(float(reg.get("v0", 0.0)), 4), _pack_ast_node(reg["tree"])]
+            kept.append(
+                [
+                    fr["gen"],
+                    fr["story"],
+                    fr["k"],
+                    fr["ev"],
+                    round(float(fr["comp"]), 1),
+                    round(float(fr["rmse"]), 4),
+                    reg_packed,
                 ]
-                kept.append(
-                    [
-                        fr["gen"],
-                        fr["story"],
-                        fr["k"],
-                        fr["ev"],
-                        round(float(fr["comp"]), 1),
-                        round(float(fr["rmse"]), 4),
-                        fr.get("sw_taus", []),
-                        regs_packed,
-                    ]
-                )
-                prev_k = fr["k"]
-                prev_sym = fr["sym"]
+            )
 
         met = c.get("metrics", {})
         m_triple = (

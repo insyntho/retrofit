@@ -191,8 +191,8 @@ def build_gauntlet() -> list[GauntletCase]:
     cases.append(
         GauntletCase(
             id="remifentanil",
-            title="Remifentanil C0 Switch",
-            subtitle="Real PK infusion stop at t=20 min (35 held-out dots!)",
+            title="Remifentanil Infusion",
+            subtitle="Real PK infusion stop at t=20 min (35 held-out dots)",
             gauge=g_rm,
             grid=grid,
             y_true=None,

@@ -1,13 +1,12 @@
 """Open-Ended Symbolic GP ODE Expression Trees, Algebraic Simplifier, and Safe RK4 Integrator.
 
-An organism in Hadron is a living symbolic differential equation in dimensionless
-positive-quadrant space ``(t, y) in [0, 1]^2``:
+An organism in Hadron is strictly ONE single continuous symbolic differential
+equation in dimensionless positive-quadrant space ``(t, y) in [0, 1]^2``:
 
 - Order 1: ``dy/dt = F(t, y)`` with ``y(0) = y0``
 - Order 2: ``d2y/dt2 = F(t, y, dy)`` with ``y(0) = y0, dy/dt(0) = v0``
-- Optional piecewise C0 switch at ``t_sw``:
-  ``t <= t_sw`` follows regime 1, ``t > t_sw`` follows regime 2 starting at ``(t_sw, y(t_sw))``
 
+No piecewise switches, no hardcoded ODE templates, no neural networks.
 Expression trees are open-ended symbolic GP trees built strictly from:
   operators: ``+, -, *, /, exp, pow``
   terminals: ``y, dy (order 2), t, Const``
@@ -20,7 +19,7 @@ into canonical symbolic tokens ``k1, k2, ...`` for independent Stage II fitting.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -365,14 +364,27 @@ def simplify_expr(node: ExprNode) -> ExprNode:
                 return simplify_expr(
                     ExprNode("*", left=ExprNode("const", val=1.0 / b.val), right=a)
                 )
+            if (
+                b.op == "pow"
+                and b.right is not None
+                and b.right.op == "const"
+                and b.right.val < 0.0
+            ):
+                pos_pow = ExprNode(
+                    "pow", left=b.left, right=ExprNode("const", val=-b.right.val)
+                )
+                return simplify_expr(ExprNode("*", left=a, right=pos_pow))
             if a.op == "var" and b.op == "var" and a.var == b.var:
                 return ExprNode("const", val=1.0)
         elif op == "pow":
             if b.op == "const":
-                if abs(b.val) < 1e-3:
+                if abs(b.val) < 0.02:
                     return ExprNode("const", val=1.0)
-                if abs(b.val - 1.0) < 1e-3:
+                if abs(b.val - 1.0) < 0.04:
                     return a
+                if a.op == "pow" and a.right is not None and a.right.op == "const":
+                    exp_prod = ExprNode("const", val=a.right.val * b.val)
+                    return simplify_expr(ExprNode("pow", left=a.left, right=exp_prod))
             if a.op == "const" and abs(a.val) < 1e-4:
                 return ExprNode("const", val=0.0)
     return n
@@ -439,70 +451,44 @@ class ODERegime:
 
 @dataclass
 class SymbolicOrganism:
-    """Living symbolic ODE organism (1 regime normally, or piecewise C0 switched regimes)."""
+    """Living symbolic ODE organism: strictly ONE single continuous differential equation."""
 
-    regimes: list[ODERegime]
-    switch_taus: list[float] = field(default_factory=list)  # length = len(regimes) - 1
+    regime: ODERegime
 
     @classmethod
     def create_big_bang(cls, slope: float = 0.0) -> SymbolicOrganism:
         """Minimal complexity-1 Big Bang primitive: dy/dt = c (0 bends!)."""
-        return cls(regimes=[ODERegime(order=1, tree=ExprNode("const", val=slope))])
+        return cls(regime=ODERegime(order=1, tree=ExprNode("const", val=slope)))
+
+    @property
+    def order(self) -> int:
+        return self.regime.order
 
     def clone(self) -> SymbolicOrganism:
-        return SymbolicOrganism(
-            regimes=[r.clone() for r in self.regimes],
-            switch_taus=list(self.switch_taus),
-        )
+        return SymbolicOrganism(regime=self.regime.clone())
 
     def simplify(self) -> SymbolicOrganism:
-        for r in self.regimes:
-            r.simplify()
+        self.regime.simplify()
         return self
 
     def complexity(self) -> float:
-        return sum(r.complexity() for r in self.regimes) + 4.5 * len(self.switch_taus)
-
-    def n_switches(self) -> int:
-        return len(self.switch_taus)
+        return self.regime.complexity()
 
     def to_symbolic_str(self) -> str:
-        if len(self.regimes) == 1:
-            return self.regimes[0].to_symbolic_str()
-        parts: list[str] = []
-        for idx, reg in enumerate(self.regimes):
-            if idx == 0:
-                parts.append(f"[t <= {self.switch_taus[0]:.2f}]: {reg.to_symbolic_str()}")
-            elif idx < len(self.switch_taus):
-                parts.append(
-                    f"[{self.switch_taus[idx - 1]:.2f} < t <= {self.switch_taus[idx]:.2f}]: "
-                    f"{reg.to_symbolic_str()}"
-                )
-            else:
-                parts.append(f"[t > {self.switch_taus[-1]:.2f}]: {reg.to_symbolic_str()}")
-        return " | ".join(parts)
+        return self.regime.to_symbolic_str()
 
     def to_concrete_str(self) -> str:
-        if len(self.regimes) == 1:
-            return self.regimes[0].to_concrete_str()
-        parts = [f"R{i + 1}: {r.to_concrete_str()}" for i, r in enumerate(self.regimes)]
-        return " | ".join(parts)
+        return self.regime.to_concrete_str()
 
     def get_params(self) -> np.ndarray:
-        chunks = [r.get_params() for r in self.regimes]
-        return np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float64)
+        return self.regime.get_params()
 
     def set_params(self, vec: np.ndarray) -> None:
-        pos = 0
-        for r in self.regimes:
-            cnt = len(r.tree.collect_consts()) + (1 if r.order == 2 else 0)
-            r.set_params(vec[pos : pos + cnt])
-            pos += cnt
+        self.regime.set_params(vec)
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "regimes": [r.to_dict() for r in self.regimes],
-            "switch_taus": [round(float(t), 5) for t in self.switch_taus],
+            "regime": self.regime.to_dict(),
             "symbolic": self.to_symbolic_str(),
             "concrete": self.to_concrete_str(),
             "complexity": round(self.complexity(), 2),
@@ -510,10 +496,8 @@ class SymbolicOrganism:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> SymbolicOrganism:
-        return cls(
-            regimes=[ODERegime.from_dict(r) for r in raw["regimes"]],
-            switch_taus=[float(t) for t in raw.get("switch_taus", [])],
-        )
+        reg_raw = raw["regime"] if "regime" in raw else raw["regimes"][0]
+        return cls(regime=ODERegime.from_dict(reg_raw))
 
 
 @dataclass
@@ -677,7 +661,7 @@ def integrate_organism(
     *,
     max_dt: float = 0.012,
 ) -> Trajectory:
-    """Integrate the symbolic ODE organism from ``(t0, y0)`` through ``t_end``."""
+    """Integrate the single continuous symbolic ODE organism from ``(t0, y0)`` to ``t_end``."""
     if t_end <= t0 + 1e-12:
         return Trajectory(
             ts=np.array([t0], dtype=np.float64),
@@ -689,46 +673,14 @@ def integrate_organism(
             max_slope=0.0,
         )
 
-    # Split [t0, t_end] at any active switch timestamps strictly inside (t0, t_end)
-    cuts: list[tuple[float, float, ODERegime, float]] = []
-    cur_t = t0
-    for idx, reg in enumerate(org.regimes):
-        seg_end = t_end
-        if idx < len(org.switch_taus) and org.switch_taus[idx] < t_end:
-            seg_end = org.switch_taus[idx]
-        if seg_end > cur_t + 1e-9:
-            t_local_zero = t0 if idx == 0 else org.switch_taus[idx - 1]
-            cuts.append((cur_t, seg_end, reg, t_local_zero))
-            cur_t = seg_end
-        if cur_t >= t_end - 1e-9:
-            break
+    reg = org.regime
+    n_st = max(8, int(math.ceil((t_end - t0) / max_dt)))
+    v_init = reg.v0 if reg.order == 2 else 0.0
+    st, sy, sdy, exploded = _rk4_integrate_regime(reg, t0, t_end, float(y0), v_init, t0, n_st)
 
-    all_t: list[float] = []
-    all_y: list[float] = []
-    all_dy: list[float] = []
-    cur_y = float(y0)
-    exploded = False
-
-    for seg_i, (ta, tb, reg, t_loc0) in enumerate(cuts):
-        n_st = max(6, int(math.ceil((tb - ta) / max_dt)))
-        v_init = reg.v0 if reg.order == 2 else 0.0
-        st, sy, sdy, bad = _rk4_integrate_regime(reg, ta, tb, cur_y, v_init, t_loc0, n_st)
-        if seg_i == 0:
-            all_t.extend(st)
-            all_y.extend(sy)
-            all_dy.extend(sdy)
-        else:
-            all_t.extend(st[1:])
-            all_y.extend(sy[1:])
-            all_dy.extend(sdy[1:])
-        cur_y = sy[-1]
-        if bad:
-            exploded = True
-            break
-
-    ts_arr = np.asarray(all_t, dtype=np.float64)
-    ys_arr = np.asarray(all_y, dtype=np.float64)
-    dys_arr = np.asarray(all_dy, dtype=np.float64)
+    ts_arr = np.asarray(st, dtype=np.float64)
+    ys_arr = np.asarray(sy, dtype=np.float64)
+    dys_arr = np.asarray(sdy, dtype=np.float64)
 
     y_min = float(np.min(ys_arr)) if ys_arr.size else y0
     max_slope = float(np.max(np.abs(dys_arr))) if dys_arr.size else 0.0
@@ -768,31 +720,31 @@ def random_subtree(
 ) -> ExprNode:
     """Sample a clean random open-ended GP subtree over {+, -, *, /, exp, pow, y, y', t, c}."""
     vars_avail = _allowed_vars(order)
-    if max_depth <= 0 or rng.random() < 0.45:
+    if max_depth <= 0 or rng.random() < 0.50:
         if rng.random() < 0.72:
-            # Bias slightly toward state variables y / dy so autonomous dynamics sprout first
-            weights = [0.55, 0.25, 0.20] if order == 2 else [0.68, 0.32]
+            weights = [0.46, 0.34, 0.20] if order == 2 else [0.68, 0.32]
             v = str(rng.choice(vars_avail, p=weights))
             return ExprNode("var", var=v)
         return ExprNode("const", val=float(rng.uniform(-2.5, 2.5)))
 
     roll = float(rng.random())
-    if roll < 0.22 and allow_exp:
-        # exp(c * t) or exp(c * y)
+    if roll < 0.20 and allow_exp:
         v = str(rng.choice(vars_avail))
         c = ExprNode("const", val=float(rng.uniform(-4.0, 2.0)))
         return ExprNode("exp", left=ExprNode("*", left=c, right=ExprNode("var", var=v)))
-    if roll < 0.36:
-        # pow(var, p) — includes quadratic y^2, fractional depletion y^0.5, etc.
+    if roll < 0.38:
+        # pow(var, p) — includes finite-time depletion y^0.2, y^0.5, quadratic y^2, etc.
         v = str(rng.choice(("y", "t")))
-        p_val = float(rng.choice([0.5, 1.5, 2.0, 3.0])) if rng.random() < 0.65 else float(
-            rng.uniform(0.3, 2.5)
+        p_val = (
+            float(rng.choice([0.15, 0.5, 1.5, 2.0, 3.0]))
+            if rng.random() < 0.65
+            else float(rng.uniform(0.08, 2.5))
         )
         return ExprNode("pow", left=ExprNode("var", var=v), right=ExprNode("const", val=p_val))
-    if roll < 0.50:
+    if roll < 0.54:
         # Rational saturation form: var / (c + var)
         v = ExprNode("var", var=str(rng.choice(vars_avail)))
-        c = ExprNode("const", val=float(rng.uniform(0.15, 2.0)))
+        c = ExprNode("const", val=float(rng.uniform(0.03, 1.5)))
         return ExprNode("/", left=v, right=ExprNode("+", left=c, right=v.clone()))
 
     op = str(rng.choice(("+", "-", "*", "/")))
@@ -810,24 +762,26 @@ def mutate_regime_homotopy(
     allow_grow: bool = True,
     allow_prune: bool = True,
 ) -> ODERegime:
-    """Apply an open-ended GP mutation to a single ODE regime (homotopy-smooth growth!)."""
+    """Apply an open-ended GP mutation to a single ODE (homotopy-smooth growth, zero templates!)."""
     cand = reg.clone()
     roll = float(rng.random())
 
-    # 1. Homotopy additive term sprout: F -> F + eps * T_new (smooth bend from old curve!)
-    if allow_grow and roll < 0.36 and cand.tree.size() <= MAX_TREE_NODES - 3:
+    # 1. Homotopy additive term sprout: F -> F + eps * T_new
+    if allow_grow and roll < 0.42 and cand.tree.size() <= MAX_TREE_NODES - 3:
         term = random_subtree(rng, cand.order, max_depth=2)
-        eps = float(rng.uniform(-0.35, 0.35))
-        if abs(eps) < 0.05:
-            eps = 0.15 if eps >= 0 else -0.15
+        # Log-spaced initial scale so any newly sprouted GP term can span slow or fast dynamics
+        mag = float(math.exp(rng.uniform(-1.6, 4.8))) if rng.random() < 0.45 else float(
+            rng.uniform(0.12, 1.2)
+        )
+        eps = mag if rng.random() < 0.5 else -mag
         scaled = ExprNode("*", left=ExprNode("const", val=eps), right=term)
         cand.tree = simplify_expr(ExprNode("+", left=cand.tree, right=scaled))
         return cand
 
-    # 2. Homotopy multiplicative / saturation modulation: F -> F * (1 + eps*T) or F / (1 + |eps|*y)
-    if allow_grow and roll < 0.52 and cand.tree.size() <= MAX_TREE_NODES - 3:
+    # 2. Homotopy multiplicative / saturation modulation: F -> F * (1 + eps*T) or F / (1 + eps*T)
+    if allow_grow and roll < 0.56 and cand.tree.size() <= MAX_TREE_NODES - 3:
         term = random_subtree(rng, cand.order, max_depth=1, allow_exp=False)
-        eps = float(rng.uniform(-0.25, 0.25))
+        eps = float(rng.uniform(-0.35, 0.35))
         mod = ExprNode(
             "+",
             left=ExprNode("const", val=1.0),
@@ -837,8 +791,8 @@ def mutate_regime_homotopy(
         cand.tree = simplify_expr(ExprNode(op, left=cand.tree, right=mod))
         return cand
 
-    # 3. Structural prune / hoist simplification (Story 2 bloat killer!)
-    if allow_prune and roll < 0.72 and cand.tree.size() > 1:
+    # 3. Structural prune / hoist simplification
+    if allow_prune and roll < 0.74 and cand.tree.size() > 1:
         nodes = cand.tree.collect_nodes()
         non_leaf = [item for item in nodes if item[0].op in BINARY_OPS or item[0].op in UNARY_OPS]
         if non_leaf:
@@ -858,12 +812,11 @@ def mutate_regime_homotopy(
             cand.tree = simplify_expr(cand.tree)
             return cand
 
-    # 4. Point mutation on an existing operator or variable or constant
+    # 4. Point mutation on an existing operator, variable, or constant
     nodes = cand.tree.collect_nodes()
     nd, parent, slot, depth = nodes[int(rng.integers(0, len(nodes)))]
     if nd.op == "const":
-        if rng.random() < 0.25 and depth < MAX_TREE_DEPTH:
-            # Upgrade constant into c * var
+        if rng.random() < 0.30 and depth < MAX_TREE_DEPTH:
             v = str(rng.choice(_allowed_vars(cand.order)))
             repl = ExprNode("*", left=ExprNode("const", val=nd.val), right=ExprNode("var", var=v))
             if parent is None:
@@ -873,15 +826,14 @@ def mutate_regime_homotopy(
             else:
                 parent.right = repl
         else:
-            step_c = max(0.6, abs(nd.val) * 0.25)
+            step_c = max(0.6, abs(nd.val) * 0.28)
             nd.val = float(max(-450.0, min(450.0, nd.val + rng.normal(0.0, step_c))))
     elif nd.op == "var":
         if rng.random() < 0.55:
             nd.var = str(rng.choice(_allowed_vars(cand.order)))
         elif depth < MAX_TREE_DEPTH:
-            # Wrap var in pow(var, p) or exp(c*var)
-            if rng.random() < 0.55:
-                p = float(rng.choice([0.5, 2.0]))
+            if rng.random() < 0.60:
+                p = float(rng.choice([0.15, 0.5, 2.0]))
                 repl = ExprNode("pow", left=nd.clone(), right=ExprNode("const", val=p))
             else:
                 repl = ExprNode(
@@ -897,7 +849,7 @@ def mutate_regime_homotopy(
     elif nd.op in ("+", "-", "*", "/"):
         nd.op = str(rng.choice(("+", "-", "*", "/")))
     elif nd.op == "pow" and nd.right is not None and nd.right.op == "const":
-        nd.right.val = float(max(0.2, min(3.0, nd.right.val + rng.normal(0.0, 0.35))))
+        nd.right.val = float(max(0.05, min(3.0, nd.right.val + rng.normal(0.0, 0.30))))
 
     if cand.tree.depth() > MAX_TREE_DEPTH or cand.tree.size() > MAX_TREE_NODES:
         return reg.clone()
@@ -905,41 +857,31 @@ def mutate_regime_homotopy(
     return cand
 
 
-def promote_to_order2(
+def promote_to_order2_homotopy(
     reg: ODERegime,
     y0: float,
     rng: np.random.Generator,
     *,
     init_slope: float | None = None,
-    y_mid: float = 0.4,
-    omega_sq_init: float | None = None,
-    mode: int | None = None,
 ) -> ODERegime:
-    """Promote a 1st-order ODE into a 2nd-order momentum ODE continuously (matching y'(0)!)."""
+    """Continuously lift a 1st-order ODE to minimal 2nd-order momentum (ZERO templates!).
+
+    Starts from the EXACT current initial velocity ``v0 = y'(0)`` with minimal
+    constant acceleration ``y'' = c`` (the 2nd-order analogue of Big Bang
+    ``y' = c``), or a single random 1-term primitive ``y'' = c * var``.
+    All richer 2nd-order laws (oscillators, Bateman, etc.) must emerge organically
+    from subsequent open-ended GP mutations.
+    """
     v0 = float(init_slope) if init_slope is not None else float(reg.tree.eval_scalar(0.0, y0, 0.0))
     v0 = max(-100.0, min(100.0, v0))
-    chosen_mode = int(rng.integers(0, 3)) if mode is None else int(mode)
-    c_damp = -float(math.exp(rng.uniform(-0.5, 3.2)))  # [-25, -0.6]
-    if omega_sq_init is not None:
-        c_rest = -float(omega_sq_init * math.exp(rng.uniform(-0.22, 0.22)))
-        c_rest = max(-420.0, min(-1.5, c_rest))
+    roll = float(rng.random())
+    if roll < 0.50:
+        # Minimal 1-node constant acceleration y'' = c (smooth parabolic bend from current tangent!)
+        tree = ExprNode("const", val=float(rng.uniform(-4.0, 4.0)))
     else:
-        c_rest = -float(math.exp(rng.uniform(1.2, 5.8)))  # [-330, -3.3]
-    if chosen_mode == 0:
-        # y'' = c1*dy + c2*y + c3 (centered around y_mid so waves stay inside [0, 1]!)
-        t1 = ExprNode("*", left=ExprNode("const", val=c_damp), right=ExprNode("var", var="dy"))
-        t2 = ExprNode("*", left=ExprNode("const", val=c_rest), right=ExprNode("var", var="y"))
-        t3 = ExprNode("const", val=-c_rest * y_mid)
-        tree = simplify_expr(ExprNode("+", left=ExprNode("+", left=t1, right=t2), right=t3))
-    elif chosen_mode == 1:
-        # y'' = c1*dy + c2*y (pure 2-term damped / Bateman overdamped law!)
-        t1 = ExprNode("*", left=ExprNode("const", val=c_damp), right=ExprNode("var", var="dy"))
-        t2 = ExprNode("*", left=ExprNode("const", val=c_rest), right=ExprNode("var", var="y"))
-        tree = simplify_expr(ExprNode("+", left=t1, right=t2))
-    else:
-        term = random_subtree(rng, order=2, max_depth=2)
-        t1 = ExprNode(
-            "*", left=ExprNode("const", val=c_damp * 0.4), right=ExprNode("var", var="dy")
-        )
-        tree = simplify_expr(ExprNode("+", left=t1, right=term))
-    return ODERegime(order=2, tree=tree, v0=v0)
+        # Minimal 1-term state primitive y'' = eps * var (var in {y, dy, t})
+        v = str(rng.choice(("y", "dy", "t")))
+        mag = float(math.exp(rng.uniform(-0.5, 4.2)))
+        eps = -mag if rng.random() < 0.75 else mag
+        tree = ExprNode("*", left=ExprNode("const", val=eps), right=ExprNode("var", var=v))
+    return ODERegime(order=2, tree=simplify_expr(tree), v0=v0)
