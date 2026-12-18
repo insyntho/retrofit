@@ -722,7 +722,7 @@ wheels = [
 ]
 
 [[package]]
-name = "retrofit"
+name = "retrofit-hadron"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

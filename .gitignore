@@ -8,4 +8,7 @@ dist/
 build/
 *.pt
 *.png
+*.gif
+*.mp4
 out/
+artifacts/

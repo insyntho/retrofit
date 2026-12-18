@@ -3,9 +3,9 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [project]
-name = "retrofit"
+name = "retrofit-hadron"
 version = "0.1.0"
-description = "Sparse time-series curve scanner and mechanistic ODE discovery"
+description = "Hadron: Evolutionary Causal FK/IK Analog Object & Valley of Uncertainty for Retrofit"
 requires-python = ">=3.12"
 dependencies = [
     "matplotlib>=3.9",
@@ -29,7 +29,7 @@ explicit = true
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src", "lib", "eval"]
+packages = ["hadron"]
 
 [tool.ruff]
 line-length = 100
@@ -39,7 +39,10 @@ target-version = "py312"
 select = ["E", "F", "I", "B", "UP"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["src", "lib", "eval"]
+known-first-party = ["hadron"]
+
+[tool.ruff.lint.per-file-ignores]
+"hadron/visualize.py" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["test"]
